@@ -15,18 +15,14 @@ import {
   Heart,
   Layers,
   LayoutDashboard,
-  Menu,
-  Moon,
   PiggyBank,
   Plus,
   RefreshCw,
   Search,
   Settings,
   Sparkles,
-  Sun,
   Target,
   Trash2,
-  Upload,
   Wallet,
   X,
   AlertTriangle,
@@ -52,10 +48,6 @@ import {
   ArrowUp,
   ArrowDown,
   Percent,
-  Cloud,
-  CloudOff,
-  Eye,
-  EyeOff,
   Tag,
   Sprout,
   Droplets,
@@ -188,10 +180,7 @@ import {
   liquidarOperacionP2P,
   SettleP2POperationInput,
 } from './utils/p2pController';
-import {
-  OfflineIndicator,
-  PWAInstallButton,
-} from './components/PWAInstallPrompt';
+import { OfflineIndicator } from './components/PWAInstallPrompt';
 import { SubscriptionsModuleView } from './components/SubscriptionsModuleView';
 import {
   AppCreditsDashboardWidget,
@@ -204,10 +193,8 @@ import {
 import { QuickPaymentFeeCalculator } from './components/QuickPaymentFeeCalculator';
 import { TransferNetCalculatorTool } from './components/TransferNetCalculatorTool';
 import { HistoricalRateCalendarTool } from './components/HistoricalRateCalendarTool';
-import {
-  PushNotificationBellButton,
-  PushNotificationModal,
-} from './components/PushNotificationCenter';
+import { PushNotificationModal } from './components/PushNotificationCenter';
+import { TopNavHeader } from './components/TopNavHeader';
 import { SettingsView } from './components/SettingsView';
 import { TransactionsModuleView } from './components/MovementsView';
 import { THEME_OPTIONS } from './data/themes';
@@ -297,7 +284,14 @@ export function App() {
       } catch {
         // ignore storage read error
       }
-      return ['movements', 'wallets', 'installments'];
+      return [
+        'movements',
+        'wallets',
+        'installments',
+        'upcoming_payments',
+        'tools',
+        'plants',
+      ];
     }
   );
   const [favoritesModalOpen, setFavoritesModalOpen] = useState(false);
@@ -2740,41 +2734,6 @@ export function App() {
     }
   };
 
-  // Cargar JSON rápido desde el icono discreto del panel superior fijado
-  const headerJsonInputRef = useRef<HTMLInputElement | null>(null);
-  const handleQuickHeaderImportJson = (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const text = String(reader.result || '');
-        const parsed = JSON.parse(text);
-        const validated = validarYNormalizarRespaldo(parsed);
-        setAppData(validated);
-        showToast(
-          `Respaldo JSON cargado (${validated.transactions.length} movimientos).`,
-          'success'
-        );
-      } catch (err: unknown) {
-        showToast(
-          err instanceof Error
-            ? err.message
-            : 'El archivo seleccionado no es un respaldo JSON válido.',
-          'error'
-        );
-      } finally {
-        if (headerJsonInputRef.current) {
-          headerJsonInputRef.current.value = '';
-        }
-      }
-    };
-    reader.readAsText(file);
-  };
-
   const navItems: {
     id: NavigationSection;
     label: string;
@@ -2894,18 +2853,6 @@ export function App() {
               label: 'Panel Principal (Dashboard)',
               shortLabel: 'Dashboard',
               icon: LayoutDashboard,
-            },
-            {
-              id: 'upcoming_payments',
-              label: 'Agenda de Pagos (Próximos Compromisos)',
-              shortLabel: 'Agenda de Pagos 📅',
-              icon: CalendarClock,
-            },
-            {
-              id: 'trophies',
-              label: 'Sala de Trofeos y Logros',
-              shortLabel: 'Mis Logros 🏆',
-              icon: Award,
             },
           ],
         },
@@ -3200,712 +3147,98 @@ export function App() {
   return (
     <div
       data-theme={currentTheme}
-      className="min-h-screen flex flex-col lg:flex-row bg-[var(--background)] text-[var(--text-primary)] transition-colors duration-200"
+      className="min-h-screen flex flex-col bg-[var(--background)] text-[var(--text-primary)] transition-colors duration-200"
     >
       <OfflineIndicator />
-      {/* Menú Lateral Fijo en Escritorio */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-[var(--surface-subtle)] border-r border-[var(--border-hairline)] select-none">
-        <div className="px-6 py-5 border-b border-[var(--border-hairline)]">
-          <div className="flex items-center gap-2.5">
-            <img
-              src="/icon.svg?v=2"
-              alt="Mis Finanzas"
-              className="w-9 h-9 rounded-xl shadow-xs shrink-0 select-none"
-            />
-            <span className="text-xl font-bold font-editorial tracking-tight text-[var(--text-primary)] truncate">
-              {appData.settings.userName || 'Mis Finanzas'}
-            </span>
-          </div>
-          <p className="text-xs text-[var(--text-secondary)] mt-1.5">
-            Gestión financiera personal · Base USD
-          </p>
-        </div>
 
-        <nav
-          id="tour-sidebar-nav"
-          className="flex-1 px-3 py-3 space-y-4 overflow-y-auto"
-        >
-          {/* Sección de Favoritos Personalizables */}
-          <div className="space-y-1 pb-3 border-b border-[var(--border-hairline)]">
-            <div className="px-3 py-1 flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                <Star className="w-3 h-3 text-amber-500 fill-amber-500 shrink-0" />
-                <span>Favoritos</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setFavoritesModalOpen(true)}
-                className="text-[10px] font-semibold text-[var(--pink-primary)] hover:underline whitespace-nowrap shrink-0"
-                title="Agregar, quitar o reordenar secciones favoritas"
-              >
-                + Editar
-              </button>
-            </div>
-
-            {favoriteNavItems.length === 0 ? (
-              <button
-                type="button"
-                onClick={() => setFavoritesModalOpen(true)}
-                className="w-full px-3 py-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface)]/60 hover:bg-[var(--surface)] border border-dashed border-[var(--border-hairline)] rounded-xl text-left flex items-center gap-2 transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5 text-[var(--pink-primary)] shrink-0" />
-                <span className="truncate">Agregar favoritos</span>
-              </button>
-            ) : (
-              <div className="space-y-0.5">
-                {favoriteNavItems.map((fav) => {
-                  const FavIcon = fav.icon;
-                  const isFavActive = activeSection === fav.id;
-                  return (
-                    <div
-                      key={`fav_${fav.id}`}
-                      className={`group flex items-center justify-between gap-1 rounded-xl transition-colors ${
-                        isFavActive
-                          ? 'bg-[var(--pink-primary)] text-white shadow-xs'
-                          : 'text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setActiveSection(fav.id)}
-                        className="flex-1 min-w-0 flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-left"
-                      >
-                        <FavIcon className="w-4 h-4 shrink-0" />
-                        <span className="truncate">{fav.label}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleFavoriteSection(fav.id);
-                        }}
-                        title={`Quitar "${fav.label}" de Favoritos`}
-                        className={`p-1.5 mr-1 rounded-lg transition-opacity shrink-0 ${
-                          isFavActive
-                            ? 'text-white/80 hover:text-white opacity-75 hover:opacity-100'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--expense-color)] opacity-0 group-hover:opacity-100 focus:opacity-100'
-                        }`}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {sidebarHubGroups.map((group) => (
-            <div key={group.groupTitle} className="space-y-1">
-              <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)] opacity-75">
-                {group.groupTitle}
-              </div>
-              {group.hubs.map((hub) => {
-                const Icon = hub.icon;
-                const isHubActive = hub.subSections.some(
-                  (s) => s.id === activeSection
-                );
-                return (
-                  <div key={hub.hubId} className="space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!isHubActive) {
-                          setActiveSection(hub.defaultSection);
-                        }
-                      }}
-                      className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-medium rounded-xl transition-colors whitespace-nowrap ${
-                        isHubActive
-                          ? hub.isHighlight
-                            ? 'bg-[var(--lavender-accent)] text-white shadow-xs'
-                            : 'bg-[var(--pink-primary)] text-white shadow-xs'
-                          : hub.isHighlight
-                            ? 'bg-[var(--lavender-soft)]/60 text-[var(--lavender-text)] hover:bg-[var(--lavender-soft)] font-semibold'
-                            : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <span className="flex items-center gap-3 min-w-0">
-                        <Icon className="w-4 h-4 shrink-0" />
-                        <span className="truncate">{hub.label}</span>
-                      </span>
-                      {hub.badge ? (
-                        <span
-                          className={`px-1.5 py-0.5 text-[9px] font-bold rounded-full uppercase tracking-wider shrink-0 ${
-                            isHubActive
-                              ? 'bg-white/20 text-white'
-                              : hub.isHighlight
-                                ? 'bg-[var(--lavender-accent)] text-white'
-                                : 'bg-[var(--pink-light)] text-[var(--pink-primary)]'
-                          }`}
-                        >
-                          {hub.badge}
-                        </span>
-                      ) : hub.subSections.length > 1 ? (
-                        <span
-                          className={`text-[10px] font-mono-tabular px-1.5 py-0.5 rounded-md ${
-                            isHubActive
-                              ? 'bg-white/20 text-white'
-                              : 'bg-[var(--surface)] text-[var(--text-secondary)]'
-                          }`}
-                        >
-                          {hub.subSections.length}
-                        </span>
-                      ) : null}
-                    </button>
-
-                    {/* Sub-secciones compactas cuando el grupo está activo */}
-                    {isHubActive && hub.subSections.length > 1 && (
-                      <div className="pl-5 pr-1 py-0.5 space-y-0.5 border-l-2 border-[var(--pink-primary)]/30 ml-4">
-                        {hub.subSections.map((sub) => {
-                          const SubIcon = sub.icon;
-                          const isSubActive = activeSection === sub.id;
-                          const isFav = favoriteSections.includes(sub.id);
-                          return (
-                            <div
-                              key={sub.id}
-                              className={`group flex items-center justify-between gap-1 rounded-lg transition-colors ${
-                                isSubActive
-                                  ? 'bg-[var(--pink-light)]/70'
-                                  : 'hover:bg-[var(--surface-hover)]/60'
-                              }`}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => setActiveSection(sub.id)}
-                                className={`flex-1 min-w-0 flex items-center gap-2 px-2.5 py-1.5 text-[11px] text-left ${
-                                  isSubActive
-                                    ? 'font-bold text-[var(--pink-primary)]'
-                                    : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                                }`}
-                              >
-                                <SubIcon className="w-3.5 h-3.5 shrink-0" />
-                                <span className="truncate">{sub.shortLabel}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  toggleFavoriteSection(sub.id);
-                                }}
-                                title={
-                                  isFav
-                                    ? 'Quitar de Favoritos'
-                                    : 'Agregar a Favoritos'
-                                }
-                                className={`p-1 mr-1 rounded transition-opacity shrink-0 ${
-                                  isFav
-                                    ? 'text-amber-500 opacity-100'
-                                    : 'text-[var(--text-secondary)] hover:text-amber-500 opacity-0 group-hover:opacity-100 focus:opacity-100'
-                                }`}
-                              >
-                                <Star
-                                  className={`w-3 h-3 ${isFav ? 'fill-amber-500' : ''}`}
-                                />
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
-
-        {/* Contenedor #config-menu con acceso a Mi Wrapped (Historias), Tutorial y PWA */}
-        <div id="config-menu" className="px-3 pb-2 space-y-1.5">
-          <button
-            type="button"
-            onClick={() => setWrappedModalOpen(true)}
-            className="w-full flex items-center justify-between gap-2 px-3.5 py-2 text-xs font-bold rounded-xl bg-gradient-to-r from-[#7C5CFC]/15 via-[#EC4899]/15 to-[#10B981]/15 hover:from-[#7C5CFC]/25 hover:via-[#EC4899]/25 hover:to-[#10B981]/25 text-[var(--text-primary)] border border-[#EC4899]/40 transition-all shadow-2xs"
-            title="Ver tu Resumen estilo Spotify Wrapped e Historias de Instagram"
-          >
-            <span className="flex items-center gap-2.5 truncate">
-              <Sparkles className="w-4 h-4 text-[#EC4899] shrink-0" />
-              <span className="truncate">Mi Wrapped (Historias)</span>
-            </span>
-            <span className="text-[10px] font-mono-tabular font-bold px-1.5 py-0.5 rounded bg-[#EC4899]/20 text-[#EC4899]">
-              Stories
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={handleStartGuidedTour}
-            className="w-full flex items-center justify-between gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--pink-primary)] border border-[var(--border-hairline)] transition-colors shadow-2xs"
-            title="Iniciar nuevamente el Tour Guiado paso a paso"
-          >
-            <span className="flex items-center gap-2.5 truncate">
-              <Compass className="w-4 h-4 shrink-0" />
-              <span className="truncate">Reproducir Tutorial</span>
-            </span>
-            <span className="text-[10px] font-mono-tabular px-1.5 py-0.5 rounded bg-[var(--pink-light)] text-[var(--pink-primary)]">
-              Tour
-            </span>
-          </button>
-          <PWAInstallButton variant="sidebar" />
-        </div>
-
-        {/* Resumen compacto de Tasa BCV en el menú lateral */}
-        <div className="p-4 m-3 rounded-2xl bg-[var(--surface)] border border-[var(--border-hairline)] space-y-2">
-          <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-            <span>Dólar oficial BCV</span>
-            <button
-              type="button"
-              onClick={() => actualizarTasaOficial(true)}
-              disabled={rateLoading}
-              className="text-[var(--pink-primary)] hover:text-[var(--pink-dark)] disabled:opacity-40"
-              title="Actualizar tasa BCV"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${rateLoading ? 'animate-spin' : ''}`}
-              />
-            </button>
-          </div>
-          <div className="text-sm font-semibold font-mono-tabular text-[var(--text-primary)]">
-            {officialRate
-              ? formatearEquivalenciaTasa(officialRate, locale)
-              : appData.settings.defaultExchangeRate
-                ? `1 USD = ${formatearTasa(appData.settings.defaultExchangeRate, locale)} Bs (Manual)`
-                : 'Sin tasa consultada'}
-          </div>
-          <div className="text-[11px] text-[var(--text-secondary)]">
-            {appData.settings.lastOfficialRateDate
-              ? `Fecha BCV: ${appData.settings.lastOfficialRateDate}`
-              : 'Usa «Actualizar tasa» o tasa manual'}
-          </div>
-          {appData.settings.pendingOfficialRate &&
-            appData.settings.pendingOfficialRateDate && (
-              <div className="text-[10px] font-mono-tabular px-2 py-1 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25">
-                Próx. ({formatearFechaDisplayDesdeIso(appData.settings.pendingOfficialRateDate)}):{' '}
-                <strong>{formatearTasa(appData.settings.pendingOfficialRate, locale)} Bs</strong>
-              </div>
-            )}
-        </div>
-
-        <div className="px-5 py-3 border-t border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]">
-          Tus datos financieros se guardan en este navegador. Descarga copias de seguridad periódicamente para evitar perderlos.
-        </div>
-      </aside>
+      {/* Barra Superior Fija Única + Mega-menú Más + Menú Móvil */}
+      <TopNavHeader
+        activeSection={activeSection}
+        onSelectSection={setActiveSection}
+        userName={appData.settings.userName}
+        agendaBadgeCount={pulsoDashboard.compromisosCount}
+        favoriteNavItems={favoriteNavItems}
+        onOpenFavoritesModal={() => setFavoritesModalOpen(true)}
+        effectiveConversionRate={effectiveConversionRate}
+        officialRate={officialRate}
+        lastOfficialRateDate={appData.settings.lastOfficialRateDate}
+        pendingOfficialRate={appData.settings.pendingOfficialRate}
+        pendingOfficialRateDate={appData.settings.pendingOfficialRateDate}
+        rateLoading={rateLoading}
+        formattedRateShort={
+          effectiveConversionRate
+            ? formatearTasa(effectiveConversionRate, locale)
+            : null
+        }
+        formattedOfficialRate={
+          officialRate
+            ? `${formatearTasa(officialRate, locale)} Bs`
+            : appData.settings.defaultExchangeRate
+              ? `${formatearTasa(appData.settings.defaultExchangeRate, locale)} Bs (Manual)`
+              : null
+        }
+        formattedPendingRate={
+          appData.settings.pendingOfficialRate
+            ? `${formatearTasa(appData.settings.pendingOfficialRate, locale)} Bs`
+            : null
+        }
+        formattedPendingDate={
+          appData.settings.pendingOfficialRateDate
+            ? formatearFechaDisplayDesdeIso(
+                appData.settings.pendingOfficialRateDate
+              )
+            : null
+        }
+        onRefreshOfficialRate={() => actualizarTasaOficial(true)}
+        onOpenCalculator={() => setCalcModalOpen(true)}
+        isPrivacyMode={isPrivacyMode}
+        onTogglePrivacy={() => {
+          togglePrivacyMode();
+          showToast(
+            isPrivacyMode
+              ? 'Modo privacidad desactivado: montos visibles.'
+              : 'Modo privacidad activado: montos ocultos.',
+            'info'
+          );
+        }}
+        onOpenQuickCreate={() => setQuickCreateModalOpen(true)}
+        onOpenWrapped={() => setWrappedModalOpen(true)}
+        onStartTour={handleStartGuidedTour}
+        isDarkTheme={currentTheme.startsWith('dark')}
+        onToggleTheme={() => {
+          const currentOption = THEME_OPTIONS.find(
+            (t) => t.id === currentTheme
+          );
+          const nextTheme: ThemeMode =
+            currentOption?.pairedId ||
+            (currentTheme.startsWith('dark') ? 'neobank' : 'dark-pro');
+          const nextOption = THEME_OPTIONS.find((t) => t.id === nextTheme);
+          setAppData((prev) => ({
+            ...prev,
+            settings: {
+              ...prev.settings,
+              themeMode: nextTheme,
+            },
+          }));
+          showToast(
+            `Tema aplicado: ${nextOption?.label || nextTheme}`,
+            'info'
+          );
+        }}
+        cloudUserEmail={cloudUser?.email}
+        isCloudConnected={Boolean(cloudUser)}
+        cloudSyncStatus={cloudSyncStatus}
+        onOpenCloudModal={() => setCloudAccountModalOpen(true)}
+        activePushReminders={activePushReminders}
+        pushConfig={pushConfig}
+        pushPermission={pushPermission}
+        onOpenPushCenter={() => setPushCenterOpen(true)}
+        mobileMenuOpen={mobileMenuOpen}
+        onSetMobileMenuOpen={setMobileMenuOpen}
+      />
 
       {/* Contenedor Principal */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Barra Superior Limpia */}
-        <header
-          id="tour-header-bar"
-          className="app-topbar no-print sticky top-0 z-30 flex items-center justify-between gap-4 px-4 sm:px-8 py-3.5 bg-[var(--surface)]/95 backdrop-blur-xs border-b border-[var(--border-hairline)]"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 rounded-xl text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] shrink-0"
-              aria-label="Abrir menú de navegación"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            <span className="text-lg font-bold font-editorial text-[var(--text-primary)] whitespace-nowrap truncate">
-              {navItems.find((n) => n.id === activeSection)?.label ||
-                'Mis Finanzas'}
-            </span>
-            <button
-              type="button"
-              onClick={() => toggleFavoriteSection(activeSection)}
-              title={
-                favoriteSections.includes(activeSection)
-                  ? 'Quitar esta sección de Favoritos'
-                  : 'Fijar esta sección en Favoritos del menú izquierdo'
-              }
-              className={`p-1.5 rounded-lg transition-colors shrink-0 ${
-                favoriteSections.includes(activeSection)
-                  ? 'text-amber-500 bg-amber-500/10'
-                  : 'text-[var(--text-secondary)] hover:text-amber-500 hover:bg-[var(--surface-subtle)]'
-              }`}
-              aria-label="Alternar favorito"
-            >
-              <Star
-                className={`w-4 h-4 ${
-                  favoriteSections.includes(activeSection)
-                    ? 'fill-amber-500'
-                    : ''
-                }`}
-              />
-            </button>
-          </div>
-
-          {/* Controles esenciales: Tasa del día + Descargar / Cargar JSON + Modo Oscuro + Notificaciones + Nuevo */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setCalcModalOpen(true)}
-              title={
-                appData.settings.lastOfficialRateDate
-                  ? `Tasa del día (${appData.settings.lastOfficialRateDate}) · Clic para abrir calculadora`
-                  : 'Tasa del día · Clic para abrir calculadora'
-              }
-              className="px-2.5 py-1.5 rounded-xl text-xs font-mono-tabular text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
-            >
-              <span className="hidden sm:inline font-sans text-[11px]">
-                Tasa:
-              </span>
-              <strong className="font-semibold text-[var(--text-primary)]">
-                {effectiveConversionRate
-                  ? `${formatearTasa(effectiveConversionRate, locale)} Bs`
-                  : 'Sin tasa'}
-              </strong>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCloudAccountModalOpen(true)}
-              title={
-                cloudUser
-                  ? `Nube conectada (${cloudUser.email || 'Google'}) · ${
-                      cloudSyncStatus === 'syncing'
-                        ? 'Sincronizando...'
-                        : cloudSyncStatus === 'error'
-                          ? 'Error de sincronización'
-                          : 'Al día'
-                    }`
-                  : 'Conectar sincronización en la nube (Google)'
-              }
-              aria-label="Sincronización en la nube"
-              className={`relative p-2 rounded-xl border border-transparent hover:border-[var(--border-hairline)] transition-colors ${
-                cloudUser
-                  ? cloudSyncStatus === 'error'
-                    ? 'text-[var(--expense-color)] hover:bg-[var(--surface-subtle)]'
-                    : 'text-[var(--income-color)] hover:bg-[var(--surface-subtle)]'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]'
-              }`}
-            >
-              {cloudUser ? (
-                <Cloud
-                  className={`w-4 h-4 ${cloudSyncStatus === 'syncing' ? 'animate-pulse' : ''}`}
-                />
-              ) : (
-                <CloudOff className="w-4 h-4" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleExportJson}
-              title="Descargar respaldo JSON"
-              aria-label="Descargar respaldo JSON"
-              className="p-2 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] border border-transparent hover:border-[var(--border-hairline)] transition-colors"
-            >
-              <Download className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => headerJsonInputRef.current?.click()}
-              title="Cargar respaldo JSON"
-              aria-label="Cargar respaldo JSON"
-              className="p-2 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] border border-transparent hover:border-[var(--border-hairline)] transition-colors"
-            >
-              <Upload className="w-4 h-4" />
-            </button>
-            <input
-              ref={headerJsonInputRef}
-              type="file"
-              accept=".json,application/json"
-              onChange={handleQuickHeaderImportJson}
-              className="hidden"
-            />
-
-            <button
-              type="button"
-              onClick={() => {
-                togglePrivacyMode();
-                showToast(
-                  isPrivacyMode
-                    ? 'Modo privacidad desactivado: montos visibles.'
-                    : 'Modo privacidad activado: montos ocultos.',
-                  'info'
-                );
-              }}
-              title={
-                isPrivacyMode
-                  ? 'Mostrar montos y saldos'
-                  : 'Ocultar montos y saldos (Modo privacidad)'
-              }
-              aria-label={
-                isPrivacyMode ? 'Mostrar montos' : 'Ocultar montos'
-              }
-              className={`p-2 rounded-xl border transition-colors ${
-                isPrivacyMode
-                  ? 'bg-[var(--pink-light)] text-[var(--pink-primary)] border-[var(--pink-primary)]/40'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] border-transparent hover:border-[var(--border-hairline)]'
-              }`}
-            >
-              {isPrivacyMode ? (
-                <EyeOff className="w-4 h-4" />
-              ) : (
-                <Eye className="w-4 h-4" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const currentOption = THEME_OPTIONS.find(
-                  (t) => t.id === currentTheme
-                );
-                const nextTheme: ThemeMode =
-                  currentOption?.pairedId ||
-                  (currentTheme.startsWith('dark') ? 'neobank' : 'dark-pro');
-                const nextOption = THEME_OPTIONS.find(
-                  (t) => t.id === nextTheme
-                );
-                setAppData((prev) => ({
-                  ...prev,
-                  settings: {
-                    ...prev.settings,
-                    themeMode: nextTheme,
-                  },
-                }));
-                showToast(
-                  `Tema aplicado: ${nextOption?.label || nextTheme}`,
-                  'info'
-                );
-              }}
-              title={
-                currentTheme.startsWith('dark')
-                  ? 'Cambiar a Modo Claro'
-                  : 'Cambiar a Modo Oscuro'
-              }
-              aria-label="Alternar Modo Claro / Oscuro"
-              className="p-2 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] border border-transparent hover:border-[var(--border-hairline)] transition-colors"
-            >
-              {currentTheme.startsWith('dark') ? (
-                <Sun className="w-4 h-4 text-amber-400" />
-              ) : (
-                <Moon className="w-4 h-4" />
-              )}
-            </button>
-
-            <PushNotificationBellButton
-              reminders={activePushReminders}
-              config={pushConfig}
-              permission={pushPermission}
-              onClick={() => setPushCenterOpen(true)}
-            />
-
-            <button
-              type="button"
-              onClick={() => setQuickCreateModalOpen(true)}
-              className="ml-1 px-4 py-2 text-xs font-semibold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] rounded-xl transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Nuevo</span>
-            </button>
-          </div>
-        </header>
-
-        {/* Menú Móvil Desplegable */}
-        {mobileMenuOpen && (
-          <div className="fixed inset-0 z-50 lg:hidden flex">
-            <div
-              className="fixed inset-0 bg-black/50"
-              onClick={() => setMobileMenuOpen(false)}
-            />
-            <div className="relative z-10 w-72 max-w-[85vw] bg-[var(--surface-subtle)] h-full flex flex-col justify-between p-5 overflow-y-auto">
-              <div>
-                <div className="flex items-center justify-between pb-4 border-b border-[var(--border-hairline)]">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <img
-                      src="/icon.svg?v=2"
-                      alt="Mis Finanzas"
-                      className="w-8 h-8 rounded-xl shadow-xs shrink-0"
-                    />
-                    <span className="text-lg font-bold font-editorial text-[var(--text-primary)] truncate">
-                      {appData.settings.userName}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-
-                <nav className="mt-4 space-y-3">
-                  {/* Favoritos en menú móvil */}
-                  <div className="space-y-1 pb-3 border-b border-[var(--border-hairline)]">
-                    <div className="px-3 py-1 flex items-center justify-between gap-2">
-                      <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                        <Star className="w-3 h-3 text-amber-500 fill-amber-500 shrink-0" />
-                        <span>Favoritos</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMobileMenuOpen(false);
-                          setFavoritesModalOpen(true);
-                        }}
-                        className="text-[10px] font-semibold text-[var(--pink-primary)] hover:underline whitespace-nowrap"
-                      >
-                        + Editar
-                      </button>
-                    </div>
-                    {favoriteNavItems.length === 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMobileMenuOpen(false);
-                          setFavoritesModalOpen(true);
-                        }}
-                        className="w-full px-3 py-2 text-[11px] text-[var(--text-secondary)] border border-dashed border-[var(--border-hairline)] rounded-xl text-left flex items-center gap-2"
-                      >
-                        <Plus className="w-3.5 h-3.5 text-[var(--pink-primary)] shrink-0" />
-                        <span>Agregar secciones favoritas</span>
-                      </button>
-                    ) : (
-                      favoriteNavItems.map((fav) => {
-                        const FavIcon = fav.icon;
-                        const isFavActive = activeSection === fav.id;
-                        return (
-                          <button
-                            key={`mob_fav_${fav.id}`}
-                            type="button"
-                            onClick={() => {
-                              setActiveSection(fav.id);
-                              setMobileMenuOpen(false);
-                            }}
-                            className={`w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium rounded-xl ${
-                              isFavActive
-                                ? 'bg-[var(--pink-primary)] text-white'
-                                : 'text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
-                            }`}
-                          >
-                            <FavIcon className="w-4 h-4 shrink-0" />
-                            <span className="truncate">{fav.label}</span>
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-
-                  {sidebarHubGroups.map((group) => (
-                    <div key={`mob_${group.groupTitle}`} className="space-y-1">
-                      <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)] opacity-75">
-                        {group.groupTitle}
-                      </div>
-                      {group.hubs.map((hub) => {
-                        const Icon = hub.icon;
-                        const isHubActive = hub.subSections.some(
-                          (s) => s.id === activeSection
-                        );
-                        return (
-                          <div key={`mob_${hub.hubId}`} className="space-y-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveSection(hub.defaultSection);
-                                if (hub.subSections.length <= 1) {
-                                  setMobileMenuOpen(false);
-                                }
-                              }}
-                              className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-medium rounded-xl ${
-                                isHubActive
-                                  ? 'bg-[var(--pink-primary)] text-white'
-                                  : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'
-                              }`}
-                            >
-                              <span className="flex items-center gap-3 min-w-0">
-                                <Icon className="w-4 h-4 shrink-0" />
-                                <span className="truncate">{hub.label}</span>
-                              </span>
-                              {hub.subSections.length > 1 && (
-                                <span
-                                  className={`text-[10px] font-mono-tabular px-1.5 py-0.5 rounded-md ${
-                                    isHubActive
-                                      ? 'bg-white/20 text-white'
-                                      : 'bg-[var(--surface)] text-[var(--text-secondary)]'
-                                  }`}
-                                >
-                                  {hub.subSections.length}
-                                </span>
-                              )}
-                            </button>
-                            {isHubActive && hub.subSections.length > 1 && (
-                              <div className="pl-5 pr-1 py-0.5 space-y-0.5 border-l-2 border-[var(--pink-primary)]/30 ml-4">
-                                {hub.subSections.map((sub) => {
-                                  const SubIcon = sub.icon;
-                                  const isSubActive = activeSection === sub.id;
-                                  return (
-                                    <button
-                                      key={`mob_sub_${sub.id}`}
-                                      type="button"
-                                      onClick={() => {
-                                        setActiveSection(sub.id);
-                                        setMobileMenuOpen(false);
-                                      }}
-                                      className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] ${
-                                        isSubActive
-                                          ? 'font-bold text-[var(--pink-primary)] bg-[var(--pink-light)]/70'
-                                          : 'font-medium text-[var(--text-secondary)]'
-                                      }`}
-                                    >
-                                      <SubIcon className="w-3.5 h-3.5 shrink-0" />
-                                      <span className="truncate">
-                                        {sub.shortLabel}
-                                      </span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ))}
-                </nav>
-
-                <div className="mt-4 space-y-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      setWrappedModalOpen(true);
-                    }}
-                    className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-bold rounded-xl bg-gradient-to-r from-[#7C5CFC]/15 via-[#EC4899]/15 to-[#10B981]/15 text-[var(--text-primary)] border border-[#EC4899]/40"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Sparkles className="w-4 h-4 text-[#EC4899] shrink-0" />
-                      <span>Mi Wrapped (Historias)</span>
-                    </span>
-                    <span className="text-[10px] font-mono-tabular font-bold px-1.5 py-0.5 rounded bg-[#EC4899]/20 text-[#EC4899]">
-                      Stories
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleStartGuidedTour}
-                    className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-semibold rounded-xl bg-[var(--surface)] text-[var(--pink-primary)] border border-[var(--border-hairline)]"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Compass className="w-4 h-4 shrink-0" />
-                      <span>Reproducir Tutorial</span>
-                    </span>
-                    <span className="text-[10px] font-mono-tabular px-1.5 py-0.5 rounded bg-[var(--pink-light)]">
-                      Tour
-                    </span>
-                  </button>
-                  <PWAInstallButton variant="sidebar" />
-                </div>
-              </div>
-
-              <div className="pt-4 border-t border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]">
-                Tus datos financieros se guardan en este navegador. Descarga copias de seguridad periódicamente para evitar perderlos.
-              </div>
-            </div>
-          </div>
-        )}
 
         {/* Notificación Flotante */}
         {toast && (
