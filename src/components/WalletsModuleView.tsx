@@ -4321,970 +4321,1174 @@ export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
       {/* ===================================================================== */}
       {/* VISTA 4: FORMULARIO CREAR / EDITAR CUENTA                             */}
       {/* ===================================================================== */}
-      {activeViewTab === 'form' && (
-        <div className="max-w-3xl mx-auto">
-          <form
-            onSubmit={handleSaveWallet}
-            className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden"
-          >
-            <div className="px-6 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                  {editingWallet
-                    ? `Editar cuenta: ${editingWallet.name}`
-                    : 'Nueva billetera o cuenta'}
-                </h2>
-                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  Configura la moneda, saldo inicial y comisiones automáticas.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  resetForm();
-                  setActiveViewTab('single');
-                }}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface-subtle)] border border-[var(--border-hairline)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Volver</span>
-              </button>
-            </div>
+      {activeViewTab === 'form' && (() => {
+        const hasAutoCommissions =
+          Number(comisionPagoMovilStr) > 0 ||
+          Number(comisionTransferenciaStr) > 0;
+        const COLOR_SWATCHES = [
+          { hex: '#F59E0B', label: 'Dorado' },
+          { hex: '#10B981', label: 'Verde' },
+          { hex: '#3B82F6', label: 'Azul' },
+          { hex: '#EC4899', label: 'Rosa' },
+          { hex: '#8B5CF6', label: 'Violeta' },
+          { hex: '#64748B', label: 'Neutro' },
+        ];
+        const BANK_PRESETS = [
+          {
+            name: 'Efectivo (Bs)',
+            rawName: '',
+            pm: '0',
+            tr: '0',
+            trTipo: 'fixed_ves' as const,
+            curr: 'VES',
+            type: 'cash_ves' as const,
+            bonus: false,
+            cash: true,
+          },
+          {
+            name: 'Efectivo ($)',
+            rawName: '',
+            pm: '0',
+            tr: '0',
+            trTipo: 'fixed_ves' as const,
+            curr: 'USD',
+            type: 'cash_usd' as const,
+            bonus: false,
+            cash: true,
+          },
+          {
+            name: 'Todoticket Integral',
+            rawName: 'Todoticket Integral',
+            pm: '0',
+            tr: '1.5',
+            trTipo: 'percent' as const,
+            curr: 'VES',
+            type: 'bank_ves' as const,
+            bonus: true,
+            cash: false,
+          },
+          {
+            name: 'Mercantil',
+            rawName: 'Mercantil',
+            pm: '0.3',
+            tr: '54',
+            trTipo: 'fixed_ves' as const,
+            curr: 'VES',
+            type: 'bank_ves' as const,
+            bonus: false,
+            cash: false,
+          },
+          {
+            name: 'Venezuela',
+            rawName: 'Banco de Venezuela',
+            pm: '0.3',
+            tr: '54',
+            trTipo: 'fixed_ves' as const,
+            curr: 'VES',
+            type: 'bank_ves' as const,
+            bonus: false,
+            cash: false,
+          },
+          {
+            name: 'Banesco',
+            rawName: 'Banesco',
+            pm: '0.3',
+            tr: '54',
+            trTipo: 'fixed_ves' as const,
+            curr: 'VES',
+            type: 'bank_ves' as const,
+            bonus: false,
+            cash: false,
+          },
+          {
+            name: 'Provincial',
+            rawName: 'BBVA Provincial',
+            pm: '0.3',
+            tr: '54',
+            trTipo: 'fixed_ves' as const,
+            curr: 'VES',
+            type: 'bank_ves' as const,
+            bonus: false,
+            cash: false,
+          },
+          {
+            name: 'Bancamiga',
+            rawName: 'Bancamiga',
+            pm: '0.3',
+            tr: '54',
+            trTipo: 'fixed_ves' as const,
+            curr: 'VES',
+            type: 'bank_ves' as const,
+            bonus: false,
+            cash: false,
+          },
+          {
+            name: 'BNC',
+            rawName: 'BNC',
+            pm: '0.3',
+            tr: '54',
+            trTipo: 'fixed_ves' as const,
+            curr: 'VES',
+            type: 'bank_ves' as const,
+            bonus: false,
+            cash: false,
+          },
+          {
+            name: 'Mercantil Visa Dorada',
+            rawName: 'Mercantil',
+            pm: '0',
+            tr: '0',
+            trTipo: 'fixed_ves' as const,
+            curr: 'VES',
+            type: 'credit_card' as const,
+            bonus: false,
+            cash: false,
+            creditCard: true,
+          },
+          {
+            name: 'Zelle / USD',
+            rawName: 'Zelle / USD',
+            pm: '0',
+            tr: '0',
+            trTipo: 'fixed_ves' as const,
+            curr: 'USD',
+            type: 'digital_usd' as const,
+            bonus: false,
+            cash: false,
+          },
+        ];
 
-            <div className="p-6 space-y-6">
-              {/* 1. Identidad & Plantillas rápidas */}
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1.5">
-                    Nombre de la cuenta o billetera *
-                  </label>
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Ej. Banco Mercantil Bs, Zelle Personal, Binance USDT..."
-                    className="w-full px-3.5 py-2.5 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
-                  />
+        return (
+          <div className="max-w-[1060px] mx-auto">
+            <form
+              onSubmit={handleSaveWallet}
+              className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden shadow-xs"
+            >
+              {/* Cabecera del Formulario */}
+              <div className="px-6 sm:px-7 py-5 border-b border-[var(--border-hairline)] flex items-start justify-between gap-4">
+                <div className="flex flex-col gap-1 min-w-0">
+                  <h2 className="text-xl sm:text-[22px] font-bold tracking-tight text-[var(--text-primary)] leading-snug">
+                    {editingWallet
+                      ? `Editar cuenta: ${editingWallet.name}`
+                      : 'Nueva billetera o cuenta'}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                    Configura la moneda, saldo inicial, comisiones bancarias automáticas y comportamiento especial.
+                  </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetForm();
+                    setActiveViewTab('single');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Volver</span>
+                </button>
+              </div>
 
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="block text-xs font-semibold text-[var(--text-primary)]">
-                      Banco o plataforma (opcional)
+              {/* Cuerpo en 2 Columnas (7 / 5) */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border-hairline)]">
+                {/* COLUMNA IZQUIERDA (7 cols): Identidad, Saldo Inicial y Comisiones */}
+                <div className="lg:col-span-7 p-6 sm:p-7 flex flex-col gap-5">
+                  {/* Nombre de la cuenta */}
+                  <div className="flex flex-col gap-1.5">
+                    <label
+                      htmlFor="wallet-form-name"
+                      className="text-xs font-semibold text-[var(--text-secondary)]"
+                    >
+                      Nombre de la cuenta o billetera *
                     </label>
-                    <span className="text-[11px] text-[var(--text-secondary)]">
-                      Atajos con comisiones preconfiguradas
-                    </span>
+                    <input
+                      id="wallet-form-name"
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Ej. Banco Mercantil Bs, Zelle Personal, Binance USDT..."
+                      className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-4 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/70 focus:outline-none focus:border-[var(--pink-primary)] focus:ring-1 focus:ring-[var(--pink-primary)] transition-colors"
+                    />
                   </div>
-                  <input
-                    type="text"
-                    value={banco}
-                    onChange={(e) => setBanco(e.target.value)}
-                    disabled={isCash}
-                    placeholder={
-                      isCash
-                        ? 'No aplica (Dinero en efectivo)'
-                        : 'Ej. Mercantil, Banesco, Binance, Todoticket...'
-                    }
-                    className="w-full px-3.5 py-2.5 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl disabled:opacity-50 focus:outline-none focus:border-[var(--pink-primary)]"
-                  />
-                  <div className="flex flex-wrap gap-1.5 mt-2">
-                    {[
-                      {
-                        name: 'Efectivo (Bs)',
-                        rawName: '',
-                        pm: '0',
-                        tr: '0',
-                        trTipo: 'fixed_ves' as const,
-                        curr: 'VES',
-                        type: 'cash_ves' as const,
-                        bonus: false,
-                        cash: true,
-                      },
-                      {
-                        name: 'Efectivo ($)',
-                        rawName: '',
-                        pm: '0',
-                        tr: '0',
-                        trTipo: 'fixed_ves' as const,
-                        curr: 'USD',
-                        type: 'cash_usd' as const,
-                        bonus: false,
-                        cash: true,
-                      },
-                      {
-                        name: 'Todoticket Integral',
-                        rawName: 'Todoticket Integral',
-                        pm: '0',
-                        tr: '1.5',
-                        trTipo: 'percent' as const,
-                        curr: 'VES',
-                        type: 'bank_ves' as const,
-                        bonus: true,
-                        cash: false,
-                      },
-                      {
-                        name: 'Mercantil',
-                        rawName: 'Mercantil',
-                        pm: '0.3',
-                        tr: '54',
-                        trTipo: 'fixed_ves' as const,
-                        curr: 'VES',
-                        type: 'bank_ves' as const,
-                        bonus: false,
-                        cash: false,
-                      },
-                      {
-                        name: 'Venezuela',
-                        rawName: 'Banco de Venezuela',
-                        pm: '0.3',
-                        tr: '54',
-                        trTipo: 'fixed_ves' as const,
-                        curr: 'VES',
-                        type: 'bank_ves' as const,
-                        bonus: false,
-                        cash: false,
-                      },
-                      {
-                        name: 'Banesco',
-                        rawName: 'Banesco',
-                        pm: '0.3',
-                        tr: '54',
-                        trTipo: 'fixed_ves' as const,
-                        curr: 'VES',
-                        type: 'bank_ves' as const,
-                        bonus: false,
-                        cash: false,
-                      },
-                      {
-                        name: 'Provincial',
-                        rawName: 'BBVA Provincial',
-                        pm: '0.3',
-                        tr: '54',
-                        trTipo: 'fixed_ves' as const,
-                        curr: 'VES',
-                        type: 'bank_ves' as const,
-                        bonus: false,
-                        cash: false,
-                      },
-                      {
-                        name: 'Bancamiga',
-                        rawName: 'Bancamiga',
-                        pm: '0.3',
-                        tr: '54',
-                        trTipo: 'fixed_ves' as const,
-                        curr: 'VES',
-                        type: 'bank_ves' as const,
-                        bonus: false,
-                        cash: false,
-                      },
-                      {
-                        name: 'BNC',
-                        rawName: 'BNC',
-                        pm: '0.3',
-                        tr: '54',
-                        trTipo: 'fixed_ves' as const,
-                        curr: 'VES',
-                        type: 'bank_ves' as const,
-                        bonus: false,
-                        cash: false,
-                      },
-                      {
-                        name: 'Mercantil Visa Dorada',
-                        rawName: 'Mercantil',
-                        pm: '0',
-                        tr: '0',
-                        trTipo: 'fixed_ves' as const,
-                        curr: 'VES',
-                        type: 'credit_card' as const,
-                        bonus: false,
-                        cash: false,
-                        creditCard: true,
-                      },
-                      {
-                        name: 'Zelle / USD',
-                        rawName: 'Zelle / USD',
-                        pm: '0',
-                        tr: '0',
-                        trTipo: 'fixed_ves' as const,
-                        curr: 'USD',
-                        type: 'digital_usd' as const,
-                        bonus: false,
-                        cash: false,
-                      },
-                    ].map((b) => (
-                      <button
-                        key={b.name}
-                        type="button"
-                        onClick={() => {
-                          setBanco(b.rawName);
-                          const isCreditPreset = Boolean(
-                            'creditCard' in b && b.creditCard
-                          );
-                          if (isCreditPreset) {
+
+                  {/* Banco o plataforma + Atajos rápidos */}
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor="wallet-form-bank"
+                        className="text-xs font-semibold text-[var(--text-secondary)]"
+                      >
+                        Banco o plataforma (opcional)
+                      </label>
+                      <span className="text-[11px] font-semibold text-[var(--pink-primary)]">
+                        Atajos con comisiones preconfiguradas
+                      </span>
+                    </div>
+                    <input
+                      id="wallet-form-bank"
+                      type="text"
+                      value={banco}
+                      onChange={(e) => setBanco(e.target.value)}
+                      disabled={isCash}
+                      placeholder={
+                        isCash
+                          ? 'No aplica (Dinero en efectivo)'
+                          : 'Ej. Mercantil, Banesco, Binance, Todoticket...'
+                      }
+                      className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-4 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/70 disabled:opacity-50 focus:outline-none focus:border-[var(--pink-primary)] focus:ring-1 focus:ring-[var(--pink-primary)] transition-colors"
+                    />
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {BANK_PRESETS.map((b) => {
+                        const isCreditPreset = Boolean(
+                          'creditCard' in b && b.creditCard
+                        );
+                        const isSelectedPreset = isCreditPreset
+                          ? isCreditCard &&
+                            banco.toLowerCase().includes('mercantil')
+                          : b.cash
+                            ? isCash && currency === b.curr
+                            : b.bonus
+                              ? isBonusCard
+                              : !isCash &&
+                                !isCreditCard &&
+                                !isBonusCard &&
+                                banco.trim().toLowerCase() ===
+                                  b.rawName.toLowerCase() &&
+                                currency === b.curr;
+
+                        return (
+                          <button
+                            key={b.name}
+                            type="button"
+                            onClick={() => {
+                              setBanco(b.rawName);
+                              if (isCreditPreset) {
+                                setIsCreditCard(true);
+                                setIsCash(false);
+                                setIsBonusCard(false);
+                                setIsThirdPartyExpenseAccount(false);
+                                setIsPassThroughAccount(false);
+                                setName('Mercantil · Visa Dorada');
+                                setCreditCardLabel('Visa Dorada');
+                                setCreditLimitStr('200000');
+                                setInitialBalanceStr('0');
+                                setStatementCutoffDayStr('15');
+                                setPaymentDueDayStr('25');
+                                const mercantilDebit =
+                                  linkableDebitWallets.find(
+                                    (w) =>
+                                      (w.banco || w.name)
+                                        .toLowerCase()
+                                        .includes('mercantil') &&
+                                      w.currency === 'VES'
+                                  );
+                                if (mercantilDebit) {
+                                  setLinkedBankWalletId(mercantilDebit.id);
+                                }
+                                setColor('#F59E0B');
+                              } else if (b.cash) {
+                                setIsCreditCard(false);
+                                setName(
+                                  b.curr === 'VES'
+                                    ? 'Efectivo en Bolívares (Bs)'
+                                    : 'Efectivo en Dólares ($)'
+                                );
+                                setColor('#10B981');
+                              } else {
+                                setIsCreditCard(false);
+                                if (!name || name === banco || isCash) {
+                                  setName(
+                                    `${b.rawName} ${b.curr === 'VES' ? '(Bs)' : '(USD)'}`
+                                  );
+                                }
+                              }
+                              setComisionPagoMovilStr(b.pm);
+                              setComisionTransferenciaTipo(b.trTipo);
+                              setComisionTransferenciaStr(b.tr);
+                              setCurrency(b.curr as CurrencyCode);
+                              setWalletType(b.type);
+                              setIsBonusCard(b.bonus);
+                              setIsCash(b.cash);
+                              if (b.bonus) setColor('#8B5CF6');
+                            }}
+                            className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors whitespace-nowrap ${
+                              isSelectedPreset
+                                ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)] shadow-2xs'
+                                : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+                            }`}
+                          >
+                            {b.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Tipo de cuenta & Moneda principal */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="flex flex-col gap-1.5">
+                      <label
+                        htmlFor="wallet-form-type"
+                        className="text-xs font-semibold text-[var(--text-secondary)]"
+                      >
+                        Tipo de cuenta
+                      </label>
+                      <select
+                        id="wallet-form-type"
+                        value={walletType}
+                        onChange={(e) => {
+                          const nextType = e.target.value as WalletKind;
+                          setWalletType(nextType);
+                          if (nextType === 'credit_card') {
                             setIsCreditCard(true);
                             setIsCash(false);
                             setIsBonusCard(false);
                             setIsThirdPartyExpenseAccount(false);
                             setIsPassThroughAccount(false);
-                            setName('Mercantil · Visa Dorada');
-                            setCreditCardLabel('Visa Dorada');
-                            setCreditLimitStr('200000');
-                            setInitialBalanceStr('0');
-                            setStatementCutoffDayStr('15');
-                            setPaymentDueDayStr('25');
-                            const mercantilDebit = linkableDebitWallets.find(
-                              (w) =>
-                                (w.banco || w.name)
-                                  .toLowerCase()
-                                  .includes('mercantil') &&
-                                w.currency === 'VES'
-                            );
-                            if (mercantilDebit) {
-                              setLinkedBankWalletId(mercantilDebit.id);
-                            }
-                            setColor('#C89B3C');
-                          } else if (b.cash) {
+                            setComisionPagoMovilStr('0');
+                            setComisionTransferenciaStr('0');
+                          } else if (
+                            nextType === 'cash_ves' ||
+                            nextType === 'cash_usd'
+                          ) {
                             setIsCreditCard(false);
-                            setName(
-                              b.curr === 'VES'
-                                ? 'Efectivo en Bolívares (Bs)'
-                                : 'Efectivo en Dólares ($)'
-                            );
-                            setColor('#10B981');
+                            setIsCash(true);
+                            setIsBonusCard(false);
+                            setComisionPagoMovilStr('0');
+                            setComisionTransferenciaStr('0');
                           } else {
                             setIsCreditCard(false);
-                            if (!name || name === banco || isCash) {
-                              setName(
-                                `${b.rawName} ${b.curr === 'VES' ? '(Bs)' : '(USD)'}`
-                              );
-                            }
+                            setIsCash(false);
                           }
-                          setComisionPagoMovilStr(b.pm);
-                          setComisionTransferenciaTipo(b.trTipo);
-                          setComisionTransferenciaStr(b.tr);
-                          setCurrency(b.curr as CurrencyCode);
-                          setWalletType(b.type);
-                          setIsBonusCard(b.bonus);
-                          setIsCash(b.cash);
-                          if (b.bonus) setColor('#6366F1');
+                          if (
+                            nextType === 'bank_ves' ||
+                            nextType === 'cash_ves'
+                          ) {
+                            setCurrency('VES');
+                          } else if (
+                            nextType === 'digital_usd' ||
+                            nextType === 'bank_usd' ||
+                            nextType === 'cash_usd'
+                          ) {
+                            if (currency === 'VES') setCurrency('USD');
+                          }
                         }}
-                        className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-[var(--surface-subtle)] hover:bg-[var(--pink-light)] hover:text-[var(--pink-primary)] text-[var(--text-secondary)] border border-[var(--border-hairline)] transition-colors whitespace-nowrap"
+                        className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] focus:ring-1 focus:ring-[var(--pink-primary)]"
                       >
-                        {b.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* 2. Tipo, Moneda & Saldo Inicial */}
-              <div className="pt-5 border-t border-[var(--border-divider)] space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1.5">
-                      Tipo de cuenta
-                    </label>
-                    <select
-                      value={walletType}
-                      onChange={(e) => {
-                        const nextType = e.target.value as WalletKind;
-                        setWalletType(nextType);
-                        if (nextType === 'credit_card') {
-                          setIsCreditCard(true);
-                          setIsCash(false);
-                          setIsBonusCard(false);
-                          setIsThirdPartyExpenseAccount(false);
-                          setIsPassThroughAccount(false);
-                          setComisionPagoMovilStr('0');
-                          setComisionTransferenciaStr('0');
-                        } else if (
-                          nextType === 'cash_ves' ||
-                          nextType === 'cash_usd'
-                        ) {
-                          setIsCreditCard(false);
-                          setIsCash(true);
-                          setIsBonusCard(false);
-                          setComisionPagoMovilStr('0');
-                          setComisionTransferenciaStr('0');
-                        } else {
-                          setIsCreditCard(false);
-                          setIsCash(false);
-                        }
-                        if (nextType === 'bank_ves' || nextType === 'cash_ves') {
-                          setCurrency('VES');
-                        } else if (
-                          nextType === 'digital_usd' ||
-                          nextType === 'bank_usd' ||
-                          nextType === 'cash_usd'
-                        ) {
-                          if (currency === 'VES') setCurrency('USD');
-                        }
-                      }}
-                      className="w-full px-3.5 py-2.5 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-                    >
-                      <option value="digital_usd">
-                        Zelle / Binance / Digital USD / USDT
-                      </option>
-                      <option value="bank_ves">
-                        Banco Nacional (Bs / Pago Móvil)
-                      </option>
-                      <option value="bank_usd">Cuenta Bancaria USD</option>
-                      <option value="credit_card">
-                        Tarjeta de Crédito (Línea rotativa)
-                      </option>
-                      <option value="cash_usd">Efectivo USD ($)</option>
-                      <option value="cash_ves">Efectivo Bs (VES)</option>
-                      <option value="other">Otra</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1.5">
-                      Moneda principal
-                    </label>
-                    <select
-                      value={currency}
-                      onChange={(e) => {
-                        const nextCurr = e.target.value as CurrencyCode;
-                        setCurrency(nextCurr);
-                        if (isCash) {
-                          setWalletType(
-                            nextCurr === 'VES' ? 'cash_ves' : 'cash_usd'
-                          );
-                        }
-                      }}
-                      className="w-full px-3.5 py-2.5 text-xs font-semibold bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-                    >
-                      <option value="USD">USD ($) — Dólares</option>
-                      <option value="VES">VES (Bs) — Bolívares</option>
-                      <option value="USDT">USDT — Cripto</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="p-4 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-semibold text-[var(--text-primary)]">
-                      {isCreditCard
-                        ? `Deuda inicial ya consumida (${currency === 'VES' ? 'Bs' : currency}) — 0 si está en cero`
-                        : `Saldo inicial (${currency === 'VES' ? 'Bs' : currency})`}
-                    </label>
-                    <div className="inline-flex rounded-lg bg-[var(--surface)] p-0.5 border border-[var(--border-hairline)] text-[11px]">
-                      <button
-                        type="button"
-                        onClick={() => setCurrency('VES')}
-                        className={`px-2.5 py-0.5 rounded-md font-medium transition-colors ${
-                          currency === 'VES'
-                            ? 'bg-[var(--pink-primary)] text-white'
-                            : 'text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        En Bs
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setCurrency('USD')}
-                        className={`px-2.5 py-0.5 rounded-md font-medium transition-colors ${
-                          currency !== 'VES'
-                            ? 'bg-[var(--income-color)] text-white'
-                            : 'text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        En USD
-                      </button>
+                        <option value="digital_usd">
+                          Zelle / Binance / Digital USD / USDT
+                        </option>
+                        <option value="bank_ves">
+                          Banco Nacional (Bs / Pago Móvil)
+                        </option>
+                        <option value="bank_usd">Cuenta Bancaria USD</option>
+                        <option value="credit_card">
+                          Tarjeta de Crédito (Línea rotativa)
+                        </option>
+                        <option value="cash_usd">Efectivo USD ($)</option>
+                        <option value="cash_ves">Efectivo Bs (VES)</option>
+                        <option value="other">Otra</option>
+                      </select>
                     </div>
-                  </div>
 
-                  <div className="relative">
-                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold font-mono-tabular text-[var(--text-secondary)]">
-                      {currency === 'VES' ? 'Bs' : '$'}
-                    </span>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={initialBalanceStr}
-                      onChange={(e) => setInitialBalanceStr(e.target.value)}
-                      placeholder={
-                        currency === 'VES' ? 'Ej. 5000.00' : 'Ej. 150.00'
-                      }
-                      className="w-full pl-9 pr-3 py-2.5 text-sm font-bold font-mono-tabular bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
-                    />
-                  </div>
-
-                  {currency === 'VES' && (
-                    <UsdToVesHelper
-                      officialRate={appData.settings.lastOfficialRate}
-                      defaultManualRate={appData.settings.defaultExchangeRate}
-                      currentRate={activeRate}
-                      locale={locale}
-                      compact
-                      onApplyVesAmount={(vesStr) => {
-                        setInitialBalanceStr(vesStr);
-                      }}
-                    />
-                  )}
-
-                  <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-                    <span>
-                      Equivalente en{' '}
-                      {currency === 'VES' ? 'Dólares (USD)' : 'Bolívares (Bs)'}:
-                    </span>
-                    <strong className="text-[var(--text-primary)]">
-                      ≈{' '}
-                      {currency === 'VES'
-                        ? displayMonto(
-                            activeRate > 0 ? parsedInitialNumber / activeRate : 0,
-                            'USD',
-                            locale
-                          )
-                        : displayMonto(
-                            parsedInitialNumber * activeRate,
-                            'VES',
-                            locale
-                          )}
-                    </strong>
-                  </div>
-                </div>
-              </div>
-
-              {/* 3. Comisiones bancarias */}
-              <div className="pt-5 border-t border-[var(--border-divider)] space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                    <CreditCard className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-                    <span>Comisiones bancarias automáticas</span>
-                  </span>
-                  <span className="text-[11px] text-[var(--text-secondary)]">
-                    Aplica en egresos y traspasos
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                      % Pago Móvil (mín. 14 Bs)
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={comisionPagoMovilStr}
-                        onChange={(e) => setComisionPagoMovilStr(e.target.value)}
-                        placeholder="0.3"
-                        className="w-full px-3 py-2 pr-7 text-xs font-mono-tabular bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-                      />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--text-secondary)]">
-                        %
-                      </span>
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
-                        Transferencia otro banco
+                    <div className="flex flex-col gap-1.5">
+                      <label
+                        htmlFor="wallet-form-currency"
+                        className="text-xs font-semibold text-[var(--text-secondary)]"
+                      >
+                        Moneda principal
                       </label>
-                      <div className="inline-flex rounded-md bg-[var(--surface-subtle)] p-0.5 border border-[var(--border-hairline)] text-[10px]">
+                      <select
+                        id="wallet-form-currency"
+                        value={currency}
+                        onChange={(e) => {
+                          const nextCurr = e.target.value as CurrencyCode;
+                          setCurrency(nextCurr);
+                          if (isCash) {
+                            setWalletType(
+                              nextCurr === 'VES' ? 'cash_ves' : 'cash_usd'
+                            );
+                          }
+                        }}
+                        className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-3.5 py-2.5 text-sm font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] focus:ring-1 focus:ring-[var(--pink-primary)]"
+                      >
+                        <option value="USD">USD ($) — Dólares</option>
+                        <option value="VES">VES (Bs) — Bolívares</option>
+                        <option value="USDT">USDT — Cripto</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Caja de Saldo Inicial */}
+                  <div className="bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-2xl p-4 flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor="wallet-form-balance"
+                        className="text-[13px] font-semibold text-[var(--text-primary)]"
+                      >
+                        {isCreditCard
+                          ? `Deuda inicial consumida (${currency === 'VES' ? 'Bs' : currency})`
+                          : `Saldo inicial (${currency === 'VES' ? 'Bs' : currency})`}
+                      </label>
+                      <div className="inline-flex items-center p-0.5 rounded-full bg-[var(--surface)] border border-[var(--border-hairline)]">
                         <button
                           type="button"
-                          onClick={() => {
-                            setComisionTransferenciaTipo('percent');
-                            if (
-                              comisionTransferenciaStr === '54' ||
-                              comisionTransferenciaStr === '0'
-                            ) {
-                              setComisionTransferenciaStr('1.5');
-                            }
-                          }}
-                          className={`px-2 py-0.5 rounded font-semibold ${
-                            comisionTransferenciaTipo === 'percent'
+                          onClick={() => setCurrency('VES')}
+                          className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
+                            currency === 'VES'
                               ? 'bg-[var(--pink-primary)] text-white'
-                              : 'text-[var(--text-secondary)]'
+                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                           }`}
                         >
-                          %
+                          En Bs
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            setComisionTransferenciaTipo('fixed_ves');
-                            if (
-                              Number(comisionTransferenciaStr) < 5 &&
-                              currency === 'VES'
-                            ) {
-                              setComisionTransferenciaStr('54');
-                            }
-                          }}
-                          className={`px-2 py-0.5 rounded font-semibold ${
-                            comisionTransferenciaTipo === 'fixed_ves'
-                              ? 'bg-[var(--pink-primary)] text-white'
-                              : 'text-[var(--text-secondary)]'
+                          onClick={() => setCurrency('USD')}
+                          className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
+                            currency !== 'VES'
+                              ? 'bg-[var(--income-color)] text-white'
+                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                           }`}
                         >
-                          Bs
+                          En USD
                         </button>
                       </div>
                     </div>
-                    <div className="relative">
+
+                    <div className="relative flex items-center">
+                      <span className="absolute left-3.5 text-sm font-bold font-mono-tabular text-[var(--text-secondary)]">
+                        {currency === 'VES' ? 'Bs' : '$'}
+                      </span>
                       <input
+                        id="wallet-form-balance"
                         type="number"
                         step="0.01"
-                        min="0"
-                        value={comisionTransferenciaStr}
-                        onChange={(e) =>
-                          setComisionTransferenciaStr(e.target.value)
-                        }
+                        value={initialBalanceStr}
+                        onChange={(e) => setInitialBalanceStr(e.target.value)}
                         placeholder={
-                          comisionTransferenciaTipo === 'percent'
-                            ? '1.5'
-                            : '54.00'
+                          currency === 'VES' ? 'Ej. 5000.00' : 'Ej. 150.00'
                         }
-                        className="w-full px-3 py-2 pr-8 text-xs font-mono-tabular bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
+                        className="w-full rounded-xl bg-[var(--surface)] border border-[var(--border-input)] pl-10 pr-4 py-2.5 text-base font-bold font-mono-tabular text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] focus:ring-1 focus:ring-[var(--pink-primary)]"
                       />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-[var(--text-secondary)]">
-                        {comisionTransferenciaTipo === 'percent' ? '%' : 'Bs'}
+                    </div>
+
+                    {currency === 'VES' && (
+                      <UsdToVesHelper
+                        officialRate={appData.settings.lastOfficialRate}
+                        defaultManualRate={appData.settings.defaultExchangeRate}
+                        currentRate={activeRate}
+                        locale={locale}
+                        compact
+                        onApplyVesAmount={(vesStr) => {
+                          setInitialBalanceStr(vesStr);
+                        }}
+                      />
+                    )}
+
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[var(--text-secondary)]">
+                        Equivalente en{' '}
+                        {currency === 'VES'
+                          ? 'Dólares (USD)'
+                          : 'Bolívares (Bs)'}
+                        :
+                      </span>
+                      <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                        ≈{' '}
+                        {currency === 'VES'
+                          ? displayMonto(
+                              activeRate > 0
+                                ? parsedInitialNumber / activeRate
+                                : 0,
+                              'USD',
+                              locale
+                            )
+                          : displayMonto(
+                              parsedInitialNumber * activeRate,
+                              'VES',
+                              locale
+                            )}
                       </span>
                     </div>
                   </div>
-                </div>
-              </div>
 
-              {/* 4. Modos Especiales de Cuenta */}
-              <div className="pt-5 border-t border-[var(--border-divider)] space-y-3">
-                <span className="text-xs font-semibold text-[var(--text-primary)] block">
-                  Comportamiento especial (opcional)
-                </span>
-
-                {/* Efectivo */}
-                <div className="p-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-2.5">
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={isCash}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setIsCash(checked);
-                        if (checked) {
-                          setIsBonusCard(false);
-                          setIsThirdPartyExpenseAccount(false);
-                          setBanco('');
-                          setComisionPagoMovilStr('0');
-                          setComisionTransferenciaStr('0');
-                          if (currency === 'VES') {
-                            setWalletType('cash_ves');
-                            if (!name || name === 'Todoticket Integral (Bs)') {
-                              setName('Efectivo en Bolívares (Bs)');
+                  {/* Caja de Comisiones Bancarias Automáticas */}
+                  <div className="bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-2xl p-4 flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={hasAutoCommissions}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setComisionPagoMovilStr('0.3');
+                              setComisionTransferenciaTipo('fixed_ves');
+                              setComisionTransferenciaStr('54');
+                            } else {
+                              setComisionPagoMovilStr('0');
+                              setComisionTransferenciaStr('0');
                             }
-                          } else {
-                            setWalletType('cash_usd');
-                            if (!name || name === 'Todoticket Integral (Bs)') {
-                              setName('Efectivo en Dólares ($)');
-                            }
-                          }
-                          setColor('#10B981');
-                        } else {
-                          setWalletType(
-                            currency === 'VES' ? 'bank_ves' : 'digital_usd'
-                          );
-                        }
-                      }}
-                      className="mt-0.5 rounded accent-[var(--income-color)]"
-                    />
-                    <div className="text-xs">
-                      <span className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                        <Banknote className="w-3.5 h-3.5 text-[var(--income-color)]" />
-                        <span>Dinero físico en Efectivo ($ o Bs)</span>
-                      </span>
-                      <span className="text-[11px] text-[var(--text-secondary)] block mt-0.5">
-                        Separa tu saldo en efectivo del saldo en cuentas bancarias en el Dashboard.
+                          }}
+                          className="rounded border-[var(--border-input)] accent-[var(--pink-primary)]"
+                        />
+                        <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                          Comisiones bancarias automáticas
+                        </span>
+                      </label>
+                      <span className="text-[11px] text-[var(--text-secondary)]">
+                        Aplica en egresos y traspasos
                       </span>
                     </div>
-                  </label>
 
-                  {isCash && (
-                    <div className="grid grid-cols-2 gap-2 pl-6">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCurrency('VES');
-                          setWalletType('cash_ves');
-                          if (
-                            !name ||
-                            name === 'Efectivo en Dólares ($)' ||
-                            name === 'Efectivo USD ($)'
-                          ) {
-                            setName('Efectivo en Bolívares (Bs)');
-                          }
-                        }}
-                        className={`py-1.5 px-2.5 rounded-lg text-xs font-medium border transition-colors ${
-                          currency === 'VES'
-                            ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
-                            : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
-                        }`}
-                      >
-                        Efectivo en Bs
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCurrency('USD');
-                          setWalletType('cash_usd');
-                          if (
-                            !name ||
-                            name === 'Efectivo en Bolívares (Bs)' ||
-                            name === 'Efectivo Bs'
-                          ) {
-                            setName('Efectivo en Dólares ($)');
-                          }
-                        }}
-                        className={`py-1.5 px-2.5 rounded-lg text-xs font-medium border transition-colors ${
-                          currency !== 'VES'
-                            ? 'bg-[var(--income-color)] text-white border-[var(--income-color)]'
-                            : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
-                        }`}
-                      >
-                        Efectivo en Dólares ($)
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Tarjeta de Crédito / Línea rotativa */}
-                <div className="p-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-3">
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={isCreditCard}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setIsCreditCard(checked);
-                        if (checked) {
-                          setWalletType('credit_card');
-                          setIsCash(false);
-                          setIsBonusCard(false);
-                          setIsThirdPartyExpenseAccount(false);
-                          setIsPassThroughAccount(false);
-                          setComisionPagoMovilStr('0');
-                          setComisionTransferenciaStr('0');
-                          if (!creditLimitStr || Number(creditLimitStr) <= 0) {
-                            setCreditLimitStr(currency === 'VES' ? '200000' : '200');
-                          }
-                          if (!creditCardLabel) setCreditCardLabel('Visa Dorada');
-                          if (color === '#7C6A96') setColor('#C89B3C');
-                        } else if (walletType === 'credit_card') {
-                          setWalletType(
-                            currency === 'VES' ? 'bank_ves' : 'digital_usd'
-                          );
-                        }
-                      }}
-                      className="mt-0.5 rounded accent-amber-600"
-                    />
-                    <div className="text-xs">
-                      <span className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                        <CreditCard className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                        <span>Tarjeta de Crédito / Línea rotativa</span>
-                      </span>
-                      <span className="text-[11px] text-[var(--text-secondary)] block mt-0.5">
-                        Lleva límite, cupo disponible, consumos y pagos sin inflar tu dinero propio disponible. Puedes agruparla junto a tu cuenta débito del mismo banco.
-                      </span>
-                    </div>
-                  </label>
-
-                  {isCreditCard && (
-                    <div className="pl-6 space-y-3">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-[var(--text-primary)] mb-1">
-                            Límite de crédito ({currency === 'VES' ? 'Bs fijos' : currency}) *
-                          </label>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+                      <div className="flex flex-col gap-1.5">
+                        <label
+                          htmlFor="wallet-pago-movil-fee"
+                          className="text-xs font-medium text-[var(--text-secondary)]"
+                        >
+                          % Pago Móvil (mín. 14 Bs)
+                        </label>
+                        <div className="relative flex items-center">
                           <input
+                            id="wallet-pago-movil-fee"
                             type="number"
-                            inputMode="decimal"
                             step="0.01"
-                            min="1"
-                            value={creditLimitStr}
-                            onChange={(e) => setCreditLimitStr(e.target.value)}
-                            placeholder={currency === 'VES' ? '200000' : '200'}
-                            className="w-full px-3 py-2 text-xs font-mono-tabular font-bold bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
+                            min="0"
+                            value={comisionPagoMovilStr}
+                            onChange={(e) =>
+                              setComisionPagoMovilStr(e.target.value)
+                            }
+                            placeholder="0.3"
+                            className="w-full rounded-xl bg-[var(--surface)] border border-[var(--border-input)] px-3.5 py-2 pr-8 text-sm font-mono-tabular text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
                           />
+                          <span className="absolute right-3.5 text-xs font-semibold text-[var(--text-secondary)]">
+                            %
+                          </span>
                         </div>
+                      </div>
 
-                        <div>
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="wallet-transfer-fee"
+                            className="text-xs font-medium text-[var(--text-secondary)]"
+                          >
+                            Transferencia otro banco
+                          </label>
+                          <div className="inline-flex items-center rounded-full bg-[var(--surface)] border border-[var(--border-hairline)] p-0.5 text-[10px]">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setComisionTransferenciaTipo('percent');
+                                if (
+                                  comisionTransferenciaStr === '54' ||
+                                  comisionTransferenciaStr === '0'
+                                ) {
+                                  setComisionTransferenciaStr('1.5');
+                                }
+                              }}
+                              className={`px-2 py-0.5 rounded-full font-semibold transition-colors ${
+                                comisionTransferenciaTipo === 'percent'
+                                  ? 'bg-[var(--pink-primary)] text-white'
+                                  : 'text-[var(--text-secondary)]'
+                              }`}
+                            >
+                              %
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setComisionTransferenciaTipo('fixed_ves');
+                                if (
+                                  Number(comisionTransferenciaStr) < 5 &&
+                                  currency === 'VES'
+                                ) {
+                                  setComisionTransferenciaStr('54');
+                                }
+                              }}
+                              className={`px-2 py-0.5 rounded-full font-semibold transition-colors ${
+                                comisionTransferenciaTipo === 'fixed_ves'
+                                  ? 'bg-[var(--pink-primary)] text-white'
+                                  : 'text-[var(--text-secondary)]'
+                              }`}
+                            >
+                              Bs
+                            </button>
+                          </div>
+                        </div>
+                        <div className="relative flex items-center">
+                          <input
+                            id="wallet-transfer-fee"
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={comisionTransferenciaStr}
+                            onChange={(e) =>
+                              setComisionTransferenciaStr(e.target.value)
+                            }
+                            placeholder={
+                              comisionTransferenciaTipo === 'percent'
+                                ? '1.5'
+                                : '54.00'
+                            }
+                            className="w-full rounded-xl bg-[var(--surface)] border border-[var(--border-input)] px-3.5 py-2 pr-9 text-sm font-mono-tabular text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
+                          />
+                          <span className="absolute right-3.5 text-xs font-semibold text-[var(--text-secondary)]">
+                            {comisionTransferenciaTipo === 'percent'
+                              ? '%'
+                              : 'Bs'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Color identificador & Notas opcionales */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="flex flex-col gap-1.5">
+                      <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                        Color identificador
+                      </span>
+                      <div className="flex items-center justify-between gap-2 h-11 px-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)]">
+                        <div className="flex items-center gap-2">
+                          {COLOR_SWATCHES.map((swatch) => {
+                            const isActive =
+                              color.toLowerCase() === swatch.hex.toLowerCase();
+                            return (
+                              <button
+                                key={swatch.hex}
+                                type="button"
+                                aria-label={`Color ${swatch.label}`}
+                                onClick={() => setColor(swatch.hex)}
+                                className={`w-5 h-5 rounded-full transition-transform hover:scale-110 ${
+                                  isActive
+                                    ? 'ring-2 ring-[var(--text-primary)] ring-offset-2 ring-offset-[var(--surface-subtle)] scale-110'
+                                    : ''
+                                }`}
+                                style={{ backgroundColor: swatch.hex }}
+                              />
+                            );
+                          })}
+                        </div>
+                        <label
+                          title="Elegir otro color personalizado"
+                          className="relative inline-flex items-center justify-center w-6 h-6 rounded-full border border-[var(--border-hairline)] overflow-hidden cursor-pointer shrink-0"
+                          style={{ backgroundColor: color }}
+                        >
+                          <input
+                            type="color"
+                            value={color}
+                            onChange={(e) => setColor(e.target.value)}
+                            className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
+                            aria-label="Selector de color personalizado"
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <label
+                        htmlFor="wallet-form-notes"
+                        className="text-xs font-semibold text-[var(--text-secondary)]"
+                      >
+                        Notas opcionales
+                      </label>
+                      <input
+                        id="wallet-form-notes"
+                        type="text"
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        placeholder="Ej. Cuenta principal Bs..."
+                        className="w-full h-11 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-3.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/70 focus:outline-none focus:border-[var(--pink-primary)] focus:ring-1 focus:ring-[var(--pink-primary)]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* COLUMNA DERECHA (5 cols): Comportamiento Especial y Acciones */}
+                <div className="lg:col-span-5 p-6 sm:p-7 flex flex-col justify-between gap-6 bg-[var(--surface)]">
+                  <div className="flex flex-col gap-3">
+                    <div className="flex flex-col gap-1 mb-1">
+                      <span className="text-[15px] font-bold text-[var(--text-primary)]">
+                        Comportamiento especial (opcional)
+                      </span>
+                      <span className="text-xs text-[var(--text-secondary)]">
+                        Define si esta cuenta afecta tu saldo libre o tiene reglas de crédito o bonos.
+                      </span>
+                    </div>
+
+                    {/* 1. Dinero físico en Efectivo */}
+                    <div
+                      className={`p-3.5 rounded-2xl border transition-colors space-y-2.5 ${
+                        isCash
+                          ? 'bg-[var(--income-bg)]/40 border-[var(--income-color)]/50'
+                          : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)] hover:bg-[var(--surface-hover)]'
+                      }`}
+                    >
+                      <label className="flex items-start gap-3 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isCash}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setIsCash(checked);
+                            if (checked) {
+                              setIsCreditCard(false);
+                              setIsBonusCard(false);
+                              setIsThirdPartyExpenseAccount(false);
+                              setIsPassThroughAccount(false);
+                              setBanco('');
+                              setComisionPagoMovilStr('0');
+                              setComisionTransferenciaStr('0');
+                              if (currency === 'VES') {
+                                setWalletType('cash_ves');
+                                if (
+                                  !name ||
+                                  name === 'Todoticket Integral (Bs)'
+                                ) {
+                                  setName('Efectivo en Bolívares (Bs)');
+                                }
+                              } else {
+                                setWalletType('cash_usd');
+                                if (
+                                  !name ||
+                                  name === 'Todoticket Integral (Bs)'
+                                ) {
+                                  setName('Efectivo en Dólares ($)');
+                                }
+                              }
+                              setColor('#10B981');
+                            } else {
+                              setWalletType(
+                                currency === 'VES' ? 'bank_ves' : 'digital_usd'
+                              );
+                            }
+                          }}
+                          className="mt-0.5 rounded accent-[var(--income-color)]"
+                        />
+                        <div className="flex flex-col gap-0.5 min-w-0">
+                          <span className="text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                            <Banknote className="w-4 h-4 text-[var(--income-color)] shrink-0" />
+                            <span>Dinero físico en Efectivo ($ o Bs)</span>
+                          </span>
+                          <span className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                            Separa tu saldo en efectivo del saldo en cuentas bancarias en el Dashboard.
+                          </span>
+                        </div>
+                      </label>
+
+                      {isCash && (
+                        <div className="grid grid-cols-2 gap-2 pl-7">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCurrency('VES');
+                              setWalletType('cash_ves');
+                              if (
+                                !name ||
+                                name === 'Efectivo en Dólares ($)' ||
+                                name === 'Efectivo USD ($)'
+                              ) {
+                                setName('Efectivo en Bolívares (Bs)');
+                              }
+                            }}
+                            className={`py-1.5 px-2.5 rounded-full text-xs font-semibold border transition-colors ${
+                              currency === 'VES'
+                                ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
+                                : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
+                            }`}
+                          >
+                            Efectivo en Bs
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCurrency('USD');
+                              setWalletType('cash_usd');
+                              if (
+                                !name ||
+                                name === 'Efectivo en Bolívares (Bs)' ||
+                                name === 'Efectivo Bs'
+                              ) {
+                                setName('Efectivo en Dólares ($)');
+                              }
+                            }}
+                            className={`py-1.5 px-2.5 rounded-full text-xs font-semibold border transition-colors ${
+                              currency !== 'VES'
+                                ? 'bg-[var(--income-color)] text-white border-[var(--income-color)]'
+                                : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
+                            }`}
+                          >
+                            Efectivo en Dólares ($)
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 2. Tarjeta de Crédito / Línea rotativa */}
+                    <div
+                      className={`p-3.5 rounded-2xl border transition-colors space-y-3 ${
+                        isCreditCard
+                          ? 'bg-[var(--pink-light)]/40 border-[var(--pink-primary)]/50'
+                          : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)] hover:bg-[var(--surface-hover)]'
+                      }`}
+                    >
+                      <label className="flex items-start gap-3 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isCreditCard}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setIsCreditCard(checked);
+                            if (checked) {
+                              setWalletType('credit_card');
+                              setIsCash(false);
+                              setIsBonusCard(false);
+                              setIsThirdPartyExpenseAccount(false);
+                              setIsPassThroughAccount(false);
+                              setComisionPagoMovilStr('0');
+                              setComisionTransferenciaStr('0');
+                              if (
+                                !creditLimitStr ||
+                                Number(creditLimitStr) <= 0
+                              ) {
+                                setCreditLimitStr(
+                                  currency === 'VES' ? '200000' : '200'
+                                );
+                              }
+                              if (!creditCardLabel) {
+                                setCreditCardLabel('Visa Dorada');
+                              }
+                              if (color === '#7C6A96') setColor('#F59E0B');
+                            } else if (walletType === 'credit_card') {
+                              setWalletType(
+                                currency === 'VES' ? 'bank_ves' : 'digital_usd'
+                              );
+                            }
+                          }}
+                          className="mt-0.5 rounded accent-[var(--pink-primary)]"
+                        />
+                        <div className="flex flex-col gap-0.5 min-w-0">
+                          <span className="text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                            <CreditCard className="w-4 h-4 text-[var(--pink-primary)] shrink-0" />
+                            <span>Tarjeta de Crédito / Línea rotativa</span>
+                          </span>
+                          <span className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                            Lleva límite, cupo disponible, consumos y pagos sin inflar tu dinero propio disponible.
+                          </span>
+                        </div>
+                      </label>
+
+                      {isCreditCard && (
+                        <div className="pl-7 space-y-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-[var(--text-primary)] mb-1">
+                                Límite ({currency === 'VES' ? 'Bs' : currency}) *
+                              </label>
+                              <input
+                                type="number"
+                                inputMode="decimal"
+                                step="0.01"
+                                min="1"
+                                value={creditLimitStr}
+                                onChange={(e) =>
+                                  setCreditLimitStr(e.target.value)
+                                }
+                                placeholder={
+                                  currency === 'VES' ? '200000' : '200'
+                                }
+                                className="w-full px-3 py-2 text-xs font-mono-tabular font-bold bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-[11px] font-semibold text-[var(--text-primary)] mb-1">
+                                Producto / Etiqueta
+                              </label>
+                              <input
+                                type="text"
+                                value={creditCardLabel}
+                                onChange={(e) =>
+                                  setCreditCardLabel(e.target.value)
+                                }
+                                placeholder="Ej. Visa Dorada..."
+                                className="w-full px-3 py-2 text-xs bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-[var(--text-primary)] mb-1">
+                                Día corte (1-31)
+                              </label>
+                              <input
+                                type="number"
+                                min="1"
+                                max="31"
+                                value={statementCutoffDayStr}
+                                onChange={(e) =>
+                                  setStatementCutoffDayStr(e.target.value)
+                                }
+                                placeholder="Ej. 15"
+                                className="w-full px-3 py-2 text-xs font-mono-tabular bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-[11px] font-semibold text-[var(--text-primary)] mb-1">
+                                Día pago (1-31)
+                              </label>
+                              <input
+                                type="number"
+                                min="1"
+                                max="31"
+                                value={paymentDueDayStr}
+                                onChange={(e) =>
+                                  setPaymentDueDayStr(e.target.value)
+                                }
+                                placeholder="Ej. 25"
+                                className="w-full px-3 py-2 text-xs font-mono-tabular bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-[var(--text-primary)] mb-1">
+                              Agrupar con cuenta débito del mismo banco
+                            </label>
+                            <select
+                              value={linkedBankWalletId}
+                              onChange={(e) => {
+                                const nextId = e.target.value;
+                                setLinkedBankWalletId(nextId);
+                                const matched = linkableDebitWallets.find(
+                                  (w) => w.id === nextId
+                                );
+                                if (matched && !banco.trim()) {
+                                  setBanco(matched.banco || matched.name);
+                                }
+                              }}
+                              className="w-full px-3 py-2 text-xs bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
+                            >
+                              <option value="">
+                                Independiente (o agrupar por nombre)
+                              </option>
+                              {linkableDebitWallets.map((w) => (
+                                <option key={w.id} value={w.id}>
+                                  {w.name} ({w.currency})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 3. Tarjeta de Bonos / Beneficios (Todoticket) */}
+                    <div
+                      className={`p-3.5 rounded-2xl border transition-colors ${
+                        isBonusCard
+                          ? 'bg-[var(--lavender-soft)]/50 border-[var(--lavender-accent)]/50'
+                          : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)] hover:bg-[var(--surface-hover)]'
+                      }`}
+                    >
+                      <label className="flex items-start gap-3 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isBonusCard}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setIsBonusCard(checked);
+                            if (checked) {
+                              setIsCreditCard(false);
+                              setIsThirdPartyExpenseAccount(false);
+                              setIsPassThroughAccount(false);
+                              setIsCash(false);
+                              if (!banco) setBanco('Todoticket Integral');
+                              if (!name) setName('Todoticket Integral (Bs)');
+                              setCurrency('VES');
+                              setWalletType('bank_ves');
+                              setComisionTransferenciaTipo('percent');
+                              if (
+                                comisionTransferenciaStr === '54' ||
+                                comisionTransferenciaStr === '0.12' ||
+                                comisionTransferenciaStr === '0'
+                              ) {
+                                setComisionTransferenciaStr('1.5');
+                              }
+                              setColor('#8B5CF6');
+                            }
+                          }}
+                          className="mt-0.5 rounded accent-[var(--pink-primary)]"
+                        />
+                        <div className="flex flex-col gap-0.5 min-w-0">
+                          <span className="text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                            <Ticket className="w-4 h-4 text-[var(--lavender-accent)] shrink-0" />
+                            <span>Tarjeta de Bonos / Beneficios (Todoticket)</span>
+                          </span>
+                          <span className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                            Habilita accesos rápidos para Cargar Bono y Vaciar a tu banco con comisión.
+                          </span>
+                        </div>
+                      </label>
+                    </div>
+
+                    {/* 4. Cuenta de gastos familiar (Mamá / Otro) */}
+                    <div
+                      className={`p-3.5 rounded-2xl border transition-colors space-y-2.5 ${
+                        isThirdPartyExpenseAccount
+                          ? 'bg-[var(--pink-light)]/40 border-[var(--pink-primary)]/50'
+                          : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)] hover:bg-[var(--surface-hover)]'
+                      }`}
+                    >
+                      <label className="flex items-start gap-3 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isThirdPartyExpenseAccount}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setIsThirdPartyExpenseAccount(checked);
+                            if (checked) {
+                              setIsCreditCard(false);
+                              setIsPassThroughAccount(false);
+                              if (!beneficiaryName) setBeneficiaryName('Mamá');
+                            }
+                          }}
+                          className="mt-0.5 rounded accent-[var(--pink-primary)]"
+                        />
+                        <div className="flex flex-col gap-0.5 min-w-0">
+                          <span className="text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                            <Users className="w-4 h-4 text-[var(--pink-primary)] shrink-0" />
+                            <span>Cuenta de gastos familiar (Mamá / Otro)</span>
+                          </span>
+                          <span className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                            No suma a tu saldo disponible, registra cada recarga como gasto y lleva acumulado histórico.
+                          </span>
+                        </div>
+                      </label>
+
+                      {isThirdPartyExpenseAccount && (
+                        <div className="pl-7">
                           <label className="block text-[11px] font-semibold text-[var(--text-primary)] mb-1">
-                            Producto / Etiqueta de tarjeta
+                            Nombre del familiar o beneficiario
                           </label>
                           <input
                             type="text"
-                            value={creditCardLabel}
-                            onChange={(e) => setCreditCardLabel(e.target.value)}
-                            placeholder="Ej. Visa Dorada, Mastercard..."
-                            className="w-full px-3 py-2 text-xs bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-[var(--text-primary)] mb-1">
-                            Día de corte mensual (1-31)
-                          </label>
-                          <input
-                            type="number"
-                            min="1"
-                            max="31"
-                            value={statementCutoffDayStr}
-                            onChange={(e) => setStatementCutoffDayStr(e.target.value)}
-                            placeholder="Ej. 15"
-                            className="w-full px-3 py-2 text-xs font-mono-tabular bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold text-[var(--text-primary)] mb-1">
-                            Día límite de pago (1-31)
-                          </label>
-                          <input
-                            type="number"
-                            min="1"
-                            max="31"
-                            value={paymentDueDayStr}
-                            onChange={(e) => setPaymentDueDayStr(e.target.value)}
-                            placeholder="Ej. 25"
-                            className="w-full px-3 py-2 text-xs font-mono-tabular bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-semibold text-[var(--text-primary)] mb-1">
-                          Agrupar con cuenta débito del mismo banco (Identidad bancaria)
-                        </label>
-                        <select
-                          value={linkedBankWalletId}
-                          onChange={(e) => {
-                            const nextId = e.target.value;
-                            setLinkedBankWalletId(nextId);
-                            const matched = linkableDebitWallets.find(
-                              (w) => w.id === nextId
-                            );
-                            if (matched && !banco.trim()) {
-                              setBanco(matched.banco || matched.name);
+                            value={beneficiaryName}
+                            onChange={(e) =>
+                              setBeneficiaryName(e.target.value)
                             }
-                          }}
-                          className="w-full px-3 py-2 text-xs bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-                        >
-                          <option value="">Independiente (o agrupar por nombre de banco)</option>
-                          {linkableDebitWallets.map((w) => (
-                            <option key={w.id} value={w.id}>
-                              {w.name} ({w.currency})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                            placeholder="Ej. Mamá, Papá..."
+                            className="w-full px-3 py-1.5 text-xs bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
+                          />
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
 
-                {/* Tarjeta de Bonos */}
-                <div className="p-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={isBonusCard}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setIsBonusCard(checked);
-                        if (checked) {
-                          setIsThirdPartyExpenseAccount(false);
-                          setIsCash(false);
-                          if (!banco) setBanco('Todoticket Integral');
-                          if (!name) setName('Todoticket Integral (Bs)');
-                          setCurrency('VES');
-                          setWalletType('bank_ves');
-                          setComisionTransferenciaTipo('percent');
-                          if (
-                            comisionTransferenciaStr === '54' ||
-                            comisionTransferenciaStr === '0.12' ||
-                            comisionTransferenciaStr === '0'
-                          ) {
-                            setComisionTransferenciaStr('1.5');
-                          }
-                          setColor('#6366F1');
-                        }
-                      }}
-                      className="mt-0.5 rounded accent-[var(--pink-primary)]"
-                    />
-                    <div className="text-xs">
-                      <span className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                        <Ticket className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-                        <span>Tarjeta de Bonos / Beneficios (Todoticket)</span>
-                      </span>
-                      <span className="text-[11px] text-[var(--text-secondary)] block mt-0.5">
-                        Habilita accesos rápidos para Cargar Bono y Vaciar a tu banco con comisión.
-                      </span>
-                    </div>
-                  </label>
-                </div>
-
-                {/* Cuenta Familiar */}
-                <div className="p-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-2.5">
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={isThirdPartyExpenseAccount}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setIsThirdPartyExpenseAccount(checked);
-                        if (checked) {
-                          setIsPassThroughAccount(false);
-                          if (!beneficiaryName) setBeneficiaryName('Mamá');
-                        }
-                      }}
-                      className="mt-0.5 rounded accent-[var(--pink-primary)]"
-                    />
-                    <div className="text-xs">
-                      <span className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                        <Users className="w-3.5 h-3.5 text-[var(--warning-color)]" />
-                        <span>Cuenta de gastos familiar (Mamá / Otro)</span>
-                      </span>
-                      <span className="text-[11px] text-[var(--text-secondary)] block mt-0.5">
-                        No suma a tu saldo disponible, registra cada recarga como gasto y lleva un acumulado histórico en Bs y $.
-                      </span>
-                    </div>
-                  </label>
-
-                  {isThirdPartyExpenseAccount && (
-                    <div className="pl-6">
-                      <label className="block text-[11px] font-medium text-[var(--text-primary)] mb-1">
-                        Nombre del familiar o beneficiario
-                      </label>
-                      <input
-                        type="text"
-                        value={beneficiaryName}
-                        onChange={(e) => setBeneficiaryName(e.target.value)}
-                        placeholder="Ej. Mamá, Papá..."
-                        className="w-full px-3 py-1.5 text-xs bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-                      />
-                    </div>
-                  )}
-                </div>
-
-                {/* Cuenta de Terceros / Dinero de Paso */}
-                <div className="p-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-2.5">
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={isPassThroughAccount}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setIsPassThroughAccount(checked);
-                        if (checked) {
-                          setIsThirdPartyExpenseAccount(false);
-                          setIsCash(false);
-                          setIsBonusCard(false);
-                          if (!name.trim()) {
-                            setName('Cuenta de Terceros (Amigos / App)');
-                          }
-                          if (!beneficiaryName.trim()) {
-                            setBeneficiaryName('Amigos / Terceros');
-                          }
-                        }
-                      }}
-                      className="mt-0.5 rounded accent-[var(--pink-primary)]"
-                    />
-                    <div className="text-xs">
-                      <span className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                        <Handshake className="w-3.5 h-3.5 text-violet-500" />
-                        <span>Cuenta de Terceros / Dinero de Paso (No suma ingresos)</span>
-                      </span>
-                      <span className="text-[11px] text-[var(--text-secondary)] block mt-0.5">
-                        Para créditos o dinero que recibes para terceros; nunca altera tu saldo disponible ni tus ingresos reales.
-                      </span>
-                    </div>
-                  </label>
-
-                  {isPassThroughAccount && (
-                    <div className="space-y-2.5 pl-6">
-                      <div>
-                        <label className="block text-[11px] font-medium text-[var(--text-primary)] mb-1">
-                          Beneficiario o uso
-                        </label>
-                        <input
-                          type="text"
-                          value={beneficiaryName}
-                          onChange={(e) => setBeneficiaryName(e.target.value)}
-                          placeholder="Ej. Amigos, Carlos, Cuenta Externa..."
-                          className="w-full px-3 py-1.5 text-xs bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-                        />
-                      </div>
-                      <label className="flex items-center gap-2 cursor-pointer text-xs text-[var(--text-secondary)]">
+                    {/* 5. Cuenta de Terceros / Dinero de Paso */}
+                    <div
+                      className={`p-3.5 rounded-2xl border transition-colors space-y-2.5 ${
+                        isPassThroughAccount
+                          ? 'bg-[var(--lavender-soft)]/40 border-[var(--lavender-accent)]/50'
+                          : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)] hover:bg-[var(--surface-hover)]'
+                      }`}
+                    >
+                      <label className="flex items-start gap-3 cursor-pointer">
                         <input
                           type="checkbox"
-                          checked={hidePassThroughHistory}
-                          onChange={(e) =>
-                            setHidePassThroughHistory(e.target.checked)
-                          }
-                          className="rounded accent-[var(--pink-primary)]"
+                          checked={isPassThroughAccount}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setIsPassThroughAccount(checked);
+                            if (checked) {
+                              setIsCreditCard(false);
+                              setIsThirdPartyExpenseAccount(false);
+                              setIsCash(false);
+                              setIsBonusCard(false);
+                              if (!name.trim()) {
+                                setName('Cuenta de Terceros (Amigos / App)');
+                              }
+                              if (!beneficiaryName.trim()) {
+                                setBeneficiaryName('Amigos / Terceros');
+                              }
+                            }
+                          }}
+                          className="mt-0.5 rounded accent-[var(--pink-primary)]"
                         />
-                        <span>No mostrar historial dentro de esta cuenta</span>
+                        <div className="flex flex-col gap-0.5 min-w-0">
+                          <span className="text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                            <ArrowLeftRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                            <span>Cuenta de Terceros / Dinero de Paso</span>
+                          </span>
+                          <span className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                            Para créditos o dinero de terceros; nunca altera tu saldo disponible ni ingresos reales.
+                          </span>
+                        </div>
                       </label>
+
+                      {isPassThroughAccount && (
+                        <div className="space-y-2.5 pl-7">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-[var(--text-primary)] mb-1">
+                              Beneficiario o uso
+                            </label>
+                            <input
+                              type="text"
+                              value={beneficiaryName}
+                              onChange={(e) =>
+                                setBeneficiaryName(e.target.value)
+                              }
+                              placeholder="Ej. Amigos, Carlos, Cuenta Externa..."
+                              className="w-full px-3 py-1.5 text-xs bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
+                            />
+                          </div>
+                          <label className="flex items-center gap-2 cursor-pointer text-xs text-[var(--text-secondary)]">
+                            <input
+                              type="checkbox"
+                              checked={hidePassThroughHistory}
+                              onChange={(e) =>
+                                setHidePassThroughHistory(e.target.checked)
+                              }
+                              className="rounded accent-[var(--pink-primary)]"
+                            />
+                            <span>No mostrar historial dentro de esta cuenta</span>
+                          </label>
+                        </div>
+                      )}
                     </div>
-                  )}
+                  </div>
+
+                  {/* Acciones del pie */}
+                  <div className="flex items-center justify-end gap-2.5 pt-5 border-t border-[var(--border-hairline)]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetForm();
+                        setActiveViewTab('single');
+                      }}
+                      className="px-5 py-2.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-xs sm:text-[13px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] text-white text-xs sm:text-[13px] font-semibold shadow-2xs transition-colors"
+                    >
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>
+                        {editingWallet ? 'Guardar cambios' : 'Crear billetera'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </div>
-
-              {/* 5. Color & Notas */}
-              <div className="pt-5 border-t border-[var(--border-divider)] grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-[var(--text-primary)] mb-1.5">
-                    Color identificador
-                  </label>
-                  <input
-                    type="color"
-                    value={color}
-                    onChange={(e) => setColor(e.target.value)}
-                    className="w-full h-10 p-1 bg-[var(--surface-subtle)] border border-[var(--border-input)] rounded-xl cursor-pointer"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-[var(--text-primary)] mb-1.5">
-                    Notas opcionales
-                  </label>
-                  <input
-                    type="text"
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Ej. Cuenta principal Bs..."
-                    className="w-full px-3.5 py-2.5 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="px-6 py-4 bg-[var(--surface-subtle)] border-t border-[var(--border-hairline)] flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  resetForm();
-                  setActiveViewTab('single');
-                }}
-                className="px-4 py-2 text-xs font-medium text-[var(--text-secondary)] bg-[var(--surface)] border border-[var(--border-input)] rounded-xl hover:text-[var(--text-primary)]"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                className="px-5 py-2 text-xs font-semibold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] rounded-xl transition-colors"
-              >
-                {editingWallet ? 'Guardar cambios' : 'Crear billetera'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+            </form>
+          </div>
+        );
+      })()}
 
       {/* ===================================================================== */}
       {/* MODAL: CUADRE RÁPIDO DE SALDO REAL (AJUSTE / CONCILIACIÓN)            */}
