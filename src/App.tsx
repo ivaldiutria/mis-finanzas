@@ -159,6 +159,10 @@ import {
   TransactionModal,
   PresetTransactionValues,
 } from './components/TransactionModal';
+import {
+  QuickCreateLauncherModal,
+  QuickCreateActionKey,
+} from './components/QuickCreateLauncherModal';
 import { GoalModal, SavingsModal } from './components/SavingsAndGoalsModals';
 import { WishlistModal } from './components/WishlistModal';
 import { WishlistView } from './components/WishlistView';
@@ -3929,7 +3933,9 @@ export function App() {
         {/* Área de Contenido Principal */}
         <main className="flex-1 p-4 sm:p-8 max-w-[1360px] w-full mx-auto space-y-6">
           {/* Barra unificada de pestañas cuando la sección pertenece a un módulo agrupado */}
-          {activeHub && activeHub.subSections.length > 1 && (
+          {activeHub &&
+            activeHub.subSections.length > 1 &&
+            activeHub.hubId !== 'hub_wallets' && (
             <div className="no-print bg-[var(--surface)] p-2 rounded-2xl border border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 shadow-2xs">
               <div className="flex flex-wrap items-center gap-1.5">
                 {activeHub.subSections.map((sub) => {
@@ -5641,6 +5647,7 @@ export function App() {
               showToast={showToast}
               setConfirmDialog={setConfirmDialog}
               autoOpenTrigger={moduleAutoOpenTrigger}
+              onNavigateSection={setActiveSection}
             />
           )}
 
@@ -5719,6 +5726,7 @@ export function App() {
               }}
               onOpenThirdPartyReload={openThirdPartyReloadModal}
               onOpenBonusCard={openBonusCardModal}
+              onNavigateSection={setActiveSection}
             />
           )}
 
@@ -6137,326 +6145,56 @@ export function App() {
       </div>
 
       {/* Modales Globales */}
-      {/* Modal Universal "+ Nuevo": ¿Qué deseas hacer o registrar hoy? */}
-      {quickCreateModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto"
-          onClick={() => setQuickCreateModalOpen(false)}
-        >
-          <div
-            className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl w-full max-w-2xl shadow-xl overflow-hidden my-6"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Cabecera del lanzador */}
-            <div className="flex items-center justify-between px-6 py-4 bg-[var(--surface-subtle)] border-b border-[var(--border-hairline)]">
-              <div>
-                <h2 className="text-lg font-bold text-[var(--text-primary)]">
-                  ¿Qué deseas registrar hoy?
-                </h2>
-                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  Elige el tipo de operación y te llevaremos directo al formulario correspondiente.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setQuickCreateModalOpen(false)}
-                className="p-2 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)]"
-                aria-label="Cerrar ventana"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Opciones organizadas por categoría */}
-            <div className="p-5 sm:p-6 space-y-5 max-h-[80vh] overflow-y-auto">
-              {/* Grupo 1: Movimientos Diarios */}
-              <div className="space-y-2.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] block">
-                  Movimientos diarios ($ o Bs)
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickCreateModalOpen(false);
-                      setEditingTxn(null);
-                      setPendingWishlistPurchase(null);
-                      setPresetTxnValues(null);
-                      setTxnModalInitialType('income');
-                      setTxnModalOpen(true);
-                    }}
-                    className="p-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] hover:border-[var(--income-color)] hover:bg-[var(--surface)] text-left transition-all flex flex-col justify-between gap-2 group"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="w-8 h-8 rounded-xl bg-[var(--income-bg)] text-[var(--income-color)] flex items-center justify-center">
-                        <ArrowUpRight className="w-4 h-4" />
-                      </span>
-                      <ArrowRight className="w-3.5 h-3.5 text-[var(--text-secondary)] group-hover:text-[var(--income-color)] transition-colors" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-[var(--text-primary)]">
-                        Ingreso de dinero
-                      </div>
-                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
-                        Sueldo, cobro, bono o entrada en $ o Bs.
-                      </p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickCreateModalOpen(false);
-                      setEditingTxn(null);
-                      setPendingWishlistPurchase(null);
-                      setPresetTxnValues(null);
-                      setTxnModalInitialType('expense');
-                      setTxnModalOpen(true);
-                    }}
-                    className="p-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] hover:border-[var(--pink-primary)] hover:bg-[var(--surface)] text-left transition-all flex flex-col justify-between gap-2 group"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="w-8 h-8 rounded-xl bg-[var(--expense-bg)] text-[var(--expense-color)] flex items-center justify-center">
-                        <ArrowDownRight className="w-4 h-4" />
-                      </span>
-                      <ArrowRight className="w-3.5 h-3.5 text-[var(--text-secondary)] group-hover:text-[var(--pink-primary)] transition-colors" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-[var(--text-primary)]">
-                        Gasto o pago normal
-                      </div>
-                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
-                        Comida, servicio, pago móvil o transferencia.
-                      </p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickCreateModalOpen(false);
-                      setEditingTxn(null);
-                      setPendingWishlistPurchase(null);
-                      setPresetTxnValues({
-                        enableItemizedMode: true,
-                        storeName: 'Farmatodo',
-                        description: 'Compra en Farmatodo',
-                      });
-                      setTxnModalInitialType('expense');
-                      setTxnModalOpen(true);
-                    }}
-                    className="p-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] hover:border-[var(--lavender-accent)] hover:bg-[var(--surface)] text-left transition-all flex flex-col justify-between gap-2 group"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="w-8 h-8 rounded-xl bg-[var(--lavender-soft)] text-[var(--lavender-text)] flex items-center justify-center">
-                        <ShoppingBag className="w-4 h-4" />
-                      </span>
-                      <ArrowRight className="w-3.5 h-3.5 text-[var(--text-secondary)] group-hover:text-[var(--lavender-accent)] transition-colors" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-[var(--text-primary)]">
-                        Compra detallada
-                      </div>
-                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
-                        Tipo Farmatodo: un pago con lista de artículos.
-                      </p>
-                    </div>
-                  </button>
-                </div>
-              </div>
-
-              {/* Grupo 2: Cashea, Créditos de Apps y Suscripciones */}
-              <div className="space-y-2.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] block">
-                  Cuotas, Préstamos de Apps y Suscripciones
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickCreateModalOpen(false);
-                      setActiveSection('installments');
-                      setModuleAutoOpenTrigger((n) => n + 1);
-                    }}
-                    className="p-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] hover:border-[var(--pink-primary)] hover:bg-[var(--surface)] text-left transition-all flex flex-col justify-between gap-2 group"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="w-8 h-8 rounded-xl bg-[var(--pink-light)] text-[var(--pink-primary)] flex items-center justify-center">
-                        <ShoppingBag className="w-4 h-4" />
-                      </span>
-                      <ArrowRight className="w-3.5 h-3.5 text-[var(--text-secondary)] group-hover:text-[var(--pink-primary)] transition-colors" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-[var(--text-primary)]">
-                        Compra con Cashea
-                      </div>
-                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
-                        Compra financiada con pago inicial y cuotas.
-                      </p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickCreateModalOpen(false);
-                      setActiveSection('app_credits');
-                      setModuleAutoOpenTrigger((n) => n + 1);
-                    }}
-                    className="p-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] hover:border-[var(--pink-primary)] hover:bg-[var(--surface)] text-left transition-all flex flex-col justify-between gap-2 group"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="w-8 h-8 rounded-xl bg-[var(--lavender-soft)] text-[var(--lavender-text)] flex items-center justify-center">
-                        <Smartphone className="w-4 h-4" />
-                      </span>
-                      <ArrowRight className="w-3.5 h-3.5 text-[var(--text-secondary)] group-hover:text-[var(--pink-primary)] transition-colors" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-[var(--text-primary)]">
-                        Préstamo de App
-                      </div>
-                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
-                        Dinero pedido en Ubii, Avila o Krece con cuotas.
-                      </p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickCreateModalOpen(false);
-                      setActiveSection('subscriptions');
-                      setModuleAutoOpenTrigger((n) => n + 1);
-                    }}
-                    className="p-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] hover:border-[var(--pink-primary)] hover:bg-[var(--surface)] text-left transition-all flex flex-col justify-between gap-2 group"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="w-8 h-8 rounded-xl bg-[var(--pink-light)] text-[var(--pink-primary)] flex items-center justify-center">
-                        <RefreshCw className="w-4 h-4" />
-                      </span>
-                      <ArrowRight className="w-3.5 h-3.5 text-[var(--text-secondary)] group-hover:text-[var(--pink-primary)] transition-colors" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-[var(--text-primary)]">
-                        Suscripción fija
-                      </div>
-                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
-                        Netflix, Spotify, Internet, Gimnasio o cobro mensual.
-                      </p>
-                    </div>
-                  </button>
-                </div>
-              </div>
-
-              {/* Grupo 3: P2P, Préstamos Personales, Ahorros y Mercado */}
-              <div className="space-y-2.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] block">
-                  Cambios P2P, Préstamos, Ahorros y Mercado
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickCreateModalOpen(false);
-                      setActiveSection('p2p');
-                      setModuleAutoOpenTrigger((n) => n + 1);
-                    }}
-                    className="p-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] hover:border-[var(--pink-primary)] hover:bg-[var(--surface)] text-left transition-all flex flex-col justify-between gap-2 group"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="w-8 h-8 rounded-xl bg-[var(--pink-light)] text-[var(--pink-primary)] flex items-center justify-center">
-                        <ArrowLeftRight className="w-4 h-4" />
-                      </span>
-                      <ArrowRight className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-[var(--text-primary)]">
-                        Operación P2P
-                      </div>
-                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
-                        Compra o venta de divisas ($ ⇄ Bs).
-                      </p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickCreateModalOpen(false);
-                      setActiveSection('debts');
-                    }}
-                    className="p-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] hover:border-[var(--pink-primary)] hover:bg-[var(--surface)] text-left transition-all flex flex-col justify-between gap-2 group"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="w-8 h-8 rounded-xl bg-[var(--lavender-soft)] text-[var(--lavender-text)] flex items-center justify-center">
-                        <CreditCard className="w-4 h-4" />
-                      </span>
-                      <ArrowRight className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-[var(--text-primary)]">
-                        Préstamo personal
-                      </div>
-                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
-                        Dinero que prestaste a alguien por cobrar.
-                      </p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickCreateModalOpen(false);
-                      setEditingSavings(null);
-                      setSavingsModalOpen(true);
-                    }}
-                    className="p-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] hover:border-[var(--pink-primary)] hover:bg-[var(--surface)] text-left transition-all flex flex-col justify-between gap-2 group"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="w-8 h-8 rounded-xl bg-[var(--income-bg)] text-[var(--income-color)] flex items-center justify-center">
-                        <PiggyBank className="w-4 h-4" />
-                      </span>
-                      <ArrowRight className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-[var(--text-primary)]">
-                        Ahorro en USD
-                      </div>
-                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
-                        Apartar dinero o abonar a una meta.
-                      </p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickCreateModalOpen(false);
-                      setActiveSection('market');
-                    }}
-                    className="p-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] hover:border-[var(--pink-primary)] hover:bg-[var(--surface)] text-left transition-all flex flex-col justify-between gap-2 group"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="w-8 h-8 rounded-xl bg-[var(--pink-light)] text-[var(--pink-primary)] flex items-center justify-center">
-                        <CheckSquare className="w-4 h-4" />
-                      </span>
-                      <ArrowRight className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-[var(--text-primary)]">
-                        Lista de mercado
-                      </div>
-                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
-                        Crear o anotar artículos del supermercado.
-                      </p>
-                    </div>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Modal Universal "+ Nuevo": ¿Qué deseas registrar hoy? */}
+      <QuickCreateLauncherModal
+        isOpen={quickCreateModalOpen}
+        onClose={() => setQuickCreateModalOpen(false)}
+        onSelectAction={(action: QuickCreateActionKey) => {
+          setQuickCreateModalOpen(false);
+          if (action === 'income') {
+            setEditingTxn(null);
+            setPendingWishlistPurchase(null);
+            setPresetTxnValues(null);
+            setTxnModalInitialType('income');
+            setTxnModalOpen(true);
+          } else if (action === 'expense') {
+            setEditingTxn(null);
+            setPendingWishlistPurchase(null);
+            setPresetTxnValues(null);
+            setTxnModalInitialType('expense');
+            setTxnModalOpen(true);
+          } else if (action === 'itemized_purchase') {
+            setEditingTxn(null);
+            setPendingWishlistPurchase(null);
+            setPresetTxnValues({
+              enableItemizedMode: true,
+              storeName: 'Farmatodo',
+              description: 'Compra en Farmatodo',
+            });
+            setTxnModalInitialType('expense');
+            setTxnModalOpen(true);
+          } else if (action === 'cashea') {
+            setActiveSection('installments');
+            setModuleAutoOpenTrigger((n) => n + 1);
+          } else if (action === 'app_credit') {
+            setActiveSection('app_credits');
+            setModuleAutoOpenTrigger((n) => n + 1);
+          } else if (action === 'subscription') {
+            setActiveSection('subscriptions');
+            setModuleAutoOpenTrigger((n) => n + 1);
+          } else if (action === 'p2p') {
+            setActiveSection('p2p');
+            setModuleAutoOpenTrigger((n) => n + 1);
+          } else if (action === 'personal_loan') {
+            setActiveSection('debts');
+          } else if (action === 'savings') {
+            setEditingSavings(null);
+            setSavingsModalOpen(true);
+          } else if (action === 'market_list') {
+            setActiveSection('market');
+          }
+        }}
+      />
 
       <TransactionModal
         isOpen={txnModalOpen}

@@ -12,6 +12,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronRight,
   Clock,
   CreditCard,
   Edit3,
@@ -22,6 +23,7 @@ import {
   GripVertical,
   Handshake,
   Landmark,
+  Minus,
   Plus,
   Scale,
   Search,
@@ -77,6 +79,7 @@ export interface WalletsModuleViewProps {
     wallet: WalletAccount,
     tab?: 'load_bonus' | 'transfer_to_bank'
   ) => void;
+  onNavigateSection?: (section: 'wallets' | 'p2p') => void;
 }
 
 export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
@@ -91,6 +94,7 @@ export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
   onNewTransaction,
   onOpenThirdPartyReload,
   onOpenBonusCard,
+  onNavigateSection,
 }) => {
   const { displayMonto } = usePrivacyMode();
   const [editingWallet, setEditingWallet] = useState<WalletAccount | null>(null);
@@ -1892,60 +1896,157 @@ export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
     setActiveViewTab('transfer');
   };
 
+  // Datos derivados para el Hero Bento (Barra proporcional de liquidez + Tarjeta de crédito destacada)
+  const liquidityBuckets = useMemo(() => {
+    const usdBanks = Math.max(0, resumenMes.enCuentasDolaresUsd);
+    const usdCash = Math.max(0, resumenMes.enEfectivoDolaresUsd);
+    const vesUsd = Math.max(
+      0,
+      activeRate > 0
+        ? resumenMes.balanceSoloBolivaresVes / activeRate
+        : resumenMes.balanceSoloBolivaresEquivUsd
+    );
+    const total = usdBanks + usdCash + vesUsd;
+    if (total <= 0) {
+      return { pctBanks: 0, pctCash: 0, pctVes: 0, hasPositive: false };
+    }
+    const pctBanks = Math.round((usdBanks / total) * 100);
+    const pctCash = Math.round((usdCash / total) * 100);
+    const pctVes = Math.max(0, 100 - pctBanks - pctCash);
+    return { pctBanks, pctCash, pctVes, hasPositive: true };
+  }, [resumenMes, activeRate]);
+
+  const activeCreditCards = useMemo(
+    () => resumenBilleteras.filter((wb) => wb.isCreditCard && wb.wallet.active),
+    [resumenBilleteras]
+  );
+
+  const featuredCreditCard = useMemo(() => {
+    if (activeCreditCards.length === 0) return null;
+    if (selectedWalletEntry?.isCreditCard) return selectedWalletEntry;
+    return activeCreditCards[0];
+  }, [activeCreditCards, selectedWalletEntry]);
+
+  const agendaDeltaUsd =
+    resumenMes.saldoProyectadoUsd - resumenMes.dineroDisponibleEstimadoUsd;
+
+  // Cuentas visibles en la franja horizontal (las TDC vinculadas se agrupan bajo su banco)
+  const horizontalStripEntries = useMemo(() => {
+    const visibleIds = new Set(railWallets.map((r) => r.wallet.id));
+    return railWallets.filter((wb) => {
+      const linkedParentId = bankIdentityMapping.parentOfCard.get(wb.wallet.id);
+      return !(linkedParentId && visibleIds.has(linkedParentId));
+    });
+  }, [railWallets, bankIdentityMapping]);
+
+  const handleOpenNewCreditCardForm = () => {
+    if (
+      selectedWalletEntry &&
+      !selectedWalletEntry.isCreditCard &&
+      !selectedWalletEntry.wallet.isThirdPartyExpenseAccount &&
+      !selectedWalletEntry.wallet.isPassThroughAccount &&
+      !esBilleteraEfectivo(selectedWalletEntry.wallet)
+    ) {
+      handleStartCreateCreditCardForBank(selectedWalletEntry.wallet);
+      return;
+    }
+    if (linkableDebitWallets.length > 0) {
+      handleStartCreateCreditCardForBank(linkableDebitWallets[0]);
+      return;
+    }
+    resetForm();
+    setWalletType('credit_card');
+    setCurrency('VES');
+    setColor('#C89B3C');
+    setIsCreditCard(true);
+    setCreditCardLabel('Visa Dorada');
+    setCreditLimitStr('200000');
+    setStatementCutoffDayStr('15');
+    setPaymentDueDayStr('25');
+    setActiveViewTab('form');
+  };
+
   return (
     <div className="space-y-6">
-      {/* Encabezado Principal & Navegación de Modo */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight">
-            Mis Cuentas y Billeteras
-          </h1>
-          <p className="text-xs text-[var(--text-secondary)] mt-1">
-            Control bimonetario, estado de cuenta progresivo y traspasos entre tus wallets en un solo lugar.
-          </p>
+      {/* ===================================================================== */}
+      {/* ENCABEZADO + SELECTOR SEGMENTADO (BILLETERAS | CAMBIOS P2P)           */}
+      {/* ===================================================================== */}
+      <section className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-2.5 min-w-0">
+          <div
+            role="tablist"
+            aria-label="Vistas de Billeteras y P2P"
+            className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--surface)] border border-[var(--border-hairline)] w-fit"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={true}
+              onClick={() => setActiveViewTab('single')}
+              className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[var(--pink-primary)] text-white text-xs font-semibold transition-colors cursor-pointer"
+            >
+              <Landmark className="w-3.5 h-3.5" />
+              <span>Mis Billeteras</span>
+            </button>
+            {onNavigateSection && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={false}
+                onClick={() => onNavigateSection('p2p')}
+                className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" />
+                <span>Cambios P2P y Por Cobrar</span>
+              </button>
+            )}
+          </div>
+
+          <div>
+            <h1 className="text-2xl sm:text-[28px] font-bold text-[var(--text-primary)] tracking-tight leading-tight">
+              Patrimonio y Cuentas
+            </h1>
+            <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1">
+              Liquidez consolidada por moneda, cupo de crédito disponible y auditoría progresiva por cuenta.
+            </p>
+          </div>
         </div>
 
+        {/* Acciones Contextuales en Pills */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center p-1 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] gap-1">
-            <button
-              type="button"
-              onClick={() => setActiveViewTab('single')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                activeViewTab === 'single'
-                  ? 'bg-[var(--pink-primary)] text-white'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Wallet className="w-3.5 h-3.5" />
-              <span>Cuentas</span>
-            </button>
+          <button
+            type="button"
+            onClick={() =>
+              setActiveViewTab((prev) =>
+                prev === 'transfer' ? 'single' : 'transfer'
+              )
+            }
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeViewTab === 'transfer'
+                ? 'bg-[var(--pink-light)] text-[var(--pink-primary)] border-[var(--pink-primary)]/40'
+                : 'bg-[var(--surface)] text-[var(--text-primary)] border-[var(--border-hairline)] hover:bg-[var(--surface-hover)]'
+            }`}
+          >
+            <ArrowLeftRight className="w-3.5 h-3.5" />
+            <span>Transferir</span>
+          </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveViewTab('transfer')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                activeViewTab === 'transfer'
-                  ? 'bg-[var(--pink-primary)] text-white'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <ArrowLeftRight className="w-3.5 h-3.5" />
-              <span>Transferir</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveViewTab('reorder')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                activeViewTab === 'reorder'
-                  ? 'bg-[var(--pink-primary)] text-white'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <ArrowUpDown className="w-3.5 h-3.5" />
-              <span>Ordenar</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() =>
+              setActiveViewTab((prev) =>
+                prev === 'reorder' ? 'single' : 'reorder'
+              )
+            }
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeViewTab === 'reorder'
+                ? 'bg-[var(--pink-light)] text-[var(--pink-primary)] border-[var(--pink-primary)]/40'
+                : 'bg-[var(--surface)] text-[var(--text-primary)] border-[var(--border-hairline)] hover:bg-[var(--surface-hover)]'
+            }`}
+          >
+            <ArrowUpDown className="w-3.5 h-3.5" />
+            <span>Ordenar</span>
+          </button>
 
           <button
             type="button"
@@ -1958,171 +2059,339 @@ export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
                 setActiveViewTab('form');
               }
             }}
-            className="px-4 py-2.5 rounded-xl text-xs font-semibold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>
               {activeViewTab === 'form' && editingWallet
-                ? 'Editando Cuenta'
-                : 'Nueva Cuenta'}
+                ? 'Editando cuenta'
+                : 'Nueva cuenta'}
             </span>
           </button>
         </div>
-      </div>
-
-      {/* Banda de Liquidez Global (1 sola elevación, divisiones finas, cifras tabulares) */}
-      <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-divider)]">
-        <div className="p-4 sm:p-5 space-y-1">
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            <span>Total en Dólares</span>
-            <CheckCircle2 className="w-3.5 h-3.5 text-[var(--income-color)]" />
-          </div>
-          <div className="text-xl font-bold font-mono-tabular text-[var(--text-primary)]">
-            {displayMonto(resumenMes.balanceSoloDolaresUsd, 'USD', locale)}
-          </div>
-          <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-            Cuentas {displayMonto(resumenMes.enCuentasDolaresUsd, 'USD', locale)} · Efectivo{' '}
-            {displayMonto(resumenMes.enEfectivoDolaresUsd, 'USD', locale)}
-          </div>
-        </div>
-
-        <div className="p-4 sm:p-5 space-y-1">
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            <span>Total en Bolívares</span>
-            <Landmark className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-          </div>
-          <div className="text-xl font-bold font-mono-tabular text-[var(--pink-primary)]">
-            {displayMonto(resumenMes.balanceSoloBolivaresVes, 'VES', locale)}
-          </div>
-          <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-            ≈{' '}
-            {displayMonto(
-              activeRate > 0
-                ? resumenMes.balanceSoloBolivaresVes / activeRate
-                : resumenMes.balanceSoloBolivaresEquivUsd,
-              'USD',
-              locale
-            )}{' '}
-            · En bancos {displayMonto(resumenMes.enCuentasBolivaresVes, 'VES', locale)}
-          </div>
-        </div>
-
-        <div className="p-4 sm:p-5 space-y-1">
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            <span>Consolidado disponible ($ + Bs)</span>
-            <Wallet className="w-3.5 h-3.5 text-[var(--income-color)]" />
-          </div>
-          <div className="text-xl font-bold font-mono-tabular text-[var(--text-primary)]">
-            {displayMonto(resumenMes.dineroDisponibleEstimadoUsd, 'USD', locale)}
-          </div>
-          <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-            ≈{' '}
-            {displayMonto(
-              resumenMes.dineroDisponibleEstimadoUsd * activeRate,
-              'VES',
-              locale
-            )}
-          </div>
-        </div>
-
-        <div className="p-4 sm:p-5 space-y-1">
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            <span>Proyectado total</span>
-            <Sparkles className="w-3.5 h-3.5 text-[var(--lavender-accent)]" />
-          </div>
-          <div className="text-xl font-bold font-mono-tabular text-[var(--lavender-accent)]">
-            {displayMonto(resumenMes.saldoProyectadoUsd, 'USD', locale)}
-          </div>
-          <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-            ≈{' '}
-            {displayMonto(
-              resumenMes.saldoProyectadoUsd * activeRate,
-              'VES',
-              locale
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Franja separada de Tarjetas de Crédito (nunca mezclada con dinero propio disponible) */}
-      {creditCardsOverview.count > 0 && (
-        <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-              <CreditCard className="w-4 h-4" />
-            </span>
-            <div>
-              <div className="text-xs font-semibold text-[var(--text-primary)]">
-                Líneas de crédito ({creditCardsOverview.count}{' '}
-                {creditCardsOverview.count === 1 ? 'tarjeta' : 'tarjetas'})
-              </div>
-              <div className="text-[11px] text-[var(--text-secondary)]">
-                Cupo prestado · Separado de tu saldo propio disponible
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-5 text-xs font-mono-tabular">
-            <div>
-              <span className="text-[10px] font-sans uppercase tracking-wider text-[var(--text-secondary)] block">
-                Cupo disponible
-              </span>
-              <span className="font-bold text-[var(--text-primary)]">
-                {displayMonto(creditCardsOverview.availVes, 'VES', locale)}
-              </span>
-              <span className="text-[10px] text-[var(--text-secondary)] ml-1">
-                (≈ {displayMonto(creditCardsOverview.availUsd, 'USD', locale)})
-              </span>
-            </div>
-            <div>
-              <span className="text-[10px] font-sans uppercase tracking-wider text-[var(--text-secondary)] block">
-                Utilizado (Por pagar)
-              </span>
-              <span
-                className={`font-bold ${
-                  creditCardsOverview.usedVes > 0
-                    ? 'text-[var(--expense-color)]'
-                    : 'text-[var(--income-color)]'
-                }`}
-              >
-                {displayMonto(creditCardsOverview.usedVes, 'VES', locale)}
-              </span>
-            </div>
-            <div>
-              <span className="text-[10px] font-sans uppercase tracking-wider text-[var(--text-secondary)] block">
-                Límite total
-              </span>
-              <span className="font-semibold text-[var(--text-secondary)]">
-                {displayMonto(creditCardsOverview.limitVes, 'VES', locale)}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
+      </section>
 
       {/* ===================================================================== */}
-      {/* VISTA PRINCIPAL: EXPLORADOR MAESTRO-DETALLE DE CUENTAS                */}
+      {/* VISTA PRINCIPAL: HERO BENTO + FRANJA DE CUENTAS + WORKSPACE 8/4       */}
       {/* ===================================================================== */}
       {activeViewTab === 'single' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Columna Izquierda: Directorio Compacto de Cuentas */}
-          <aside className="lg:col-span-4 bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden">
-            <div className="p-4 border-b border-[var(--border-hairline)] space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                    Tus Billeteras ({selectableWallets.length})
-                  </h2>
-                  <p className="text-[11px] text-[var(--text-secondary)]">
-                    Haz clic para ver movimientos o arrastra para reordenar
-                  </p>
+        <div className="space-y-6">
+          {/* 1. Editorial Hero Bento (7 cols Liquidez / 5 cols Línea de Crédito) */}
+          <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            {/* Izquierda (7 cols): Liquidez Consolidada & Barra Proporcional */}
+            <article className="lg:col-span-7 bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="flex flex-col gap-1">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">
+                    Consolidado disponible
+                  </span>
+                  <div className="flex flex-wrap items-baseline gap-3">
+                    <p className="text-2xl sm:text-3xl font-bold font-mono-tabular text-[var(--income-color)] tracking-tight">
+                      {displayMonto(
+                        resumenMes.dineroDisponibleEstimadoUsd,
+                        'USD',
+                        locale
+                      )}
+                    </p>
+                    <span className="text-sm font-mono-tabular text-[var(--text-secondary)]">
+                      ≈{' '}
+                      {displayMonto(
+                        resumenMes.dineroDisponibleEstimadoUsd * activeRate,
+                        'VES',
+                        locale
+                      )}
+                    </span>
+                  </div>
                 </div>
 
+                <div className="bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-2xl px-4 py-2.5 flex flex-col items-end shrink-0">
+                  <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    Proyectado libre
+                  </span>
+                  <span className="text-base sm:text-lg font-bold font-mono-tabular text-[var(--text-primary)]">
+                    {displayMonto(resumenMes.saldoProyectadoUsd, 'USD', locale)}
+                  </span>
+                  <span className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                    {Math.abs(agendaDeltaUsd) >= 0.01
+                      ? `Agenda: ${agendaDeltaUsd >= 0 ? '+' : '-'}${displayMonto(
+                          Math.abs(agendaDeltaUsd),
+                          'USD',
+                          locale
+                        )}`
+                      : 'Sin compromisos agendados'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Barra Proporcional Segmentada de Liquidez */}
+              <div className="flex flex-col gap-3">
+                <div className="w-full h-3 rounded-full bg-[var(--surface-subtle)] overflow-hidden flex gap-0.5">
+                  {liquidityBuckets.hasPositive ? (
+                    <>
+                      {liquidityBuckets.pctBanks > 0 && (
+                        <div
+                          className="h-full bg-[var(--income-color)] first:rounded-l-full last:rounded-r-full transition-all"
+                          style={{ width: `${liquidityBuckets.pctBanks}%` }}
+                          title={`Cuentas USD: ${displayMonto(resumenMes.enCuentasDolaresUsd, 'USD', locale)}`}
+                        />
+                      )}
+                      {liquidityBuckets.pctCash > 0 && (
+                        <div
+                          className="h-full bg-[var(--pink-primary)] first:rounded-l-full last:rounded-r-full transition-all"
+                          style={{ width: `${liquidityBuckets.pctCash}%` }}
+                          title={`Efectivo USD: ${displayMonto(resumenMes.enEfectivoDolaresUsd, 'USD', locale)}`}
+                        />
+                      )}
+                      {liquidityBuckets.pctVes > 0 && (
+                        <div
+                          className="h-full bg-[var(--lavender-accent)] first:rounded-l-full last:rounded-r-full transition-all"
+                          style={{ width: `${liquidityBuckets.pctVes}%` }}
+                          title={`Bolívares: ${displayMonto(resumenMes.balanceSoloBolivaresVes, 'VES', locale)}`}
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <div className="h-full w-full bg-[var(--border-divider)]/40 rounded-full" />
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[var(--income-color)] shrink-0" />
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-[11px] font-medium text-[var(--text-secondary)] truncate">
+                        Cuentas USD ({liquidityBuckets.pctBanks}%)
+                      </span>
+                      <span className="text-xs sm:text-sm font-mono-tabular font-semibold text-[var(--text-primary)]">
+                        {displayMonto(
+                          resumenMes.enCuentasDolaresUsd,
+                          'USD',
+                          locale
+                        )}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[var(--pink-primary)] shrink-0" />
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-[11px] font-medium text-[var(--text-secondary)] truncate">
+                        Efectivo USD ({liquidityBuckets.pctCash}%)
+                      </span>
+                      <span className="text-xs sm:text-sm font-mono-tabular font-semibold text-[var(--text-primary)]">
+                        {displayMonto(
+                          resumenMes.enEfectivoDolaresUsd,
+                          'USD',
+                          locale
+                        )}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[var(--lavender-accent)] shrink-0" />
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-[11px] font-medium text-[var(--text-secondary)] truncate">
+                        Bolívares ({liquidityBuckets.pctVes}%)
+                      </span>
+                      <span className="text-xs sm:text-sm font-mono-tabular font-semibold text-[var(--lavender-accent)]">
+                        {displayMonto(
+                          resumenMes.balanceSoloBolivaresVes,
+                          'VES',
+                          locale
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            {/* Derecha (5 cols): Tarjeta de Línea de Crédito (Estilo Físico) */}
+            <article className="lg:col-span-5 bg-[var(--surface)] border border-[var(--pink-primary)]/35 rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+              {featuredCreditCard ? (
+                (() => {
+                  const cIsVes = featuredCreditCard.wallet.currency === 'VES';
+                  const cCurr = cIsVes ? 'VES' : 'USD';
+                  const usedPct = Math.min(
+                    100,
+                    Math.max(0, featuredCreditCard.creditUtilizationPct)
+                  );
+                  const availPct = Math.max(0, 100 - usedPct);
+                  const isClean = featuredCreditCard.creditUsedNominal <= 0;
+                  const barColor =
+                    usedPct >= 80
+                      ? 'bg-[var(--expense-color)]'
+                      : usedPct >= 50
+                        ? 'bg-amber-500'
+                        : 'bg-[var(--income-color)]';
+                  const cardTitle = featuredCreditCard.wallet.creditCardLabel
+                    ? `${featuredCreditCard.wallet.creditCardLabel}${
+                        featuredCreditCard.wallet.banco
+                          ? ` · ${featuredCreditCard.wallet.banco}`
+                          : ''
+                      }`
+                    : featuredCreditCard.wallet.name;
+
+                  return (
+                    <>
+                      <div className="flex items-center justify-between gap-3">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedWalletInspect(featuredCreditCard.wallet.id)
+                          }
+                          className="flex items-center gap-3 min-w-0 text-left group cursor-pointer"
+                          title="Auditar movimientos de esta tarjeta"
+                        >
+                          <span className="w-9 h-9 rounded-xl bg-[var(--pink-primary)] text-white flex items-center justify-center shrink-0">
+                            <CreditCard className="w-4 h-4" />
+                          </span>
+                          <div className="flex flex-col min-w-0">
+                            <span className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--pink-primary)] transition-colors truncate">
+                              {cardTitle}
+                              {activeCreditCards.length > 1
+                                ? ` (+${activeCreditCards.length - 1})`
+                                : ''}
+                            </span>
+                            <span className="text-[11px] text-[var(--text-secondary)] truncate">
+                              Línea de crédito · Cupo prestado
+                            </span>
+                          </div>
+                        </button>
+
+                        <span
+                          className={`text-[11px] font-semibold px-2.5 py-1 rounded-full whitespace-nowrap shrink-0 ${
+                            isClean
+                              ? 'bg-[var(--income-bg)] text-[var(--income-color)]'
+                              : usedPct >= 80
+                                ? 'bg-[var(--expense-bg)] text-[var(--expense-color)]'
+                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {isClean ? 'Al día' : `${usedPct.toFixed(0)}% usado`}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col gap-1.5">
+                        <span className="text-xs font-medium text-[var(--text-secondary)]">
+                          Cupo disponible
+                        </span>
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <p className="text-xl sm:text-2xl font-bold font-mono-tabular text-[var(--text-primary)]">
+                            {displayMonto(
+                              featuredCreditCard.creditAvailableNominal,
+                              cCurr,
+                              locale
+                            )}
+                          </p>
+                          <span
+                            className={`text-xs font-mono-tabular font-semibold ${
+                              isClean
+                                ? 'text-[var(--income-color)]'
+                                : 'text-[var(--expense-color)]'
+                            }`}
+                          >
+                            Utilizado:{' '}
+                            {displayMonto(
+                              featuredCreditCard.creditUsedNominal,
+                              cCurr,
+                              locale
+                            )}
+                          </span>
+                        </div>
+                        <div className="w-full h-2 rounded-full bg-[var(--surface-subtle)] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${barColor}`}
+                            style={{ width: `${Math.max(availPct, isClean ? 100 : 4)}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[var(--border-divider)]">
+                        <span className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                          {featuredCreditCard.wallet.statementCutoffDay
+                            ? `Corte día ${featuredCreditCard.wallet.statementCutoffDay}`
+                            : 'Sin corte definido'}
+                          {featuredCreditCard.wallet.paymentDueDay
+                            ? ` · Pago día ${featuredCreditCard.wallet.paymentDueDay}`
+                            : ''}
+                        </span>
+                        <div className="flex items-center gap-3">
+                          {!isClean && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPayCreditCardTargetId(
+                                  featuredCreditCard.wallet.id
+                                )
+                              }
+                              className="text-xs font-semibold text-[var(--income-color)] hover:underline cursor-pointer"
+                            >
+                              Pagar tarjeta
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={handleOpenNewCreditCardForm}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--pink-primary)] hover:underline cursor-pointer"
+                          >
+                            <CreditCard className="w-3.5 h-3.5" />
+                            <span>+ Tarjeta crédito</span>
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()
+              ) : (
+                <>
+                  <div className="flex items-center gap-3">
+                    <span className="w-9 h-9 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--pink-primary)] flex items-center justify-center shrink-0">
+                      <CreditCard className="w-4 h-4" />
+                    </span>
+                    <div>
+                      <span className="text-sm font-semibold text-[var(--text-primary)] block">
+                        Líneas de crédito
+                      </span>
+                      <span className="text-[11px] text-[var(--text-secondary)] block">
+                        Separadas de tu liquidez propia
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                    Registra tus tarjetas de crédito para controlar cupo disponible, consumo acumulado y fechas de corte sin alterar tu saldo real.
+                  </p>
+                  <div className="pt-2.5 border-t border-[var(--border-divider)] flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleOpenNewCreditCardForm}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--pink-light)] text-[var(--pink-primary)] text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Agregar tarjeta de crédito</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </article>
+          </section>
+
+          {/* 2. Franja Horizontal de Selección de Cuentas */}
+          <section className="flex flex-col gap-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-baseline gap-2.5">
+                <h2 className="text-base sm:text-lg font-semibold text-[var(--text-primary)]">
+                  Tus Cuentas ({horizontalStripEntries.length})
+                </h2>
+                <span className="text-xs text-[var(--text-secondary)]">
+                  Toca una cuenta para auditar su historial o arrastra para ordenar
+                </span>
                 {inactiveCount > 0 && (
                   <button
                     type="button"
                     onClick={() => setShowInactiveWallets((prev) => !prev)}
-                    className="px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-lg whitespace-nowrap shrink-0"
+                    className="px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface)] border border-[var(--border-hairline)] rounded-full cursor-pointer"
                   >
                     {showInactiveWallets
                       ? 'Ocultar inactivas'
@@ -2131,8 +2400,12 @@ export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
                 )}
               </div>
 
-              {/* Filtro por moneda */}
-              <div className="grid grid-cols-3 p-1 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] gap-1">
+              {/* Pills de Filtro por Moneda */}
+              <div
+                role="group"
+                aria-label="Filtrar cuentas por moneda"
+                className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--surface)] border border-[var(--border-hairline)]"
+              >
                 {(
                   [
                     { id: 'all', label: 'Todas' },
@@ -2143,10 +2416,11 @@ export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
                   <button
                     key={item.id}
                     type="button"
+                    aria-pressed={railCurrencyFilter === item.id}
                     onClick={() => setRailCurrencyFilter(item.id)}
-                    className={`py-1.5 px-2 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    className={`px-3.5 py-1 rounded-full text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       railCurrencyFilter === item.id
-                        ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-2xs'
+                        ? 'bg-[var(--pink-primary)] text-white'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -2156,36 +2430,24 @@ export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
               </div>
             </div>
 
-            {railWallets.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[var(--text-secondary)] space-y-2">
-                <p>No hay cuentas en este filtro.</p>
+            {horizontalStripEntries.length === 0 ? (
+              <div className="p-8 text-center bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] space-y-2">
+                <p>No hay cuentas en este filtro de moneda.</p>
                 {railCurrencyFilter !== 'all' && (
                   <button
                     type="button"
                     onClick={() => setRailCurrencyFilter('all')}
-                    className="text-[var(--pink-primary)] font-medium hover:underline"
+                    className="text-[var(--pink-primary)] font-semibold hover:underline cursor-pointer"
                   >
                     Ver todas las cuentas
                   </button>
                 )}
               </div>
             ) : (
-              <div className="divide-y divide-[var(--border-divider)] max-h-[620px] overflow-y-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5">
                 {(() => {
                   const visibleIds = new Set(railWallets.map((r) => r.wallet.id));
-                  let visualIndex = 0;
-
-                  return railWallets.map((wb) => {
-                    // Si es una TDC ya vinculada a una cuenta débito visible, se integra dentro de la ficha de su banco
-                    const linkedParentId = bankIdentityMapping.parentOfCard.get(
-                      wb.wallet.id
-                    );
-                    if (linkedParentId && visibleIds.has(linkedParentId)) {
-                      return null;
-                    }
-
-                    visualIndex += 1;
-                    const displayIdx = visualIndex;
+                  return horizontalStripEntries.map((wb) => {
                     const childCards = (
                       bankIdentityMapping.cardsByParent.get(wb.wallet.id) || []
                     ).filter((c) => visibleIds.has(c.wallet.id));
@@ -2201,6 +2463,15 @@ export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
                     );
                     const isPassThrough = Boolean(wb.wallet.isPassThroughAccount);
                     const isCard = Boolean(wb.isCreditCard);
+                    const isCashW = !isCard && esBilleteraEfectivo(wb.wallet);
+                    const isBonusW =
+                      !isCard &&
+                      (Boolean(wb.wallet.isBonusCard) ||
+                        (wb.wallet.banco || '')
+                          .toLowerCase()
+                          .includes('todoticket') ||
+                        wb.wallet.name.toLowerCase().includes('todoticket'));
+
                     const primaryAmt = isCard
                       ? wb.creditAvailableNominal
                       : isThirdParty
@@ -2219,1059 +2490,1071 @@ export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
                       : primaryAmt * activeRate;
                     const isDragTarget = dragOverWalletId === wb.wallet.id;
 
-                    const groupCreditCurr =
-                      childCards[0]?.wallet.currency === 'VES' ? 'VES' : 'USD';
-                    const groupCreditAvail = childCards.reduce(
-                      (acc, c) => acc + c.creditAvailableNominal,
-                      0
-                    );
-                    const groupCreditUsed = childCards.reduce(
-                      (acc, c) => acc + c.creditUsedNominal,
-                      0
-                    );
+                    const roleTag = isBankGroup
+                      ? 'Débito + Créd.'
+                      : isCard
+                        ? wb.creditUsedNominal > 0
+                          ? 'Crédito'
+                          : 'Al día'
+                        : isPassThrough
+                          ? 'De paso'
+                          : isThirdParty
+                            ? 'Familiar'
+                            : isBonusW
+                              ? 'Bono'
+                              : isCashW
+                                ? 'Efectivo'
+                                : isVes
+                                  ? 'Pago Móvil'
+                                  : wb.wallet.currency;
+
+                    const secondaryLine = isCard
+                      ? wb.creditUsedNominal > 0
+                        ? `Usado ${displayMonto(wb.creditUsedNominal, isVes ? 'VES' : 'USD', locale)}`
+                        : 'Cupo disponible'
+                      : isPassThrough
+                        ? wb.wallet.beneficiaryName || 'Terceros · Aislada'
+                        : isThirdParty
+                          ? `Enviado mes · ${wb.wallet.beneficiaryName || 'Familiar'}`
+                          : isVes
+                            ? `≈ ${displayMonto(equivAmt, 'USD', locale)}`
+                            : isCashW
+                              ? 'Caja personal'
+                              : `${wb.wallet.banco || kindLabels[wb.wallet.type] || 'Digital'} · ${wb.wallet.currency}`;
 
                     return (
-                      <div key={wb.wallet.id}>
-                        <button
-                          type="button"
-                          draggable
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData('text/plain', wb.wallet.id);
-                            e.dataTransfer.effectAllowed = 'move';
-                          }}
-                          onDragOver={(e) => {
-                            e.preventDefault();
-                            e.dataTransfer.dropEffect = 'move';
-                            if (dragOverWalletId !== wb.wallet.id) {
-                              setDragOverWalletId(wb.wallet.id);
-                            }
-                          }}
-                          onDragLeave={() => {
-                            if (dragOverWalletId === wb.wallet.id) {
-                              setDragOverWalletId(null);
-                            }
-                          }}
-                          onDrop={(e) => {
-                            e.preventDefault();
+                      <button
+                        key={wb.wallet.id}
+                        type="button"
+                        draggable
+                        aria-pressed={isSelected}
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData('text/plain', wb.wallet.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dragOverWalletId !== wb.wallet.id) {
+                            setDragOverWalletId(wb.wallet.id);
+                          }
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverWalletId === wb.wallet.id) {
                             setDragOverWalletId(null);
-                            const draggedId = e.dataTransfer.getData('text/plain');
-                            moveWalletBeforeOrAfterTarget(draggedId, wb.wallet.id);
-                          }}
-                          onClick={() => setSelectedWalletInspect(wb.wallet.id)}
-                          className={`w-full text-left px-4 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
-                            isSelected
-                              ? 'bg-[var(--pink-light)]/55'
-                              : isDragTarget
-                                ? 'bg-[var(--surface-hover)]'
-                                : 'hover:bg-[var(--surface-subtle)]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span
-                              className="w-8 h-8 rounded-xl shrink-0 flex items-center justify-center text-white text-[11px] font-bold font-mono-tabular"
-                              style={{ backgroundColor: wb.wallet.color }}
-                            >
-                              {isCard ? (
-                                <CreditCard className="w-4 h-4" />
-                              ) : isBankGroup ? (
-                                <Landmark className="w-4 h-4" />
-                              ) : (
-                                `${displayIdx}º`
-                              )}
-                            </span>
+                          }
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          setDragOverWalletId(null);
+                          const draggedId = e.dataTransfer.getData('text/plain');
+                          moveWalletBeforeOrAfterTarget(draggedId, wb.wallet.id);
+                        }}
+                        onClick={() => setSelectedWalletInspect(wb.wallet.id)}
+                        className={`text-left p-4 rounded-2xl border flex flex-col justify-between gap-3.5 transition-all cursor-pointer ${
+                          isSelected
+                            ? 'bg-[var(--surface-subtle)] border-[var(--pink-primary)] ring-1 ring-[var(--pink-primary)]/30 shadow-xs'
+                            : isDragTarget
+                              ? 'bg-[var(--surface-hover)] border-[var(--pink-primary)]/50'
+                              : 'bg-[var(--surface)] border-[var(--border-hairline)] hover:bg-[var(--surface-subtle)]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="w-9 h-9 rounded-xl shrink-0 flex items-center justify-center text-white"
+                            style={{ backgroundColor: wb.wallet.color }}
+                          >
+                            {isCard ? (
+                              <CreditCard className="w-4 h-4" />
+                            ) : isCashW ? (
+                              <Banknote className="w-4 h-4" />
+                            ) : isBonusW ? (
+                              <Ticket className="w-4 h-4" />
+                            ) : isThirdParty ? (
+                              <Users className="w-4 h-4" />
+                            ) : isPassThrough ? (
+                              <Handshake className="w-4 h-4" />
+                            ) : (
+                              <Landmark className="w-4 h-4" />
+                            )}
+                          </span>
 
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className={`text-xs font-semibold truncate ${
-                                    isSelected
-                                      ? 'text-[var(--pink-primary)]'
-                                      : 'text-[var(--text-primary)]'
-                                  }`}
-                                >
-                                  {isBankGroup
-                                    ? wb.wallet.banco || wb.wallet.name
-                                    : wb.wallet.name}
-                                </span>
-                                {!wb.wallet.active && (
-                                  <span className="text-[10px] text-[var(--text-secondary)]">
-                                    · Inactiva
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
-                                {isBankGroup
-                                  ? `Débito · ${childCards
-                                      .map(
-                                        (c) =>
-                                          c.wallet.creditCardLabel || 'Crédito'
-                                      )
-                                      .join(' · ')}`
-                                  : isCard
-                                    ? `Crédito · ${wb.creditUsedNominal > 0 ? `Usado ${displayMonto(wb.creditUsedNominal, isVes ? 'VES' : 'USD', locale)}` : 'Al día'}`
-                                    : isPassThrough
-                                      ? 'Dinero de paso'
-                                      : isThirdParty
-                                        ? `Familiar · ${wb.wallet.beneficiaryName || 'Tercero'}`
-                                        : esBilleteraEfectivo(wb.wallet)
-                                          ? `Efectivo · ${wb.wallet.currency}`
-                                          : `${wb.wallet.banco || kindLabels[wb.wallet.type]} · ${wb.wallet.currency}`}
-                              </div>
-                            </div>
-                          </div>
+                          <span
+                            className={`text-[11px] font-semibold truncate ${
+                              isBankGroup
+                                ? 'px-2.5 py-0.5 rounded-full bg-[var(--pink-light)] text-[var(--pink-primary)]'
+                                : isSelected
+                                  ? 'text-[var(--pink-primary)]'
+                                  : 'text-[var(--text-secondary)]'
+                            }`}
+                          >
+                            {roleTag}
+                          </span>
+                        </div>
 
-                          <div className="text-right shrink-0">
-                            <div
-                              className={`text-xs font-bold font-mono-tabular ${
-                                isCard
-                                  ? 'text-[var(--text-primary)]'
-                                  : isThirdParty
-                                    ? 'text-[var(--warning-color)]'
-                                    : primaryAmt >= 0
-                                      ? 'text-[var(--text-primary)]'
-                                      : 'text-[var(--expense-color)]'
-                              }`}
-                            >
-                              {displayMonto(
-                                primaryAmt,
-                                isVes ? 'VES' : 'USD',
-                                locale
-                              )}
-                            </div>
-                            <div className="text-[10px] font-mono-tabular text-[var(--text-secondary)] mt-0.5">
+                        <div className="flex flex-col min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
                               {isBankGroup
-                                ? groupCreditUsed > 0
-                                  ? `Créd. usado ${displayMonto(groupCreditUsed, groupCreditCurr, locale)}`
-                                  : `Créd. ${displayMonto(groupCreditAvail, groupCreditCurr, locale)}`
-                                : isCard
-                                  ? 'Cupo disp.'
-                                  : `≈ ${displayMonto(equivAmt, isVes ? 'USD' : 'VES', locale)}`}
-                            </div>
+                                ? wb.wallet.banco || wb.wallet.name
+                                : wb.wallet.name}
+                            </span>
+                            {!wb.wallet.active && (
+                              <span className="text-[10px] text-[var(--text-secondary)] shrink-0">
+                                (Inactiva)
+                              </span>
+                            )}
                           </div>
-                        </button>
-                      </div>
+                          <span
+                            className={`text-base font-bold font-mono-tabular mt-0.5 truncate ${
+                              isThirdParty
+                                ? 'text-[var(--warning-color)]'
+                                : !isCard && primaryAmt < 0
+                                  ? 'text-[var(--expense-color)]'
+                                  : 'text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {displayMonto(
+                              primaryAmt,
+                              isVes ? 'VES' : 'USD',
+                              locale
+                            )}
+                          </span>
+                          <span className="text-[11px] font-mono-tabular text-[var(--text-secondary)] truncate mt-0.5">
+                            {secondaryLine}
+                          </span>
+                        </div>
+                      </button>
                     );
                   });
                 })()}
               </div>
             )}
-          </aside>
+          </section>
 
-          {/* Columna Derecha: Ficha Detallada + Estado de Cuenta */}
-          <div className="lg:col-span-8 space-y-6">
-            {selectedWalletEntry ? (
-              (() => {
-                const wb = selectedWalletEntry;
-                const isVes = wb.wallet.currency === 'VES';
-                const isThirdParty = Boolean(
-                  wb.wallet.isThirdPartyExpenseAccount
-                );
-                const isPassThrough = Boolean(wb.wallet.isPassThroughAccount);
-                const primaryActual = isVes
-                  ? wb.saldoActualVes
-                  : wb.saldoActualUsd;
-                const secondaryActual = isVes
-                  ? activeRate > 0
-                    ? wb.saldoActualVes / activeRate
-                    : wb.saldoActualUsd
-                  : wb.saldoActualUsd * activeRate;
+          {/* 3. Workspace Enfocado de la Cuenta Seleccionada (8 cols Estado de Cuenta / 4 cols Acciones y Detalles) */}
+          {selectedWalletEntry ? (
+            (() => {
+              const wb = selectedWalletEntry;
+              const isVes = wb.wallet.currency === 'VES';
+              const isThirdParty = Boolean(wb.wallet.isThirdPartyExpenseAccount);
+              const isPassThrough = Boolean(wb.wallet.isPassThroughAccount);
+              const isCreditCardWallet = Boolean(wb.isCreditCard);
+              const isBonusWallet =
+                !isCreditCardWallet &&
+                (Boolean(wb.wallet.isBonusCard) ||
+                  (wb.wallet.banco || '').toLowerCase().includes('todoticket') ||
+                  wb.wallet.name.toLowerCase().includes('todoticket'));
+              const isCashWallet =
+                !isCreditCardWallet && esBilleteraEfectivo(wb.wallet);
 
-                const primaryProjected = isVes
-                  ? wb.saldoProyectadoVes
-                  : wb.saldoProyectadoUsd;
-                const secondaryProjected = isVes
-                  ? activeRate > 0
-                    ? wb.saldoProyectadoVes / activeRate
-                    : wb.saldoProyectadoUsd
-                  : wb.saldoProyectadoUsd * activeRate;
+              const primaryActual = isVes ? wb.saldoActualVes : wb.saldoActualUsd;
+              const secondaryActual = isVes
+                ? activeRate > 0
+                  ? wb.saldoActualVes / activeRate
+                  : wb.saldoActualUsd
+                : wb.saldoActualUsd * activeRate;
+              const primaryProjected = isVes
+                ? wb.saldoProyectadoVes
+                : wb.saldoProyectadoUsd;
 
-                const isCreditCardWallet = Boolean(wb.isCreditCard);
-                const isBonusWallet =
-                  !isCreditCardWallet &&
-                  (Boolean(wb.wallet.isBonusCard) ||
-                    (wb.wallet.banco || '').toLowerCase().includes('todoticket') ||
-                    wb.wallet.name.toLowerCase().includes('todoticket'));
-                const isCashWallet = !isCreditCardWallet && esBilleteraEfectivo(wb.wallet);
+              const groupParentId = isCreditCardWallet
+                ? bankIdentityMapping.parentOfCard.get(wb.wallet.id) || null
+                : wb.wallet.id;
+              const parentDebitEntry = groupParentId
+                ? selectableWallets.find(
+                    (item) => item.wallet.id === groupParentId
+                  ) || null
+                : null;
+              const linkedCardsInBank = groupParentId
+                ? bankIdentityMapping.cardsByParent.get(groupParentId) || []
+                : [];
+              const hasBankIdentitySwitcher = Boolean(
+                parentDebitEntry && linkedCardsInBank.length > 0
+              );
 
-                // Identidad bancaria compartida (Débito + Crédito seleccionables en el mismo banco)
-                const groupParentId = isCreditCardWallet
-                  ? bankIdentityMapping.parentOfCard.get(wb.wallet.id) || null
-                  : wb.wallet.id;
-                const parentDebitEntry = groupParentId
-                  ? selectableWallets.find((item) => item.wallet.id === groupParentId) ||
-                    null
+              const nextCutoffInfo =
+                isCreditCardWallet && wb.wallet.statementCutoffDay
+                  ? calcularProximaFechaDiaMensual(wb.wallet.statementCutoffDay)
                   : null;
-                const linkedCardsInBank = groupParentId
-                  ? bankIdentityMapping.cardsByParent.get(groupParentId) || []
-                  : [];
-                const hasBankIdentitySwitcher = Boolean(
-                  parentDebitEntry && linkedCardsInBank.length > 0
-                );
-                const nextCutoffInfo =
-                  isCreditCardWallet && wb.wallet.statementCutoffDay
-                    ? calcularProximaFechaDiaMensual(wb.wallet.statementCutoffDay)
-                    : null;
-                const nextDueInfo =
-                  isCreditCardWallet && wb.wallet.paymentDueDay
-                    ? calcularProximaFechaDiaMensual(wb.wallet.paymentDueDay)
-                    : null;
+              const nextDueInfo =
+                isCreditCardWallet && wb.wallet.paymentDueDay
+                  ? calcularProximaFechaDiaMensual(wb.wallet.paymentDueDay)
+                  : null;
 
-                if (hasBankIdentitySwitcher && parentDebitEntry) {
-                  const bankTitle =
-                    parentDebitEntry.wallet.banco || parentDebitEntry.wallet.name;
-                  const debitIsVes = parentDebitEntry.wallet.currency === 'VES';
-                  const debitCurr = debitIsVes ? 'VES' : 'USD';
-                  const debitActual = debitIsVes
-                    ? parentDebitEntry.saldoActualVes
-                    : parentDebitEntry.saldoActualUsd;
-                  const debitEquiv = debitIsVes
-                    ? activeRate > 0
-                      ? parentDebitEntry.saldoActualVes / activeRate
-                      : parentDebitEntry.saldoActualUsd
-                    : parentDebitEntry.saldoActualUsd * activeRate;
-                  const debitProjected = debitIsVes
-                    ? parentDebitEntry.saldoProyectadoVes
-                    : parentDebitEntry.saldoProyectadoUsd;
-                  const isDebitSelected = wb.wallet.id === parentDebitEntry.wallet.id;
+              const statementTitle = hasBankIdentitySwitcher && parentDebitEntry
+                ? `Estado de cuenta · ${parentDebitEntry.wallet.banco || parentDebitEntry.wallet.name}`
+                : `Estado de cuenta · ${wb.wallet.name}`;
 
-                  return (
-                    <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden">
-                      {/* 1. Cabecera de Ficha del Banco */}
-                      <div className="px-5 sm:px-6 py-4 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span
-                            className="w-10 h-10 rounded-xl shrink-0 flex items-center justify-center text-white"
-                            style={{ backgroundColor: parentDebitEntry.wallet.color }}
-                          >
-                            <Landmark className="w-5 h-5" />
-                          </span>
-                          <div className="min-w-0">
-                            <h2 className="text-lg sm:text-xl font-bold text-[var(--text-primary)] truncate">
-                              {bankTitle}
-                            </h2>
-                            <div className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-1.5 mt-0.5">
-                              <span>Ficha bancaria</span>
-                              <span aria-hidden="true">·</span>
-                              <span>
-                                {1 + linkedCardsInBank.length} cuentas (Débito y Crédito)
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-medium text-[var(--text-primary)]">
-                                {parentDebitEntry.wallet.currency}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
+              // Detector inteligente x2 Bs para cuentas de paso
+              const suspectPassThroughTxn = isPassThrough
+                ? walletTransactions.find(
+                    (t) =>
+                      (t.currency === 'USD' && t.amount > 500) ||
+                      (Number(t.amountUsd) > 1000 &&
+                        Number(t.amountUsd) * activeRate > 400000)
+                  ) || null
+                : null;
 
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleStartCreateCreditCardForBank(parentDebitEntry.wallet)
-                          }
-                          title="Agregar otra tarjeta de crédito vinculada a este banco"
-                          className="px-3 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          <CreditCard className="w-3.5 h-3.5" />
-                          <span>+ Tarjeta crédito</span>
-                        </button>
-                      </div>
-
-                      {/* 2. Resumen Seleccionable de Ambas Cuentas del Banco (Débito + Crédito) */}
-                      <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--border-divider)] border-b border-[var(--border-hairline)]">
-                        {/* Cuenta Débito del Banco */}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSelectedWalletInspect(parentDebitEntry.wallet.id)
-                          }
-                          className={`text-left p-5 transition-colors cursor-pointer flex flex-col justify-between gap-3 ${
-                            isDebitSelected
-                              ? 'bg-[var(--pink-light)]/35 shadow-[inset_0_-2px_0_0_var(--pink-primary)]'
-                              : 'bg-[var(--surface)] hover:bg-[var(--surface-subtle)]/75'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <Landmark
-                                className={`w-4 h-4 shrink-0 ${
-                                  isDebitSelected
-                                    ? 'text-[var(--pink-primary)]'
-                                    : 'text-[var(--text-secondary)]'
-                                }`}
-                              />
-                              <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                                Cuenta Débito
-                              </span>
-                              <span className="text-[11px] text-[var(--text-secondary)] truncate">
-                                · {parentDebitEntry.wallet.name}
-                              </span>
-                            </div>
-                            <span
-                              className={`text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                                isDebitSelected
-                                  ? 'text-[var(--pink-primary)]'
-                                  : 'text-[var(--text-secondary)]'
-                              }`}
-                            >
-                              {isDebitSelected
-                                ? 'Viendo movimientos'
-                                : 'Ver movimientos →'}
-                            </span>
-                          </div>
-
-                          <div>
-                            <span className="text-[11px] text-[var(--text-secondary)] block">
-                              Saldo disponible ({debitIsVes ? 'Bolívares' : 'USD'})
-                            </span>
-                            <span
-                              className={`text-2xl font-bold font-mono-tabular block mt-0.5 ${
-                                debitActual >= 0
-                                  ? 'text-[var(--text-primary)]'
-                                  : 'text-[var(--expense-color)]'
-                              }`}
-                            >
-                              {displayMonto(debitActual, debitCurr, locale)}
-                            </span>
-                            <span className="text-xs font-mono-tabular text-[var(--text-secondary)] block mt-0.5">
-                              ≈ {displayMonto(debitEquiv, debitIsVes ? 'USD' : 'VES', locale)}
-                            </span>
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] font-mono-tabular pt-2 border-t border-[var(--border-divider)]/70">
-                            <span>
-                              Proyectado:{' '}
-                              <strong className="text-[var(--text-primary)]">
-                                {displayMonto(debitProjected, debitCurr, locale)}
-                              </strong>
-                            </span>
-                            <span>
-                              {parentDebitEntry.movimientosCompletadosCount +
-                                parentDebitEntry.movimientosPendientesCount}{' '}
-                              mov.
-                            </span>
-                          </div>
-                        </button>
-
-                        {/* Tarjeta(s) de Crédito del Banco */}
-                        {linkedCardsInBank.map((cardItem) => {
-                          const isCardActive = wb.wallet.id === cardItem.wallet.id;
-                          const cIsVes = cardItem.wallet.currency === 'VES';
-                          const cCurr = cIsVes ? 'VES' : 'USD';
-                          const cPct = Math.min(
-                            100,
-                            Math.max(0, cardItem.creditUtilizationPct)
-                          );
-                          const cBarColor =
-                            cPct >= 80
-                              ? 'bg-[var(--expense-color)]'
-                              : cPct >= 50
-                                ? 'bg-amber-500'
-                                : 'bg-[var(--income-color)]';
-
-                          return (
-                            <button
-                              key={cardItem.wallet.id}
-                              type="button"
-                              onClick={() =>
-                                setSelectedWalletInspect(cardItem.wallet.id)
-                              }
-                              className={`text-left p-5 transition-colors cursor-pointer flex flex-col justify-between gap-3 ${
-                                isCardActive
-                                  ? 'bg-amber-500/10 shadow-[inset_0_-2px_0_0_#d97706]'
-                                  : 'bg-[var(--surface)] hover:bg-[var(--surface-subtle)]/75'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <CreditCard
-                                    className={`w-4 h-4 shrink-0 ${
-                                      isCardActive
-                                        ? 'text-amber-600 dark:text-amber-400'
-                                        : 'text-[var(--text-secondary)]'
-                                    }`}
-                                  />
-                                  <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                                    Cuenta Crédito
-                                  </span>
-                                  <span className="text-[11px] text-amber-700 dark:text-amber-400 truncate">
-                                    · {cardItem.wallet.creditCardLabel || cardItem.wallet.name}
-                                  </span>
-                                </div>
-                                <span
-                                  className={`text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                                    isCardActive
-                                      ? 'text-amber-700 dark:text-amber-400'
-                                      : 'text-[var(--text-secondary)]'
-                                  }`}
-                                >
-                                  {isCardActive
-                                    ? 'Viendo movimientos'
-                                    : 'Ver movimientos →'}
+              return (
+                <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
+                  {/* Izquierda (8 cols): Estado de Cuenta Progresivo */}
+                  <article className="lg:col-span-8 bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl overflow-hidden flex flex-col">
+                    {/* Alerta inteligente x2 Bs en cuentas de terceros/paso */}
+                    {suspectPassThroughTxn &&
+                      (() => {
+                        const rateToFix =
+                          suspectPassThroughTxn.exchangeRate &&
+                          suspectPassThroughTxn.exchangeRate > 1
+                            ? suspectPassThroughTxn.exchangeRate
+                            : activeRate > 1
+                              ? activeRate
+                              : 450;
+                        const realVesAmount =
+                          suspectPassThroughTxn.currency === 'USD' &&
+                          suspectPassThroughTxn.amount > 500
+                            ? Number(suspectPassThroughTxn.amount.toFixed(2))
+                            : Number(
+                                (
+                                  (suspectPassThroughTxn.amount ||
+                                    suspectPassThroughTxn.amountUsd * rateToFix) /
+                                  rateToFix
+                                ).toFixed(2)
+                              );
+                        const realUsdAmount = Number(
+                          (realVesAmount / rateToFix).toFixed(2)
+                        );
+                        return (
+                          <div className="p-4 sm:p-5 bg-amber-500/10 border-b border-amber-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="space-y-1 text-xs">
+                              <div className="font-semibold text-[var(--warning-color)] flex items-center gap-1.5">
+                                <AlertTriangle className="w-4 h-4 shrink-0" />
+                                <span>
+                                  Posible monto en Bolívares multiplicado x2 por la tasa BCV
                                 </span>
                               </div>
-
-                              <div className="space-y-2">
-                                <div className="flex items-baseline justify-between gap-3">
-                                  <div>
-                                    <span className="text-[11px] text-[var(--text-secondary)] block">
-                                      Cupo disponible ({cIsVes ? 'Bs fijos' : 'USD'})
-                                    </span>
-                                    <span
-                                      className={`text-2xl font-bold font-mono-tabular block mt-0.5 ${
-                                        cardItem.creditAvailableNominal >= 0
-                                          ? 'text-[var(--text-primary)]'
-                                          : 'text-[var(--expense-color)]'
-                                      }`}
-                                    >
-                                      {displayMonto(
-                                        cardItem.creditAvailableNominal,
-                                        cCurr,
-                                        locale
-                                      )}
-                                    </span>
-                                  </div>
-                                  <div className="text-right">
-                                    <span className="text-[11px] text-[var(--text-secondary)] block">
-                                      Por pagar
-                                    </span>
-                                    <span
-                                      className={`text-sm font-bold font-mono-tabular block mt-0.5 ${
-                                        cardItem.creditUsedNominal > 0
-                                          ? 'text-[var(--expense-color)]'
-                                          : 'text-[var(--income-color)]'
-                                      }`}
-                                    >
-                                      {cardItem.creditUsedNominal > 0
-                                        ? displayMonto(
-                                            cardItem.creditUsedNominal,
-                                            cCurr,
-                                            locale
-                                          )
-                                        : 'Al día'}
-                                    </span>
-                                  </div>
-                                </div>
-
-                                <div className="space-y-1">
-                                  <div className="w-full h-1.5 rounded-full bg-[var(--border-hairline)] overflow-hidden">
-                                    <div
-                                      className={`h-full rounded-full ${cBarColor}`}
-                                      style={{ width: `${cPct}%` }}
-                                    />
-                                  </div>
-                                  <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-                                    <span>
-                                      Límite:{' '}
-                                      <strong className="text-[var(--text-primary)]">
-                                        {displayMonto(
-                                          cardItem.creditLimitNominal,
-                                          cCurr,
-                                          locale
-                                        )}
-                                      </strong>
-                                    </span>
-                                    <span>{cPct.toFixed(0)}% usado</span>
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] font-mono-tabular pt-2 border-t border-[var(--border-divider)]/70">
-                                <span>
-                                  {cardItem.wallet.statementCutoffDay
-                                    ? `Corte día ${cardItem.wallet.statementCutoffDay}`
-                                    : 'Sin día de corte'}
-                                  {cardItem.wallet.paymentDueDay
-                                    ? ` · Pago día ${cardItem.wallet.paymentDueDay}`
-                                    : ''}
-                                </span>
-                                <span>
-                                  {cardItem.movimientosCompletadosCount +
-                                    cardItem.transferenciasCount}{' '}
-                                  op.
-                                </span>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {/* 3. Barra Contextual de Acciones de la Cuenta Seleccionada */}
-                      <div className="px-5 sm:px-6 py-4 bg-[var(--surface-subtle)]/45 space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)] min-w-0">
-                            <span>Cuenta seleccionada:</span>
-                            <strong className="text-[var(--text-primary)] truncate">
-                              {isCreditCardWallet
-                                ? `${wb.wallet.name} (Crédito)`
-                                : `${wb.wallet.name} (Débito)`}
-                            </strong>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleStartEditWallet(wb)}
-                              className="px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border-hairline)] rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                              <span>Editar</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setAppData((prev) => ({
-                                  ...prev,
-                                  wallets: (prev.wallets || INITIAL_WALLETS).map(
-                                    (w) =>
-                                      w.id === wb.wallet.id
-                                        ? { ...w, active: !w.active }
-                                        : w
-                                  ),
-                                }))
-                              }
-                              className="px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface)] border border-[var(--border-hairline)] rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              {wb.wallet.active ? (
-                                <>
-                                  <EyeOff className="w-3.5 h-3.5" />
-                                  <span>Ocultar</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Eye className="w-3.5 h-3.5" />
-                                  <span>Activar</span>
-                                </>
-                              )}
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          {isCreditCardWallet ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onNewTransaction(wb.wallet.id, 'expense')
-                                }
-                                className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--pink-primary)] text-white hover:bg-[var(--pink-dark)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                                <span>Registrar consumo</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => setPayCreditCardTargetId(wb.wallet.id)}
-                                className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--income-color)] text-white hover:opacity-90 transition-opacity inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Pagar tarjeta</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onNewTransaction(wb.wallet.id, 'income')
-                                }
-                                className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                              >
-                                <Plus className="w-3.5 h-3.5 text-[var(--income-color)]" />
-                                <span>Reembolso / Abono</span>
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onNewTransaction(wb.wallet.id, 'income')
-                                }
-                                className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--income-color)] text-white hover:opacity-90 transition-opacity inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                                <span>Ingreso</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onNewTransaction(wb.wallet.id, 'expense')
-                                }
-                                className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--pink-primary)] text-white hover:bg-[var(--pink-dark)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                                <span>Gasto</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => openTransferForWallet(wb.wallet)}
-                                className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                              >
-                                <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-                                <span>Traspasar desde aquí</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => openReconcileModal(wb)}
-                                title="Ajustar saldo real cuando falte o sobre dinero por comisiones o redondeos"
-                                className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:border-amber-500/45 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                              >
-                                <Scale className="w-3.5 h-3.5 text-amber-500" />
-                                <span>Cuadrar saldo</span>
-                              </button>
-                            </>
-                          )}
-                        </div>
-
-                        {/* Pie de detalles rápidos según cuenta activa */}
-                        <div className="pt-2 border-t border-[var(--border-divider)]/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] font-mono-tabular">
-                          {isCreditCardWallet ? (
-                            <>
-                              <div className="flex flex-wrap items-center gap-2 font-sans">
-                                <span>
-                                  Próximo corte:{' '}
-                                  <strong className="text-[var(--text-primary)] font-mono-tabular">
-                                    {nextCutoffInfo
-                                      ? `${nextCutoffInfo.dateIso}`
-                                      : 'No definido'}
-                                  </strong>
-                                </span>
-                                <span aria-hidden="true">·</span>
-                                <span>
-                                  Límite de pago:{' '}
-                                  <strong className="text-[var(--text-primary)] font-mono-tabular">
-                                    {nextDueInfo
-                                      ? `${nextDueInfo.dateIso}${nextDueInfo.daysUntil === 0 ? ' (Hoy)' : ` (en ${nextDueInfo.daysUntil}d)`}`
-                                      : 'No definido'}
-                                  </strong>
-                                </span>
-                              </div>
-                              <span>
-                                Línea rotativa · No suma a saldo propio
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-sans">Comisiones:</span>
-                                <span>
-                                  Pago Móvil{' '}
-                                  <strong className="text-[var(--text-primary)]">
-                                    {wb.wallet.comisionPagoMovil ?? (isVes ? 0.3 : 0)}%
-                                  </strong>
-                                </span>
-                                <span aria-hidden="true">·</span>
-                                <span>
-                                  Transferencia{' '}
-                                  <strong className="text-[var(--text-primary)]">
-                                    {wb.wallet.comisionTransferenciaTipo === 'percent'
-                                      ? `${wb.wallet.comisionTransferencia ?? 1.5}%`
-                                      : isVes
-                                        ? `${wb.wallet.comisionTransferencia != null && wb.wallet.comisionTransferencia >= 1 ? wb.wallet.comisionTransferencia : 54} Bs`
-                                        : '0 Bs'}
-                                  </strong>
-                                </span>
-                              </div>
-                              <div>
-                                Apertura:{' '}
-                                <strong className="text-[var(--text-primary)]">
+                              <p className="text-[var(--text-primary)]">
+                                <strong>«{suspectPassThroughTxn.description}»</strong>{' '}
+                                registra{' '}
+                                <strong className="font-mono-tabular">
                                   {displayMonto(
-                                    wb.initialBalanceNominal,
-                                    isVes ? 'VES' : 'USD',
+                                    suspectPassThroughTxn.amountUsd * rateToFix,
+                                    'VES',
                                     locale
                                   )}
-                                </strong>
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                }
-
-                return (
-                  <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden">
-                    {/* Cabecera de Identidad y Acciones Cohesivas */}
-                    <div className="p-6 border-b border-[var(--border-hairline)] space-y-4">
-                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                        <div className="flex items-start gap-3.5 min-w-0">
-                          <span
-                            className="w-11 h-11 rounded-xl shrink-0 flex items-center justify-center text-white"
-                            style={{ backgroundColor: wb.wallet.color }}
-                          >
-                            {isCreditCardWallet ? (
-                              <CreditCard className="w-5 h-5" />
-                            ) : isCashWallet ? (
-                              <Banknote className="w-5 h-5" />
-                            ) : isBonusWallet ? (
-                              <Ticket className="w-5 h-5" />
-                            ) : isThirdParty ? (
-                              <Users className="w-5 h-5" />
-                            ) : isPassThrough ? (
-                              <Handshake className="w-5 h-5" />
-                            ) : (
-                              <Landmark className="w-5 h-5" />
-                            )}
-                          </span>
-
-                          <div className="min-w-0">
-                            <h2 className="text-xl font-bold text-[var(--text-primary)] truncate">
-                              {wb.wallet.name}
-                            </h2>
-                            <div className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-1.5 mt-1">
-                              <span>
-                                {wb.wallet.active ? 'Activa' : 'Inactiva'}
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span>
-                                {isCreditCardWallet
-                                  ? wb.wallet.creditCardLabel || 'Tarjeta de Crédito'
-                                  : kindLabels[wb.wallet.type] || 'Cuenta'}
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-medium text-[var(--text-primary)]">
-                                {wb.wallet.currency}
-                              </span>
-                              {wb.wallet.banco && !isCashWallet && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span>{wb.wallet.banco}</span>
-                                </>
-                              )}
-                              {isCreditCardWallet && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="text-amber-600 dark:text-amber-400 font-medium">
-                                    Línea rotativa (no suma a saldo propio)
-                                  </span>
-                                </>
-                              )}
-                              {isPassThrough && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="text-violet-500 dark:text-violet-300 font-medium">
-                                    Cuenta de paso (no suma a ingresos)
-                                  </span>
-                                </>
-                              )}
-                              {isThirdParty && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="text-[var(--warning-color)] font-medium">
-                                    Uso de {wb.wallet.beneficiaryName || 'Familiar'}
-                                  </span>
-                                </>
-                              )}
-                            </div>
-                            {wb.wallet.notes && (
-                              <p className="text-xs text-[var(--text-secondary)] mt-1">
-                                {wb.wallet.notes}
+                                </strong>{' '}
+                                y parece corresponder a{' '}
+                                <strong className="font-mono-tabular">
+                                  {displayMonto(realVesAmount, 'VES', locale)}
+                                </strong>{' '}
+                                (tasa {formatearTasa(rateToFix, locale)}).
                               </p>
-                            )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleFixDoubleConvertedTxn(suspectPassThroughTxn)
+                              }
+                              className="px-3.5 py-2 rounded-full bg-amber-500 hover:bg-amber-600 text-black font-semibold text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              Corregir a {displayMonto(realVesAmount, 'VES', locale)} (≈{' '}
+                              {displayMonto(realUsdAmount, 'USD', locale)})
+                            </button>
                           </div>
-                        </div>
+                        );
+                      })()}
 
-                        {/* Botones utilitarios discretos arriba a la derecha */}
-                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                          {!isCreditCardWallet &&
-                            !isThirdParty &&
-                            !isPassThrough &&
-                            !isBonusWallet &&
-                            !isCashWallet && (
+                    {isPassThrough && wb.wallet.hidePassThroughHistory ? (
+                      <div className="p-8 text-center space-y-2.5">
+                        <p className="text-sm font-semibold text-[var(--text-primary)]">
+                          Historial oculto para «{wb.wallet.name}»
+                        </p>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          El historial está oculto para mantener tu vista despejada. Puedes mostrarlo nuevamente cuando quieras.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAppData((prev) => ({
+                              ...prev,
+                              wallets: (prev.wallets || INITIAL_WALLETS).map((w) =>
+                                w.id === wb.wallet.id
+                                  ? { ...w, hidePassThroughHistory: false }
+                                  : w
+                              ),
+                            }));
+                            showToast('Historial visible en esta cuenta.', 'info');
+                          }}
+                          className="px-4 py-1.5 rounded-full bg-[var(--pink-light)] text-[var(--pink-primary)] text-xs font-semibold cursor-pointer"
+                        >
+                          Mostrar historial
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        {/* Cabecera del Estado de Cuenta + Sub-Selector Débito/Crédito */}
+                        <div className="p-5 sm:p-6 border-b border-[var(--border-hairline)] space-y-4">
+                          <header className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="flex flex-col gap-1.5 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2.5">
+                                <h3 className="text-base sm:text-lg font-semibold text-[var(--text-primary)]">
+                                  {statementTitle}
+                                </h3>
+
+                                {/* Sub-Selector Débito / Tarjeta(s) de Crédito del mismo banco */}
+                                {hasBankIdentitySwitcher && parentDebitEntry && (
+                                  <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
+                                    {(() => {
+                                      const dIsVes =
+                                        parentDebitEntry.wallet.currency === 'VES';
+                                      const dCurr = dIsVes ? 'VES' : 'USD';
+                                      const dAmt = dIsVes
+                                        ? parentDebitEntry.saldoActualVes
+                                        : parentDebitEntry.saldoActualUsd;
+                                      const isDebitSelected =
+                                        wb.wallet.id === parentDebitEntry.wallet.id;
+                                      return (
+                                        <button
+                                          type="button"
+                                          aria-pressed={isDebitSelected}
+                                          onClick={() =>
+                                            setSelectedWalletInspect(
+                                              parentDebitEntry.wallet.id
+                                            )
+                                          }
+                                          className={`px-3 py-1 rounded-full text-xs font-semibold font-mono-tabular transition-colors cursor-pointer ${
+                                            isDebitSelected
+                                              ? 'bg-[var(--pink-primary)] text-white'
+                                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                          }`}
+                                        >
+                                          Débito ({displayMonto(dAmt, dCurr, locale)})
+                                        </button>
+                                      );
+                                    })()}
+
+                                    {linkedCardsInBank.map((cardItem) => {
+                                      const isCardActive =
+                                        wb.wallet.id === cardItem.wallet.id;
+                                      const cIsVes =
+                                        cardItem.wallet.currency === 'VES';
+                                      const cCurr = cIsVes ? 'VES' : 'USD';
+                                      return (
+                                        <button
+                                          key={cardItem.wallet.id}
+                                          type="button"
+                                          aria-pressed={isCardActive}
+                                          onClick={() =>
+                                            setSelectedWalletInspect(
+                                              cardItem.wallet.id
+                                            )
+                                          }
+                                          className={`px-3 py-1 rounded-full text-xs font-semibold font-mono-tabular transition-colors cursor-pointer ${
+                                            isCardActive
+                                              ? 'bg-[var(--pink-primary)] text-white'
+                                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                          }`}
+                                        >
+                                          {cardItem.wallet.creditCardLabel ||
+                                            'Crédito'}{' '}
+                                          (
+                                          {displayMonto(
+                                            cardItem.creditAvailableNominal,
+                                            cCurr,
+                                            locale
+                                          )}
+                                          )
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+
+                              <span className="text-xs text-[var(--text-secondary)]">
+                                {isCreditCardWallet
+                                  ? 'Historial de consumos, pagos y abonos de la línea de crédito'
+                                  : 'Movimientos con saldo progresivo actualizado'}{' '}
+                                ·{' '}
+                                <span className="font-mono-tabular font-medium text-[var(--text-primary)]">
+                                  {filteredWalletStatementRows.length}
+                                </span>{' '}
+                                {filteredWalletStatementRows.length === 1
+                                  ? 'operación'
+                                  : 'operaciones'}
+                              </span>
+                            </div>
+
+                            {/* Exportaciones y Equivalente */}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={handleExportWalletPdf}
+                                title="Descargar estado de cuenta en PDF"
+                                className="px-3.5 py-1.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-rose-500/40 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                              >
+                                <FileText className="w-3.5 h-3.5 text-[var(--expense-color)]" />
+                                <span>PDF</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleExportWalletExcel}
+                                title="Descargar estado de cuenta en Excel (.xlsx)"
+                                className="px-3.5 py-1.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-emerald-500/40 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                              >
+                                <FileSpreadsheet className="w-3.5 h-3.5 text-[var(--income-color)]" />
+                                <span>Excel</span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={() =>
-                                  handleStartCreateCreditCardForBank(wb.wallet)
+                                  setShowStatementEquiv((prev) => !prev)
                                 }
-                                title="Agregar una tarjeta de crédito vinculada a este mismo banco"
-                                className="px-3 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-                              >
-                                <CreditCard className="w-3.5 h-3.5" />
-                                <span>+ Tarjeta crédito</span>
-                              </button>
-                            )}
-
-                          {!isCreditCardWallet &&
-                            !isThirdParty &&
-                            !isPassThrough &&
-                            !isBonusWallet && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const nextCash = !isCashWallet;
-                                  setAppData((prev) => ({
-                                    ...prev,
-                                    wallets: (prev.wallets || INITIAL_WALLETS).map(
-                                      (w) =>
-                                        w.id === wb.wallet.id
-                                          ? {
-                                              ...w,
-                                              isCash: nextCash,
-                                              type: nextCash
-                                                ? w.currency === 'VES'
-                                                  ? 'cash_ves'
-                                                  : 'cash_usd'
-                                                : w.currency === 'VES'
-                                                  ? 'bank_ves'
-                                                  : 'digital_usd',
-                                            }
-                                          : w
-                                    ),
-                                  }));
-                                  showToast(
-                                    nextCash
-                                      ? `"${wb.wallet.name}" marcada como Efectivo.`
-                                      : `"${wb.wallet.name}" marcada como Cuenta Bancaria / Digital.`,
-                                    'info'
-                                  );
-                                }}
-                                className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                                  isCashWallet
-                                    ? 'bg-[var(--income-bg)] text-[var(--income-color)] border-[var(--income-color)]/30'
+                                className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                                  showStatementEquiv
+                                    ? 'bg-[var(--pink-light)] text-[var(--pink-primary)] border-[var(--pink-primary)]/40'
                                     : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-hairline)]'
                                 }`}
                               >
-                                <Banknote className="w-3.5 h-3.5" />
-                                <span>
-                                  {isCashWallet ? 'Efectivo' : 'Marcar Efectivo'}
-                                </span>
+                                {showStatementEquiv ? 'Ocultar equiv.' : '$/Bs'}
                               </button>
-                            )}
+                            </div>
+                          </header>
 
-                          <button
-                            type="button"
-                            onClick={() => handleStartEditWallet(wb)}
-                            className="px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] border border-[var(--border-hairline)] rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            <span>Editar</span>
-                          </button>
+                          {/* Barra compacta de filtros del estado de cuenta */}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="inline-flex rounded-full bg-[var(--surface-subtle)] p-1 border border-[var(--border-hairline)]">
+                              <button
+                                type="button"
+                                onClick={() => setWalletStatementScope('all')}
+                                className={`px-3 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                                  walletStatementScope === 'all'
+                                    ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-2xs'
+                                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                Todo
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setWalletStatementScope('month')}
+                                className={`px-3 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                                  walletStatementScope === 'month'
+                                    ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-2xs'
+                                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                Mes ({selectedMonth})
+                              </button>
+                            </div>
 
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setAppData((prev) => ({
-                                ...prev,
-                                wallets: (prev.wallets || INITIAL_WALLETS).map(
-                                  (w) =>
-                                    w.id === wb.wallet.id
-                                      ? { ...w, active: !w.active }
-                                      : w
-                                ),
-                              }))
-                            }
-                            className="px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-                          >
-                            {wb.wallet.active ? (
-                              <>
-                                <EyeOff className="w-3.5 h-3.5" />
-                                <span>Ocultar</span>
-                              </>
-                            ) : (
-                              <>
-                                <Eye className="w-3.5 h-3.5" />
-                                <span>Activar</span>
-                              </>
-                            )}
-                          </button>
+                            <div className="inline-flex rounded-full bg-[var(--surface-subtle)] p-1 border border-[var(--border-hairline)]">
+                              <button
+                                type="button"
+                                onClick={() => setWalletStatementTypeFilter('all')}
+                                className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                                  walletStatementTypeFilter === 'all'
+                                    ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-2xs'
+                                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                Todos
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setWalletStatementTypeFilter('DEBITO')
+                                }
+                                className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                                  walletStatementTypeFilter === 'DEBITO'
+                                    ? 'bg-[var(--expense-bg)] text-[var(--expense-color)]'
+                                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                Débitos
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setWalletStatementTypeFilter('CREDITO')
+                                }
+                                className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                                  walletStatementTypeFilter === 'CREDITO'
+                                    ? 'bg-[var(--income-bg)] text-[var(--income-color)]'
+                                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                Créditos
+                              </button>
+                            </div>
+
+                            <div className="relative flex-1 min-w-[180px]">
+                              <Search className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                              <input
+                                type="text"
+                                value={walletStatementSearch}
+                                onChange={(e) =>
+                                  setWalletStatementSearch(e.target.value)
+                                }
+                                placeholder="Buscar descripción o ref..."
+                                className="w-full pl-9 pr-3.5 py-1.5 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-full focus:outline-none focus:border-[var(--pink-primary)]"
+                              />
+                            </div>
+                          </div>
                         </div>
-                      </div>
 
-                      {/* Barra de Acciones Principales de la Cuenta */}
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {isCreditCardWallet ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onNewTransaction(wb.wallet.id, 'expense')
-                              }
-                              className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--pink-primary)] text-white hover:bg-[var(--pink-dark)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              <span>Registrar consumo</span>
-                            </button>
+                        {/* Editor en línea de movimiento */}
+                        {editingStatementRow && (
+                          <div className="p-5 bg-[var(--surface-subtle)] border-b border-[var(--border-hairline)] space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-[var(--pink-primary)] inline-flex items-center gap-1.5">
+                                <Edit3 className="w-3.5 h-3.5" />
+                                <span>Editar movimiento</span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setEditingStatementRow(null)}
+                                className="p-1 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                                aria-label="Cerrar editor"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                            </div>
 
-                            <button
-                              type="button"
-                              onClick={() => setPayCreditCardTargetId(wb.wallet.id)}
-                              className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--income-color)] text-white hover:opacity-90 transition-opacity inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Pagar tarjeta</span>
-                            </button>
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                              <div className="sm:col-span-3">
+                                <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                                  Fecha y hora (orden)
+                                </label>
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <input
+                                    type="date"
+                                    value={editingStatementRow.dateInput}
+                                    onChange={(e) =>
+                                      setEditingStatementRow((prev) =>
+                                        prev
+                                          ? { ...prev, dateInput: e.target.value }
+                                          : null
+                                      )
+                                    }
+                                    className="w-full px-2 py-2 text-xs rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
+                                  />
+                                  <input
+                                    type="time"
+                                    value={editingStatementRow.timeInput}
+                                    onChange={(e) =>
+                                      setEditingStatementRow((prev) =>
+                                        prev
+                                          ? { ...prev, timeInput: e.target.value }
+                                          : null
+                                      )
+                                    }
+                                    className="w-full px-2 py-2 text-xs font-mono-tabular rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
+                                  />
+                                </div>
+                              </div>
 
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onNewTransaction(wb.wallet.id, 'income')
-                              }
-                              className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                            >
-                              <Plus className="w-3.5 h-3.5 text-[var(--income-color)]" />
-                              <span>Reembolso / Abono</span>
-                            </button>
-                          </>
+                              <div className="sm:col-span-3">
+                                <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                                  Descripción
+                                </label>
+                                <input
+                                  type="text"
+                                  value={editingStatementRow.descriptionInput}
+                                  onChange={(e) =>
+                                    setEditingStatementRow((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            descriptionInput: e.target.value,
+                                          }
+                                        : null
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 text-xs rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
+                                />
+                              </div>
+
+                              <div className="sm:col-span-2">
+                                <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                                  Moneda
+                                </label>
+                                <select
+                                  value={editingStatementRow.currencyInput}
+                                  onChange={(e) =>
+                                    setEditingStatementRow((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            currencyInput: e.target
+                                              .value as CurrencyCode,
+                                          }
+                                        : null
+                                    )
+                                  }
+                                  className="w-full px-2.5 py-2 text-xs font-semibold rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
+                                >
+                                  <option value="VES">VES (Bs)</option>
+                                  <option value="USD">USD ($)</option>
+                                </select>
+                              </div>
+
+                              <div className="sm:col-span-2">
+                                <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                                  Monto (
+                                  {editingStatementRow.currencyInput === 'VES'
+                                    ? 'Bs'
+                                    : '$'}
+                                  )
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  value={editingStatementRow.amountInput}
+                                  onChange={(e) =>
+                                    setEditingStatementRow((prev) =>
+                                      prev
+                                        ? { ...prev, amountInput: e.target.value }
+                                        : null
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 text-xs font-mono-tabular font-bold rounded-xl bg-[var(--surface)] border border-[var(--pink-primary)] text-[var(--text-primary)]"
+                                />
+                              </div>
+
+                              <div className="sm:col-span-2">
+                                <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                                  Tasa (Bs/$)
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0.01"
+                                  value={editingStatementRow.exchangeRateInput}
+                                  onChange={(e) =>
+                                    setEditingStatementRow((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            exchangeRateInput: e.target.value,
+                                          }
+                                        : null
+                                    )
+                                  }
+                                  className="w-full px-2.5 py-2 text-xs font-mono-tabular rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
+                                />
+                                {(() => {
+                                  const amt = Number(
+                                    editingStatementRow.amountInput
+                                  );
+                                  const r = Number(
+                                    String(
+                                      editingStatementRow.exchangeRateInput || ''
+                                    ).replace(',', '.')
+                                  );
+                                  if (
+                                    !Number.isFinite(amt) ||
+                                    amt <= 0 ||
+                                    !Number.isFinite(r) ||
+                                    r <= 0
+                                  ) {
+                                    return null;
+                                  }
+                                  return (
+                                    <p className="text-[10px] font-mono-tabular text-[var(--text-secondary)] mt-1">
+                                      ≈{' '}
+                                      {editingStatementRow.currencyInput === 'VES'
+                                        ? formatearMonto(amt / r, 'USD', locale)
+                                        : formatearMonto(amt * r, 'VES', locale)}
+                                    </p>
+                                  );
+                                })()}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                              <div>
+                                {Number(editingStatementRow.amountInput) > 1000 &&
+                                  (Number(editingStatementRow.exchangeRateInput) ||
+                                    activeRate) > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const r =
+                                          Number(
+                                            editingStatementRow.exchangeRateInput
+                                          ) ||
+                                          activeRate ||
+                                          450;
+                                        const divided = Number(
+                                          (
+                                            Number(
+                                              editingStatementRow.amountInput
+                                            ) / r
+                                          ).toFixed(2)
+                                        );
+                                        setEditingStatementRow((prev) =>
+                                          prev
+                                            ? {
+                                                ...prev,
+                                                amountInput: String(divided),
+                                                currencyInput: 'VES',
+                                              }
+                                            : null
+                                        );
+                                      }}
+                                      className="px-3 py-1.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-[var(--warning-color)] text-xs font-medium hover:bg-amber-500/25 cursor-pointer"
+                                    >
+                                      Dividir ÷{' '}
+                                      {formatearTasa(
+                                        Number(
+                                          editingStatementRow.exchangeRateInput
+                                        ) || activeRate,
+                                        locale
+                                      )}{' '}
+                                      ={' '}
+                                      {(
+                                        Number(editingStatementRow.amountInput) /
+                                        (Number(
+                                          editingStatementRow.exchangeRateInput
+                                        ) ||
+                                          activeRate ||
+                                          450)
+                                      ).toFixed(2)}{' '}
+                                      Bs
+                                    </button>
+                                  )}
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingStatementRow(null)}
+                                  className="px-3.5 py-1.5 rounded-full border border-[var(--border-input)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                                >
+                                  Cancelar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={handleSaveEditedStatementRow}
+                                  className="px-4 py-1.5 rounded-full bg-[var(--pink-primary)] text-white text-xs font-semibold hover:bg-[var(--pink-dark)] cursor-pointer"
+                                >
+                                  Guardar cambio
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Tabla Progresiva de Movimientos */}
+                        {filteredWalletStatementRows.length === 0 ? (
+                          <div className="p-10 text-center text-xs text-[var(--text-secondary)]">
+                            No se encontraron movimientos para esta cuenta con el filtro actual.
+                          </div>
                         ) : (
-                          !isThirdParty &&
-                          !isPassThrough && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onNewTransaction(wb.wallet.id, 'income')
-                                }
-                                className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--income-color)] text-white hover:opacity-90 transition-opacity inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                                <span>Ingreso</span>
-                              </button>
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left border-collapse text-xs">
+                              <thead>
+                                <tr className="border-b border-[var(--border-hairline)] text-[11px] font-semibold text-[var(--text-secondary)]">
+                                  <th className="py-3 px-5 whitespace-nowrap">
+                                    Fecha / Ref
+                                  </th>
+                                  <th className="py-3 px-4">Descripción</th>
+                                  <th className="py-3 px-4 text-right whitespace-nowrap">
+                                    Monto
+                                  </th>
+                                  <th className="py-3 px-4 text-right whitespace-nowrap">
+                                    Saldo
+                                  </th>
+                                  <th className="py-3 px-5 text-right whitespace-nowrap">
+                                    Acciones
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-[var(--border-divider)]">
+                                {filteredWalletStatementRows.map((row) => {
+                                  const isVesWallet =
+                                    selectedWalletEntry.wallet.currency === 'VES';
+                                  const isDebit = row.dcType === 'DEBITO';
+                                  const isEditingThis =
+                                    editingStatementRow?.rowId === row.id;
 
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onNewTransaction(wb.wallet.id, 'expense')
-                                }
-                                className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--pink-primary)] text-white hover:bg-[var(--pink-dark)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                                <span>Gasto</span>
-                              </button>
+                                  return (
+                                    <tr
+                                      key={row.id}
+                                      className={`transition-colors ${
+                                        isEditingThis
+                                          ? 'bg-[var(--pink-light)]/35'
+                                          : 'hover:bg-[var(--surface-subtle)]/70'
+                                      }`}
+                                    >
+                                      <td className="py-3.5 px-5 font-mono-tabular whitespace-nowrap">
+                                        <div className="font-medium text-[var(--text-primary)]">
+                                          {row.formattedDateTime}
+                                        </div>
+                                        <div className="text-[11px] text-[var(--text-secondary)]">
+                                          Ref. {row.reference}
+                                        </div>
+                                      </td>
 
-                              <button
-                                type="button"
-                                onClick={() => openTransferForWallet(wb.wallet)}
-                                className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                              >
-                                <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-                                <span>Traspasar desde aquí</span>
-                              </button>
+                                      <td className="py-3.5 px-4 text-[var(--text-primary)] max-w-xs">
+                                        <div className="font-semibold leading-snug">
+                                          {row.description}
+                                        </div>
+                                        <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                                          {isDebit ? 'Débito' : 'Crédito'}
+                                          {row.subtitle ? ` · ${row.subtitle}` : ''}
+                                        </div>
+                                      </td>
 
-                              <button
-                                type="button"
-                                onClick={() => openReconcileModal(wb)}
-                                title="Ajustar saldo real cuando falte o sobre dinero por comisiones o redondeos"
-                                className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:border-amber-500/45 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                              >
-                                <Scale className="w-3.5 h-3.5 text-amber-500" />
-                                <span>Cuadrar saldo</span>
-                              </button>
-                            </>
-                          )
+                                      <td
+                                        className={`py-3.5 px-4 text-right font-mono-tabular font-semibold whitespace-nowrap ${
+                                          isDebit
+                                            ? 'text-[var(--expense-color)]'
+                                            : 'text-[var(--income-color)]'
+                                        }`}
+                                      >
+                                        <div>
+                                          {isDebit ? '-' : '+'}
+                                          {displayMonto(
+                                            row.amountNominal,
+                                            isVesWallet ? 'VES' : 'USD',
+                                            locale
+                                          )}
+                                        </div>
+                                        {(showStatementEquiv ||
+                                          (!isVesWallet && row.recordedRate)) && (
+                                          <div className="text-[10px] font-normal text-[var(--text-secondary)] mt-0.5">
+                                            ≈{' '}
+                                            {displayMonto(
+                                              row.secondaryEquiv,
+                                              isVesWallet ? 'USD' : 'VES',
+                                              locale
+                                            )}
+                                            {row.recordedRate && !isVesWallet ? (
+                                              <span className="ml-1 opacity-80">
+                                                · Tasa{' '}
+                                                {formatearTasa(
+                                                  row.recordedRate,
+                                                  locale
+                                                )}
+                                              </span>
+                                            ) : null}
+                                          </div>
+                                        )}
+                                      </td>
+
+                                      <td className="py-3.5 px-4 text-right font-mono-tabular text-[var(--text-primary)] whitespace-nowrap">
+                                        <div className="font-semibold">
+                                          {displayMonto(
+                                            row.saldoAfter,
+                                            isVesWallet ? 'VES' : 'USD',
+                                            locale
+                                          )}
+                                        </div>
+                                        {showStatementEquiv && activeRate > 0 && (
+                                          <div className="text-[10px] text-[var(--text-secondary)] mt-0.5">
+                                            ≈{' '}
+                                            {displayMonto(
+                                              isVesWallet
+                                                ? row.saldoAfter / activeRate
+                                                : row.saldoAfter * activeRate,
+                                              isVesWallet ? 'USD' : 'VES',
+                                              locale
+                                            )}
+                                          </div>
+                                        )}
+                                      </td>
+
+                                      <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                                        <div className="inline-flex items-center justify-end gap-1">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleStartEditStatementRow(row)
+                                            }
+                                            title="Editar monto o descripción"
+                                            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
+                                          >
+                                            <Edit3 className="w-3.5 h-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleDeleteStatementRow(row)
+                                            }
+                                            title="Eliminar movimiento"
+                                            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--expense-color)] hover:bg-[var(--expense-bg)] transition-colors cursor-pointer"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+
+                                {/* Fila de Saldo Inicial de Apertura */}
+                                {walletStatementScope === 'all' &&
+                                  walletStatementTypeFilter === 'all' &&
+                                  !walletStatementSearch.trim() && (
+                                    <tr className="bg-[var(--surface-subtle)]/50 text-[var(--text-secondary)]">
+                                      <td className="py-3 px-5 font-mono-tabular whitespace-nowrap">
+                                        Apertura
+                                      </td>
+                                      <td className="py-3 px-4 font-medium">
+                                        Saldo inicial de apertura de cuenta
+                                      </td>
+                                      <td className="py-3 px-4 text-right font-mono-tabular">
+                                        {displayMonto(
+                                          wb.initialBalanceNominal,
+                                          isVes ? 'VES' : 'USD',
+                                          locale
+                                        )}
+                                      </td>
+                                      <td className="py-3 px-4 text-right font-mono-tabular font-semibold text-[var(--text-primary)]">
+                                        {displayMonto(
+                                          wb.initialBalanceNominal,
+                                          isVes ? 'VES' : 'USD',
+                                          locale
+                                        )}
+                                      </td>
+                                      <td className="py-3 px-5 text-right">
+                                        {wb.initialBalanceNominal > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setAppData((prev) => ({
+                                                ...prev,
+                                                wallets: (
+                                                  prev.wallets || INITIAL_WALLETS
+                                                ).map((w) =>
+                                                  w.id === wb.wallet.id
+                                                    ? {
+                                                        ...w,
+                                                        initialBalanceUsd: 0,
+                                                        initialBalanceVes: 0,
+                                                      }
+                                                    : w
+                                                ),
+                                              }));
+                                              showToast(
+                                                'Saldo inicial de apertura puesto en 0,00.',
+                                                'info'
+                                              );
+                                            }}
+                                            className="px-2.5 py-1 rounded-full text-[10px] font-medium bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--expense-color)] border border-[var(--border-hairline)] cursor-pointer"
+                                          >
+                                            Poner en 0
+                                          </button>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  )}
+                              </tbody>
+                            </table>
+                          </div>
                         )}
 
-                        {isBonusWallet && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onOpenBonusCard(wb.wallet, 'load_bonus')
-                              }
-                              className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                            >
-                              <Ticket className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-                              <span>Cargar Bono</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onOpenBonusCard(wb.wallet, 'transfer_to_bank')
-                              }
-                              className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                            >
-                              <Landmark className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-                              <span>Vaciar a mi Banco</span>
-                            </button>
-                          </>
+                        {/* Movimientos pendientes programados en esta cuenta */}
+                        {walletBankStatement.pendingRows.length > 0 && (
+                          <div className="p-4 sm:p-5 border-t border-[var(--border-hairline)] bg-[var(--surface-subtle)]/40 space-y-2.5">
+                            <div className="text-xs font-medium text-[var(--lavender-accent)] flex items-center gap-1.5">
+                              <Clock className="w-3.5 h-3.5" />
+                              <span>
+                                Pendientes en esta cuenta (
+                                {walletBankStatement.pendingRows.length}) — Aún no descontados del saldo real
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {walletBankStatement.pendingRows.map((pt) => (
+                                <div
+                                  key={pt.id}
+                                  className="px-3.5 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] flex items-center justify-between text-xs"
+                                >
+                                  <div className="truncate pr-2">
+                                    <span className="font-mono-tabular text-[var(--text-secondary)] mr-2">
+                                      {pt.date}
+                                    </span>
+                                    <span className="font-medium text-[var(--text-primary)]">
+                                      {pt.description}
+                                    </span>
+                                  </div>
+                                  <span className="font-mono-tabular font-semibold text-[var(--lavender-accent)] shrink-0">
+                                    {pt.type === 'income' ? '+' : '-'}
+                                    {displayMonto(pt.amount, pt.currency, locale)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
                         )}
+                      </>
+                    )}
+                  </article>
 
-                        {isThirdParty && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => onOpenThirdPartyReload(wb.wallet)}
-                              className="px-4 py-2 text-xs font-semibold rounded-xl bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              <span>Pasar dinero / Recargar</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openTransferForWallet(wb.wallet)}
-                              className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-                              <span>Enviar con traspaso P2P</span>
-                            </button>
-                          </>
-                        )}
-
-                        {isPassThrough && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => onOpenThirdPartyReload(wb.wallet)}
-                              className="px-4 py-2 text-xs font-semibold rounded-xl bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              <span>Depositar / Pasar dinero</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openTransferForWallet(wb.wallet)}
-                              className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-                              <span>Enviar con traspaso P2P</span>
-                            </button>
-                          </>
-                        )}
+                  {/* Derecha (4 cols): Acciones Rápidas & Metadatos de la Cuenta */}
+                  <aside className="lg:col-span-4 bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-5 sm:p-6 flex flex-col gap-5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm sm:text-base font-semibold text-[var(--text-primary)] truncate">
+                        Acciones en {wb.wallet.name}
+                      </h3>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditWallet(wb)}
+                          className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                        >
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAppData((prev) => ({
+                              ...prev,
+                              wallets: (prev.wallets || INITIAL_WALLETS).map(
+                                (w) =>
+                                  w.id === wb.wallet.id
+                                    ? { ...w, active: !w.active }
+                                    : w
+                              ),
+                            }))
+                          }
+                          title={wb.wallet.active ? 'Ocultar cuenta' : 'Activar cuenta'}
+                          className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
+                        >
+                          {wb.wallet.active ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
                       </div>
                     </div>
 
-                    {/* Bloque de Saldos / Datos de la Cuenta (sin tarjetas anidadas) */}
-                    {isCreditCardWallet ? (
-                      <div>
-                        <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[var(--border-divider)]">
-                          <div className="p-5">
-                            <span className="text-xs text-[var(--text-secondary)] block">
-                              Cupo disponible ({isVes ? 'Bs fijos' : 'USD'})
+                    {/* Resumen compacto de saldo de la cuenta seleccionada */}
+                    <div className="p-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-1.5">
+                      {isCreditCardWallet ? (
+                        <>
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="text-[11px] text-[var(--text-secondary)]">
+                              Cupo disponible
                             </span>
-                            <span
-                              className={`text-2xl font-bold font-mono-tabular block mt-1 ${
-                                wb.creditAvailableNominal >= 0
-                                  ? 'text-[var(--text-primary)]'
-                                  : 'text-[var(--expense-color)]'
-                              }`}
-                            >
+                            <span className="text-base font-bold font-mono-tabular text-[var(--text-primary)]">
                               {displayMonto(
                                 wb.creditAvailableNominal,
                                 isVes ? 'VES' : 'USD',
                                 locale
                               )}
                             </span>
-                            <span className="text-xs font-mono-tabular text-[var(--text-secondary)] block mt-0.5">
-                              ≈{' '}
-                              {displayMonto(
-                                isVes
-                                  ? wb.creditAvailableUsd
-                                  : wb.creditAvailableVes,
-                                isVes ? 'USD' : 'VES',
-                                locale
-                              )}
-                            </span>
                           </div>
-
-                          <div className="p-5">
-                            <span className="text-xs text-[var(--text-secondary)] block">
+                          <div className="flex items-baseline justify-between gap-2 text-xs">
+                            <span className="text-[var(--text-secondary)]">
                               Utilizado (Por pagar)
                             </span>
                             <span
-                              className={`text-2xl font-bold font-mono-tabular block mt-1 ${
+                              className={`font-mono-tabular font-semibold ${
                                 wb.creditUsedNominal > 0
                                   ? 'text-[var(--expense-color)]'
                                   : 'text-[var(--income-color)]'
@@ -3283,372 +3566,67 @@ export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
                                 locale
                               )}
                             </span>
-                            <span className="text-xs font-mono-tabular text-[var(--text-secondary)] block mt-0.5">
-                              {wb.creditUsedNominal > 0
-                                ? `≈ ${displayMonto(isVes ? wb.creditUsedUsd : wb.creditUsedVes, isVes ? 'USD' : 'VES', locale)}`
-                                : 'Tarjeta al día · Sin deuda'}
-                            </span>
                           </div>
-
-                          <div className="p-5 space-y-2.5">
-                            <div className="flex items-center justify-between text-xs">
-                              <span className="text-[var(--text-secondary)]">
-                                Límite asignado
-                              </span>
-                              <span className="font-mono-tabular font-bold text-[var(--text-primary)]">
-                                {displayMonto(
-                                  wb.creditLimitNominal,
-                                  isVes ? 'VES' : 'USD',
-                                  locale
-                                )}
-                              </span>
-                            </div>
-                            <div className="w-full h-2 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] overflow-hidden">
-                              <div
-                                className={`h-full rounded-full transition-all ${
-                                  wb.creditUtilizationPct >= 80
-                                    ? 'bg-[var(--expense-color)]'
-                                    : wb.creditUtilizationPct >= 50
-                                      ? 'bg-amber-500'
-                                      : 'bg-[var(--income-color)]'
-                                }`}
-                                style={{
-                                  width: `${Math.min(100, Math.max(0, wb.creditUtilizationPct))}%`,
-                                }}
-                              />
-                            </div>
-                            <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-                              <span>Uso del cupo</span>
-                              <strong className="text-[var(--text-primary)]">
-                                {wb.creditUtilizationPct.toFixed(1)}%
-                              </strong>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Pie de ciclo de facturación: corte y pago límite */}
-                        <div className="px-5 py-3 bg-[var(--surface-subtle)] border-t border-[var(--border-divider)] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
-                          <div className="flex flex-wrap items-center gap-3">
-                            <span className="inline-flex items-center gap-1.5">
-                              <Calendar className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-                              <span>
-                                Corte:{' '}
-                                <strong className="text-[var(--text-primary)] font-mono-tabular">
-                                  {nextCutoffInfo
-                                    ? `día ${wb.wallet.statementCutoffDay} (${nextCutoffInfo.dateIso})`
-                                    : 'No definido'}
-                                </strong>
-                              </span>
+                        </>
+                      ) : isThirdParty ? (
+                        <>
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="text-[11px] text-[var(--text-secondary)]">
+                              Enviado este mes
                             </span>
-                            <span aria-hidden="true">·</span>
-                            <span>
-                              Límite de pago:{' '}
-                              <strong className="text-[var(--text-primary)] font-mono-tabular">
-                                {nextDueInfo
-                                  ? `día ${wb.wallet.paymentDueDay} (${nextDueInfo.dateIso}${nextDueInfo.daysUntil === 0 ? ' · Hoy' : ` · en ${nextDueInfo.daysUntil}d`})`
-                                  : 'No definido'}
-                              </strong>
-                            </span>
-                          </div>
-                          <div className="font-mono-tabular">
-                            {wb.movimientosCompletadosCount + wb.transferenciasCount}{' '}
-                            operaciones registradas
-                          </div>
-                        </div>
-                      </div>
-                    ) : isPassThrough ? (
-                      <div className="divide-y divide-[var(--border-divider)]">
-                        {/* Detector inteligente si un movimiento en Bs se guardó multiplicado x2 */}
-                        {(() => {
-                          const suspectTxn = walletTransactions.find(
-                            (t) =>
-                              (t.currency === 'USD' && t.amount > 500) ||
-                              (Number(t.amountUsd) > 1000 &&
-                                Number(t.amountUsd) * activeRate > 400000)
-                          );
-                          if (!suspectTxn) return null;
-                          const rateToFix =
-                            suspectTxn.exchangeRate && suspectTxn.exchangeRate > 1
-                              ? suspectTxn.exchangeRate
-                              : activeRate > 1
-                                ? activeRate
-                                : 450;
-                          const realVesAmount =
-                            suspectTxn.currency === 'USD' &&
-                            suspectTxn.amount > 500
-                              ? Number(suspectTxn.amount.toFixed(2))
-                              : Number(
-                                  (
-                                    (suspectTxn.amount ||
-                                      suspectTxn.amountUsd * rateToFix) /
-                                    rateToFix
-                                  ).toFixed(2)
-                                );
-                          const realUsdAmount = Number(
-                            (realVesAmount / rateToFix).toFixed(2)
-                          );
-                          return (
-                            <div className="p-5 bg-amber-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                              <div className="space-y-1 text-xs">
-                                <div className="font-semibold text-[var(--warning-color)] flex items-center gap-1.5">
-                                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                                  <span>
-                                    Posible monto en Bolívares multiplicado dos veces por la tasa BCV
-                                  </span>
-                                </div>
-                                <p className="text-[var(--text-primary)]">
-                                  El movimiento{' '}
-                                  <strong>«{suspectTxn.description}»</strong> registra{' '}
-                                  <strong className="font-mono-tabular">
-                                    {displayMonto(
-                                      suspectTxn.amountUsd * rateToFix,
-                                      'VES',
-                                      locale
-                                    )}
-                                  </strong>{' '}
-                                  y parece corresponder a{' '}
-                                  <strong className="font-mono-tabular">
-                                    {displayMonto(realVesAmount, 'VES', locale)}
-                                  </strong>{' '}
-                                  (tasa {formatearTasa(rateToFix, locale)}).
-                                </p>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleFixDoubleConvertedTxn(suspectTxn)
-                                }
-                                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-black font-semibold text-xs transition-colors whitespace-nowrap shrink-0"
-                              >
-                                Corregir a{' '}
-                                {displayMonto(realVesAmount, 'VES', locale)} (≈{' '}
-                                {displayMonto(realUsdAmount, 'USD', locale)})
-                              </button>
-                            </div>
-                          );
-                        })()}
-
-                        <div className="p-5 bg-violet-500/8 space-y-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-violet-500 dark:text-violet-300 flex items-center gap-1.5">
-                              <Handshake className="w-4 h-4" />
-                              <span>
-                                Cuenta de Terceros / Dinero de Paso (No afecta tus saldos)
-                              </span>
-                            </span>
-
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const nextCur: CurrencyCode = isVes
-                                    ? 'USD'
-                                    : 'VES';
-                                  setAppData((prev) => ({
-                                    ...prev,
-                                    wallets: (
-                                      prev.wallets || INITIAL_WALLETS
-                                    ).map((w) =>
-                                      w.id === wb.wallet.id
-                                        ? { ...w, currency: nextCur }
-                                        : w
-                                    ),
-                                  }));
-                                  showToast(
-                                    `Moneda de visualización cambiada a ${nextCur === 'VES' ? 'Bolívares (Bs)' : 'Dólares ($)'}.`,
-                                    'info'
-                                  );
-                                }}
-                                className="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                              >
-                                Ver en {isVes ? 'USD ($)' : 'Bs'}
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const nextHide =
-                                    !wb.wallet.hidePassThroughHistory;
-                                  setAppData((prev) => ({
-                                    ...prev,
-                                    wallets: (
-                                      prev.wallets || INITIAL_WALLETS
-                                    ).map((w) =>
-                                      w.id === wb.wallet.id
-                                        ? {
-                                            ...w,
-                                            hidePassThroughHistory: nextHide,
-                                          }
-                                        : w
-                                    ),
-                                  }));
-                                  showToast(
-                                    nextHide
-                                      ? 'Historial ocultado en esta cuenta.'
-                                      : 'Historial visible en esta cuenta.',
-                                    'info'
-                                  );
-                                }}
-                                className="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                              >
-                                {wb.wallet.hidePassThroughHistory
-                                  ? 'Mostrar historial'
-                                  : 'Ocultar historial'}
-                              </button>
-
-                              {confirmClearPassThroughId === wb.wallet.id ? (
-                                <div className="inline-flex items-center gap-1.5 bg-[var(--expense-bg)] border border-[var(--expense-border)] px-2.5 py-1 rounded-lg">
-                                  <span className="text-[11px] font-semibold text-[var(--expense-color)]">
-                                    ¿Limpiar todo?
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleClearPassThroughWallet(
-                                        wb.wallet.id,
-                                        wb.wallet.name
-                                      )
-                                    }
-                                    className="px-2 py-0.5 rounded bg-red-600 text-white text-[11px] font-semibold"
-                                  >
-                                    Sí
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setConfirmClearPassThroughId(null)
-                                    }
-                                    className="px-2 py-0.5 rounded bg-[var(--surface)] text-[var(--text-secondary)] text-[11px]"
-                                  >
-                                    No
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setConfirmClearPassThroughId(wb.wallet.id)
-                                  }
-                                  className="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-[var(--expense-bg)] border border-[var(--expense-border)] text-[var(--expense-color)] hover:opacity-90"
-                                >
-                                  Poner en 0
-                                </button>
+                            <span className="text-base font-bold font-mono-tabular text-[var(--expense-color)]">
+                              {displayMonto(
+                                isVes ? wb.pasadoMesVes : wb.pasadoMesUsd,
+                                isVes ? 'VES' : 'USD',
+                                locale
                               )}
-                            </div>
+                            </span>
                           </div>
-                          <p className="text-xs text-[var(--text-secondary)]">
-                            Todo lo registrado aquí queda aislado y nunca se suma a tus ingresos ni a tu saldo disponible personal.
+                          <div className="flex items-baseline justify-between gap-2 text-xs">
+                            <span className="text-[var(--text-secondary)]">
+                              Acumulado histórico
+                            </span>
+                            <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                              {displayMonto(
+                                isVes
+                                  ? wb.acumuladoHistoricoVes
+                                  : wb.acumuladoHistoricoUsdHistorico,
+                                isVes ? 'VES' : 'USD',
+                                locale
+                              )}
+                            </span>
+                          </div>
+                        </>
+                      ) : isPassThrough ? (
+                        <>
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="text-[11px] text-[var(--text-secondary)]">
+                              Volumen referencial
+                            </span>
+                            <span className="text-base font-bold font-mono-tabular text-[var(--lavender-accent)]">
+                              {displayMonto(
+                                isVes
+                                  ? wb.ingresosCompletadosVes
+                                  : wb.ingresosCompletadosUsd,
+                                isVes ? 'VES' : 'USD',
+                                locale
+                              )}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[var(--text-secondary)]">
+                            Dinero de paso · Aislado de tu patrimonio personal
                           </p>
-                        </div>
-
-                        {!wb.wallet.hidePassThroughHistory && (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-divider)]">
-                            <div className="p-5">
-                              <span className="text-xs text-[var(--text-secondary)] block">
-                                Volumen de terceros (referencial)
-                              </span>
-                              <span className="text-2xl font-bold font-mono-tabular text-violet-500 dark:text-violet-300 block mt-1">
-                                {displayMonto(
-                                  isVes
-                                    ? wb.ingresosCompletadosVes
-                                    : wb.ingresosCompletadosUsd,
-                                  isVes ? 'VES' : 'USD',
-                                  locale
-                                )}
-                              </span>
-                              <span className="text-xs font-mono-tabular text-[var(--text-secondary)] block mt-0.5">
-                                ≈{' '}
-                                {displayMonto(
-                                  isVes
-                                    ? wb.ingresosCompletadosUsd
-                                    : wb.ingresosCompletadosVes,
-                                  isVes ? 'USD' : 'VES',
-                                  locale
-                                )}
-                              </span>
-                            </div>
-                            <div className="p-5">
-                              <span className="text-xs text-[var(--text-secondary)] block">
-                                Beneficiario / Destinatario
-                              </span>
-                              <span className="text-lg font-semibold text-[var(--text-primary)] block mt-1">
-                                {wb.wallet.beneficiaryName || 'Amigos / Terceros'}
-                              </span>
-                              <span className="text-xs text-[var(--text-secondary)] block mt-1">
-                                {walletTransactions.length} operaciones registradas
-                              </span>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    ) : isThirdParty ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-divider)]">
-                        <div className="p-5">
-                          <span className="text-xs text-[var(--text-secondary)] block">
-                            Enviado este mes ({selectedMonth.slice(5, 7)}/
-                            {selectedMonth.slice(0, 4)})
-                          </span>
-                          <span className="text-2xl font-bold font-mono-tabular text-[var(--expense-color)] block mt-1">
-                            {displayMonto(
-                              isVes ? wb.pasadoMesVes : wb.pasadoMesUsd,
-                              isVes ? 'VES' : 'USD',
-                              locale
-                            )}
-                          </span>
-                          <span className="text-xs font-mono-tabular text-[var(--text-secondary)] block mt-0.5">
-                            ≈{' '}
-                            {displayMonto(
-                              isVes
-                                ? wb.pasadoMesUsd
-                                : wb.pasadoMesUsd * activeRate,
-                              isVes ? 'USD' : 'VES',
-                              locale
-                            )}{' '}
-                            · {wb.pasadoMesCount} envíos
-                          </span>
-                        </div>
-
-                        <div className="p-5">
-                          <span className="text-xs text-[var(--text-secondary)] block">
-                            Acumulado histórico enviado
-                          </span>
-                          <span className="text-2xl font-bold font-mono-tabular text-[var(--text-primary)] block mt-1">
-                            {displayMonto(
-                              isVes
-                                ? wb.acumuladoHistoricoVes
-                                : wb.acumuladoHistoricoUsdHistorico,
-                              isVes ? 'VES' : 'USD',
-                              locale
-                            )}
-                          </span>
-                          <span className="text-xs font-mono-tabular text-[var(--income-color)] font-medium block mt-0.5">
-                            ≈{' '}
-                            {displayMonto(
-                              isVes
-                                ? activeRate > 0
-                                  ? wb.acumuladoHistoricoVes / activeRate
-                                  : wb.acumuladoHistoricoUsd
-                                : wb.acumuladoHistoricoUsdHistorico,
-                              'USD',
-                              locale
-                            )}{' '}
-                            USD
-                          </span>
-                        </div>
-                      </div>
-                    ) : (
-                      <div>
-                        <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[var(--border-divider)]">
-                          <div className="p-5">
-                            <span className="text-xs text-[var(--text-secondary)] block">
-                              Saldo actual ({isVes ? 'Bolívares' : 'Dólares'})
+                        </>
+                      ) : (
+                        <>
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="text-[11px] text-[var(--text-secondary)]">
+                              Saldo disponible
                             </span>
                             <span
-                              className={`text-2xl font-bold font-mono-tabular block mt-1 ${
+                              className={`text-base font-bold font-mono-tabular ${
                                 primaryActual >= 0
-                                  ? isVes
-                                    ? 'text-[var(--pink-primary)]'
-                                    : 'text-[var(--text-primary)]'
+                                  ? 'text-[var(--text-primary)]'
                                   : 'text-[var(--expense-color)]'
                               }`}
                             >
@@ -3658,7 +3636,9 @@ export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
                                 locale
                               )}
                             </span>
-                            <span className="text-xs font-mono-tabular text-[var(--text-secondary)] block mt-0.5">
+                          </div>
+                          <div className="flex items-baseline justify-between gap-2 text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                            <span>
                               ≈{' '}
                               {displayMonto(
                                 secondaryActual,
@@ -3666,804 +3646,491 @@ export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
                                 locale
                               )}
                             </span>
-                          </div>
-
-                          <div className="p-5">
-                            <span className="text-xs text-[var(--text-secondary)] block">
-                              Saldo proyectado
+                            <span>
+                              Proy.:{' '}
+                              <strong className="text-[var(--lavender-accent)]">
+                                {displayMonto(
+                                  primaryProjected,
+                                  isVes ? 'VES' : 'USD',
+                                  locale
+                                )}
+                              </strong>
                             </span>
-                            <span className="text-2xl font-bold font-mono-tabular text-[var(--lavender-accent)] block mt-1">
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Botones Principales Semánticos (2 columnas) */}
+                    {isCreditCardWallet ? (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onNewTransaction(wb.wallet.id, 'expense')
+                          }
+                          className="py-2.5 px-3 rounded-xl bg-[var(--expense-bg)] text-[var(--expense-color)] border border-[var(--expense-color)]/25 hover:opacity-90 transition-opacity flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                          <span>Consumo</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPayCreditCardTargetId(wb.wallet.id)}
+                          className="py-2.5 px-3 rounded-xl bg-[var(--income-bg)] text-[var(--income-color)] border border-[var(--income-color)]/25 hover:opacity-90 transition-opacity flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Pagar tarjeta</span>
+                        </button>
+                      </div>
+                    ) : isThirdParty ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenThirdPartyReload(wb.wallet)}
+                        className="w-full py-2.5 px-4 rounded-xl bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Pasar dinero / Recargar</span>
+                      </button>
+                    ) : isPassThrough ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenThirdPartyReload(wb.wallet)}
+                        className="w-full py-2.5 px-4 rounded-xl bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Depositar / Pasar dinero</span>
+                      </button>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => onNewTransaction(wb.wallet.id, 'income')}
+                          className="py-2.5 px-3 rounded-xl bg-[var(--income-bg)] text-[var(--income-color)] border border-[var(--income-color)]/25 hover:opacity-90 transition-opacity flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Ingreso</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onNewTransaction(wb.wallet.id, 'expense')
+                          }
+                          className="py-2.5 px-3 rounded-xl bg-[var(--expense-bg)] text-[var(--expense-color)] border border-[var(--expense-color)]/25 hover:opacity-90 transition-opacity flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                          <span>Gasto</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Filas de Acciones Secundarias con Chevron */}
+                    <div className="flex flex-col gap-2">
+                      {isCreditCardWallet ? (
+                        <button
+                          type="button"
+                          onClick={() => onNewTransaction(wb.wallet.id, 'income')}
+                          className="w-full py-2.5 px-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)] flex items-center justify-between text-xs font-semibold transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <Plus className="w-4 h-4 text-[var(--income-color)]" />
+                            <span>Reembolso / Abono directo</span>
+                          </span>
+                          <ChevronRight className="w-4 h-4 text-[var(--text-secondary)]" />
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openTransferForWallet(wb.wallet)}
+                            className="w-full py-2.5 px-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)] flex items-center justify-between text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <ArrowLeftRight className="w-4 h-4 text-[var(--pink-primary)]" />
+                              <span>
+                                {isThirdParty || isPassThrough
+                                  ? 'Enviar con traspaso P2P'
+                                  : 'Traspasar entre cuentas'}
+                              </span>
+                            </span>
+                            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)]" />
+                          </button>
+
+                          {!isThirdParty && !isPassThrough && (
+                            <button
+                              type="button"
+                              onClick={() => openReconcileModal(wb)}
+                              title="Ajustar saldo real cuando falte o sobre dinero por comisiones o redondeos"
+                              className="w-full py-2.5 px-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)] flex items-center justify-between text-xs font-semibold transition-colors cursor-pointer"
+                            >
+                              <span className="flex items-center gap-2.5">
+                                <Scale className="w-4 h-4 text-[var(--lavender-accent)]" />
+                                <span>Cuadrar saldo</span>
+                              </span>
+                              <ChevronRight className="w-4 h-4 text-[var(--text-secondary)]" />
+                            </button>
+                          )}
+                        </>
+                      )}
+
+                      {isBonusWallet && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenBonusCard(wb.wallet, 'load_bonus')
+                            }
+                            className="w-full py-2.5 px-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)] flex items-center justify-between text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <Ticket className="w-4 h-4 text-[var(--pink-primary)]" />
+                              <span>Cargar Bono</span>
+                            </span>
+                            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)]" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenBonusCard(wb.wallet, 'transfer_to_bank')
+                            }
+                            className="w-full py-2.5 px-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)] flex items-center justify-between text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <Landmark className="w-4 h-4 text-[var(--pink-primary)]" />
+                              <span>Vaciar a mi Banco</span>
+                            </span>
+                            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)]" />
+                          </button>
+                        </>
+                      )}
+
+                      {!isCreditCardWallet &&
+                        !isThirdParty &&
+                        !isPassThrough &&
+                        !isBonusWallet &&
+                        !isCashWallet && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleStartCreateCreditCardForBank(wb.wallet)
+                            }
+                            className="w-full py-2.5 px-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)] flex items-center justify-between text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <CreditCard className="w-4 h-4 text-amber-500" />
+                              <span>Vincular tarjeta de crédito</span>
+                            </span>
+                            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)]" />
+                          </button>
+                        )}
+
+                      {!isCreditCardWallet &&
+                        !isThirdParty &&
+                        !isPassThrough &&
+                        !isBonusWallet && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextCash = !isCashWallet;
+                              setAppData((prev) => ({
+                                ...prev,
+                                wallets: (prev.wallets || INITIAL_WALLETS).map(
+                                  (w) =>
+                                    w.id === wb.wallet.id
+                                      ? {
+                                          ...w,
+                                          isCash: nextCash,
+                                          type: nextCash
+                                            ? w.currency === 'VES'
+                                              ? 'cash_ves'
+                                              : 'cash_usd'
+                                            : w.currency === 'VES'
+                                              ? 'bank_ves'
+                                              : 'digital_usd',
+                                        }
+                                      : w
+                                ),
+                              }));
+                              showToast(
+                                nextCash
+                                  ? `"${wb.wallet.name}" marcada como Efectivo.`
+                                  : `"${wb.wallet.name}" marcada como Cuenta Bancaria / Digital.`,
+                                'info'
+                              );
+                            }}
+                            className="w-full py-2.5 px-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)] flex items-center justify-between text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <Banknote className="w-4 h-4 text-[var(--income-color)]" />
+                              <span>
+                                {isCashWallet
+                                  ? 'Cuenta de Efectivo (cambiar)'
+                                  : 'Marcar como Efectivo'}
+                              </span>
+                            </span>
+                            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)]" />
+                          </button>
+                        )}
+
+                      {/* Controles exclusivos de Cuenta de Paso / Terceros */}
+                      {isPassThrough && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextCur: CurrencyCode = isVes ? 'USD' : 'VES';
+                              setAppData((prev) => ({
+                                ...prev,
+                                wallets: (prev.wallets || INITIAL_WALLETS).map(
+                                  (w) =>
+                                    w.id === wb.wallet.id
+                                      ? { ...w, currency: nextCur }
+                                      : w
+                                ),
+                              }));
+                              showToast(
+                                `Moneda de visualización cambiada a ${nextCur === 'VES' ? 'Bolívares (Bs)' : 'Dólares ($)'}.`,
+                                'info'
+                              );
+                            }}
+                            className="px-3 py-1.5 text-xs font-semibold rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                          >
+                            Ver en {isVes ? 'USD ($)' : 'Bs'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextHide = !wb.wallet.hidePassThroughHistory;
+                              setAppData((prev) => ({
+                                ...prev,
+                                wallets: (prev.wallets || INITIAL_WALLETS).map(
+                                  (w) =>
+                                    w.id === wb.wallet.id
+                                      ? {
+                                          ...w,
+                                          hidePassThroughHistory: nextHide,
+                                        }
+                                      : w
+                                ),
+                              }));
+                              showToast(
+                                nextHide
+                                  ? 'Historial ocultado en esta cuenta.'
+                                  : 'Historial visible en esta cuenta.',
+                                'info'
+                              );
+                            }}
+                            className="px-3 py-1.5 text-xs font-semibold rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                          >
+                            {wb.wallet.hidePassThroughHistory
+                              ? 'Mostrar historial'
+                              : 'Ocultar historial'}
+                          </button>
+
+                          {confirmClearPassThroughId === wb.wallet.id ? (
+                            <div className="inline-flex items-center gap-1.5 bg-[var(--expense-bg)] border border-[var(--expense-color)]/30 px-2.5 py-1 rounded-full">
+                              <span className="text-[11px] font-semibold text-[var(--expense-color)]">
+                                ¿Limpiar todo?
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleClearPassThroughWallet(
+                                    wb.wallet.id,
+                                    wb.wallet.name
+                                  )
+                                }
+                                className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Sí
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirmClearPassThroughId(null)
+                                }
+                                className="px-2 py-0.5 rounded-full bg-[var(--surface)] text-[var(--text-secondary)] text-[11px] cursor-pointer"
+                              >
+                                No
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmClearPassThroughId(wb.wallet.id)
+                              }
+                              className="px-3 py-1.5 text-xs font-semibold rounded-full bg-[var(--expense-bg)] text-[var(--expense-color)] hover:opacity-90 cursor-pointer"
+                            >
+                              Poner en 0
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Metadatos y Especificaciones de la Cuenta */}
+                    <div className="pt-4 border-t border-[var(--border-divider)] flex flex-col gap-2 text-xs">
+                      {isCreditCardWallet ? (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[var(--text-secondary)]">
+                              Límite asignado
+                            </span>
+                            <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
                               {displayMonto(
-                                primaryProjected,
+                                wb.creditLimitNominal,
                                 isVes ? 'VES' : 'USD',
                                 locale
                               )}
                             </span>
-                            <span className="text-xs font-mono-tabular text-[var(--text-secondary)] block mt-0.5">
-                              ≈{' '}
-                              {displayMonto(
-                                secondaryProjected,
-                                isVes ? 'USD' : 'VES',
-                                locale
-                              )}
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[var(--text-secondary)]">
+                              Próximo corte
+                            </span>
+                            <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                              {nextCutoffInfo
+                                ? `Día ${wb.wallet.statementCutoffDay} (${nextCutoffInfo.dateIso})`
+                                : 'No definido'}
                             </span>
                           </div>
-
-                          <div className="p-5 space-y-1.5 text-xs font-mono-tabular">
-                            <div className="flex items-center justify-between">
-                              <span className="text-[var(--text-secondary)] font-sans">
-                                Apertura
-                              </span>
-                              <span className="font-semibold text-[var(--text-primary)]">
-                                {displayMonto(
-                                  wb.initialBalanceNominal,
-                                  isVes ? 'VES' : 'USD',
-                                  locale
-                                )}
-                              </span>
-                            </div>
-                            <div className="flex items-center justify-between">
-                              <span className="text-[var(--text-secondary)] font-sans">
-                                Ingresos
-                              </span>
-                              <span className="font-semibold text-[var(--income-color)]">
-                                +
-                                {displayMonto(
-                                  isVes
-                                    ? wb.ingresosCompletadosVes
-                                    : wb.ingresosCompletadosUsd,
-                                  isVes ? 'VES' : 'USD',
-                                  locale
-                                )}
-                              </span>
-                            </div>
-                            <div className="flex items-center justify-between">
-                              <span className="text-[var(--text-secondary)] font-sans">
-                                Gastos
-                              </span>
-                              <span className="font-semibold text-[var(--expense-color)]">
-                                -
-                                {displayMonto(
-                                  isVes
-                                    ? wb.gastosCompletadosVes
-                                    : wb.gastosCompletadosUsd,
-                                  isVes ? 'VES' : 'USD',
-                                  locale
-                                )}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Pie de configuración discreto */}
-                        <div className="px-5 py-3 bg-[var(--surface-subtle)] border-t border-[var(--border-divider)] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
-                          <div className="flex flex-wrap items-center gap-2 font-mono-tabular">
-                            <span className="font-sans">Comisiones:</span>
-                            <span>
-                              Pago Móvil{' '}
-                              <strong className="text-[var(--text-primary)]">
-                                {wb.wallet.comisionPagoMovil ?? (isVes ? 0.3 : 0)}%
-                              </strong>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[var(--text-secondary)]">
+                              Límite de pago
                             </span>
-                            <span aria-hidden="true">·</span>
-                            <span>
-                              Transferencia{' '}
-                              <strong className="text-[var(--text-primary)]">
-                                {wb.wallet.comisionTransferenciaTipo ===
-                                  'percent' ||
-                                (wb.wallet.comisionTransferenciaTipo == null &&
-                                  isBonusWallet)
-                                  ? `${wb.wallet.comisionTransferencia ?? 1.5}%`
-                                  : isVes
-                                    ? `${wb.wallet.comisionTransferencia != null && wb.wallet.comisionTransferencia >= 1 ? wb.wallet.comisionTransferencia : 54} Bs`
-                                    : '0 Bs'}
-                              </strong>
+                            <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                              {nextDueInfo
+                                ? `Día ${wb.wallet.paymentDueDay} (${nextDueInfo.daysUntil === 0 ? 'Hoy' : `en ${nextDueInfo.daysUntil}d`})`
+                                : 'No definido'}
                             </span>
                           </div>
-                          <div className="font-mono-tabular">
-                            {wb.movimientosCompletadosCount +
-                              wb.movimientosPendientesCount}{' '}
-                            movimientos registrados
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[var(--text-secondary)]">
+                              Operaciones totales
+                            </span>
+                            <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                              {wb.movimientosCompletadosCount +
+                                wb.transferenciasCount}
+                            </span>
                           </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })()
-            ) : (
-              <div className="p-10 text-center bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] space-y-3">
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Aún no tienes cuentas registradas.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetForm();
-                    setActiveViewTab('form');
-                  }}
-                  className="px-4 py-2 text-xs font-semibold rounded-xl bg-[var(--pink-primary)] text-white"
-                >
-                  Crear primera cuenta
-                </button>
-              </div>
-            )}
-
-            {/* Estado de Cuenta / Movimientos de la Cuenta Seleccionada */}
-            {selectedWalletEntry?.wallet.isPassThroughAccount &&
-            selectedWalletEntry?.wallet.hidePassThroughHistory ? (
-              <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] p-6 text-center space-y-1.5">
-                <p className="text-xs font-semibold text-[var(--text-primary)]">
-                  Historial oculto para «{selectedWalletEntry.wallet.name}»
-                </p>
-                <p className="text-[11px] text-[var(--text-secondary)]">
-                  Puedes reactivar la visualización desde los controles superiores de esta cuenta.
-                </p>
-              </div>
-            ) : (
-              <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden">
-                {/* Encabezado del Estado de Cuenta */}
-                <div className="p-5 border-b border-[var(--border-hairline)] space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-base font-semibold text-[var(--text-primary)]">
-                        {selectedWalletEntry?.isCreditCard
-                          ? `Movimientos · Tarjeta de Crédito (${selectedWalletEntry.wallet.name})`
-                          : selectedWalletEntry &&
-                              (bankIdentityMapping.cardsByParent.get(
-                                selectedWalletEntry.wallet.id
-                              )?.length || 0) > 0
-                            ? `Movimientos · Cuenta Débito (${selectedWalletEntry.wallet.name})`
-                            : `Movimientos de ${selectedWalletEntry?.wallet.name || 'la cuenta'}`}
-                      </h3>
-                      <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                        {selectedWalletEntry?.isCreditCard
-                          ? 'Historial de consumos, pagos y abonos de la tarjeta'
-                          : 'Estado de cuenta con saldo progresivo'}{' '}
-                        ·{' '}
-                        <span className="font-mono-tabular">
-                          {filteredWalletStatementRows.length}
-                        </span>{' '}
-                        {filteredWalletStatementRows.length === 1
-                          ? 'operación'
-                          : 'operaciones'}
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleExportWalletPdf}
-                        disabled={!selectedWalletEntry}
-                        title="Descargar estado de cuenta en PDF"
-                        className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-primary)] hover:border-rose-500/40 hover:bg-[var(--surface-hover)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
-                        <span>PDF</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleExportWalletExcel}
-                        disabled={!selectedWalletEntry}
-                        title="Descargar estado de cuenta en Excel (.xlsx)"
-                        className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-primary)] hover:border-emerald-500/40 hover:bg-[var(--surface-hover)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                      >
-                        <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                        <span>Excel</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setShowStatementEquiv((prev) => !prev)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
-                          showStatementEquiv
-                            ? 'bg-[var(--pink-light)] text-[var(--pink-primary)] border-[var(--pink-primary)]/40'
-                            : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-hairline)]'
-                        }`}
-                      >
-                        {showStatementEquiv
-                          ? 'Ocultar equiv. $/Bs'
-                          : 'Ver equiv. $/Bs'}
-                      </button>
-
-                      {selectedWalletEntry &&
-                        (selectedWalletEntry.wallet.isPassThroughAccount ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenThirdPartyReload(selectedWalletEntry.wallet)
-                            }
-                            className="px-3.5 py-1.5 text-xs font-semibold text-[var(--pink-primary)] bg-[var(--pink-light)] rounded-lg hover:opacity-90 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>Depósito</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onNewTransaction(
-                                selectedWalletEntry.wallet.id,
-                                'expense'
-                              )
-                            }
-                            className="px-3.5 py-1.5 text-xs font-semibold text-[var(--pink-primary)] bg-[var(--pink-light)] rounded-lg hover:opacity-90 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>Movimiento</span>
-                          </button>
-                        ))}
-                    </div>
-                  </div>
-
-                  {/* Barra de filtros unificada */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="inline-flex rounded-xl bg-[var(--surface-subtle)] p-1 border border-[var(--border-hairline)]">
-                      <button
-                        type="button"
-                        onClick={() => setWalletStatementScope('all')}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                          walletStatementScope === 'all'
-                            ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-2xs'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        Todo
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setWalletStatementScope('month')}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                          walletStatementScope === 'month'
-                            ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-2xs'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        Mes ({selectedMonth})
-                      </button>
-                    </div>
-
-                    <div className="inline-flex rounded-xl bg-[var(--surface-subtle)] p-1 border border-[var(--border-hairline)]">
-                      <button
-                        type="button"
-                        onClick={() => setWalletStatementTypeFilter('all')}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                          walletStatementTypeFilter === 'all'
-                            ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-2xs'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        Todos
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setWalletStatementTypeFilter('DEBITO')}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                          walletStatementTypeFilter === 'DEBITO'
-                            ? 'bg-[var(--expense-bg)] text-[var(--expense-color)]'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        Débitos
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setWalletStatementTypeFilter('CREDITO')}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                          walletStatementTypeFilter === 'CREDITO'
-                            ? 'bg-[var(--income-bg)] text-[var(--income-color)]'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        Créditos
-                      </button>
-                    </div>
-
-                    <div className="relative flex-1 min-w-[180px]">
-                      <Search className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={walletStatementSearch}
-                        onChange={(e) =>
-                          setWalletStatementSearch(e.target.value)
-                        }
-                        placeholder="Buscar descripción o ref..."
-                        className="w-full pl-8 pr-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Editor en línea de movimiento */}
-                {editingStatementRow && (
-                  <div className="p-5 bg-[var(--surface-subtle)] border-b border-[var(--border-hairline)] space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[var(--pink-primary)] inline-flex items-center gap-1.5">
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>Editar movimiento</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setEditingStatementRow(null)}
-                        className="p-1 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                        aria-label="Cerrar editor"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                      <div className="sm:col-span-3">
-                        <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                          Fecha y hora (orden)
-                        </label>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <input
-                            type="date"
-                            value={editingStatementRow.dateInput}
-                            onChange={(e) =>
-                              setEditingStatementRow((prev) =>
-                                prev
-                                  ? { ...prev, dateInput: e.target.value }
-                                  : null
-                              )
-                            }
-                            className="w-full px-2 py-2 text-xs rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
-                          />
-                          <input
-                            type="time"
-                            value={editingStatementRow.timeInput}
-                            onChange={(e) =>
-                              setEditingStatementRow((prev) =>
-                                prev
-                                  ? { ...prev, timeInput: e.target.value }
-                                  : null
-                              )
-                            }
-                            className="w-full px-2 py-2 text-xs font-mono-tabular rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="sm:col-span-3">
-                        <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                          Descripción
-                        </label>
-                        <input
-                          type="text"
-                          value={editingStatementRow.descriptionInput}
-                          onChange={(e) =>
-                            setEditingStatementRow((prev) =>
-                              prev
-                                ? { ...prev, descriptionInput: e.target.value }
-                                : null
-                            )
-                          }
-                          className="w-full px-3 py-2 text-xs rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
-                        />
-                      </div>
-
-                      <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                          Moneda
-                        </label>
-                        <select
-                          value={editingStatementRow.currencyInput}
-                          onChange={(e) =>
-                            setEditingStatementRow((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    currencyInput: e.target.value as CurrencyCode,
-                                  }
-                                : null
-                            )
-                          }
-                          className="w-full px-2.5 py-2 text-xs font-semibold rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
-                        >
-                          <option value="VES">VES (Bs)</option>
-                          <option value="USD">USD ($)</option>
-                        </select>
-                      </div>
-
-                      <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                          Monto ({editingStatementRow.currencyInput === 'VES' ? 'Bs' : '$'})
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={editingStatementRow.amountInput}
-                          onChange={(e) =>
-                            setEditingStatementRow((prev) =>
-                              prev
-                                ? { ...prev, amountInput: e.target.value }
-                                : null
-                            )
-                          }
-                          className="w-full px-3 py-2 text-xs font-mono-tabular font-bold rounded-xl bg-[var(--surface)] border border-[var(--pink-primary)] text-[var(--text-primary)]"
-                        />
-                      </div>
-
-                      <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                          Tasa (Bs/$)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0.01"
-                          value={editingStatementRow.exchangeRateInput}
-                          onChange={(e) =>
-                            setEditingStatementRow((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    exchangeRateInput: e.target.value,
-                                  }
-                                : null
-                            )
-                          }
-                          className="w-full px-2.5 py-2 text-xs font-mono-tabular rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
-                        />
-                        {(() => {
-                          const amt = Number(editingStatementRow.amountInput);
-                          const r = Number(
-                            String(editingStatementRow.exchangeRateInput || '').replace(',', '.')
-                          );
-                          if (!Number.isFinite(amt) || amt <= 0 || !Number.isFinite(r) || r <= 0) {
-                            return null;
-                          }
-                          return (
-                            <p className="text-[10px] font-mono-tabular text-[var(--text-secondary)] mt-1">
-                              ≈{' '}
-                              {editingStatementRow.currencyInput === 'VES'
-                                ? formatearMonto(amt / r, 'USD', locale)
-                                : formatearMonto(amt * r, 'VES', locale)}
-                            </p>
-                          );
-                        })()}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <div>
-                        {Number(editingStatementRow.amountInput) > 1000 &&
-                          (Number(editingStatementRow.exchangeRateInput) ||
-                            activeRate) > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const r =
-                                  Number(
-                                    editingStatementRow.exchangeRateInput
-                                  ) ||
-                                  activeRate ||
-                                  450;
-                                const divided = Number(
-                                  (
-                                    Number(editingStatementRow.amountInput) / r
-                                  ).toFixed(2)
-                                );
-                                setEditingStatementRow((prev) =>
-                                  prev
-                                    ? {
-                                        ...prev,
-                                        amountInput: String(divided),
-                                        currencyInput: 'VES',
-                                      }
-                                    : null
-                                );
-                              }}
-                              className="px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-[var(--warning-color)] text-xs font-medium hover:bg-amber-500/25"
-                            >
-                              Dividir ÷{' '}
-                              {formatearTasa(
-                                Number(
-                                  editingStatementRow.exchangeRateInput
-                                ) || activeRate,
-                                locale
-                              )}{' '}
-                              ={' '}
-                              {(
-                                Number(editingStatementRow.amountInput) /
-                                (Number(
-                                  editingStatementRow.exchangeRateInput
-                                ) ||
-                                  activeRate ||
-                                  450)
-                              ).toFixed(2)}{' '}
-                              Bs
-                            </button>
-                          )}
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setEditingStatementRow(null)}
-                          className="px-3.5 py-1.5 rounded-lg border border-[var(--border-input)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                        >
-                          Cancelar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleSaveEditedStatementRow}
-                          className="px-4 py-1.5 rounded-lg bg-[var(--pink-primary)] text-white text-xs font-semibold hover:bg-[var(--pink-dark)]"
-                        >
-                          Guardar cambio
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Tabla Limpia de Movimientos */}
-                {filteredWalletStatementRows.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-[var(--text-secondary)]">
-                    No se encontraron movimientos para esta cuenta con el filtro actual.
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-[var(--surface-subtle)] border-b border-[var(--border-hairline)] text-[11px] font-medium text-[var(--text-secondary)]">
-                          <th className="py-3 px-4 whitespace-nowrap">
-                            Fecha / Ref
-                          </th>
-                          <th className="py-3 px-4">Descripción</th>
-                          <th className="py-3 px-4 whitespace-nowrap">Tipo</th>
-                          <th className="py-3 px-4 text-right whitespace-nowrap">
-                            Monto
-                          </th>
-                          <th className="py-3 px-4 text-right whitespace-nowrap">
-                            Saldo
-                          </th>
-                          <th className="py-3 px-4 text-right whitespace-nowrap">
-                            Acciones
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--border-divider)]">
-                        {filteredWalletStatementRows.map((row) => {
-                          const isVesWallet =
-                            selectedWalletEntry?.wallet.currency === 'VES';
-                          const isDebit = row.dcType === 'DEBITO';
-                          const isEditingThis =
-                            editingStatementRow?.rowId === row.id;
-
-                          return (
-                            <tr
-                              key={row.id}
-                              className={`transition-colors ${
-                                isEditingThis
-                                  ? 'bg-[var(--pink-light)]/35'
-                                  : 'hover:bg-[var(--surface-subtle)]/60'
-                              }`}
-                            >
-                              <td className="py-3 px-4 font-mono-tabular whitespace-nowrap">
-                                <div className="font-medium text-[var(--text-primary)]">
-                                  {row.formattedDateTime}
-                                </div>
-                                <div className="text-[11px] text-[var(--text-secondary)]">
-                                  Ref. {row.reference}
-                                </div>
-                              </td>
-
-                              <td className="py-3 px-4 text-[var(--text-primary)] max-w-xs">
-                                <div className="font-medium leading-snug">
-                                  {row.description}
-                                </div>
-                                {row.subtitle && (
-                                  <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                                    {row.subtitle}
-                                  </div>
-                                )}
-                              </td>
-
-                              <td className="py-3 px-4 whitespace-nowrap">
-                                <span
-                                  className={`inline-flex items-center gap-1 text-xs font-medium ${
-                                    isDebit
-                                      ? 'text-[var(--expense-color)]'
-                                      : 'text-[var(--income-color)]'
-                                  }`}
-                                >
-                                  {isDebit ? (
-                                    <ArrowUpRight className="w-3.5 h-3.5" />
-                                  ) : (
-                                    <ArrowDownLeft className="w-3.5 h-3.5" />
-                                  )}
-                                  <span>{isDebit ? 'Débito' : 'Crédito'}</span>
+                        </>
+                      ) : (
+                        <>
+                          {!isThirdParty && !isPassThrough && (
+                            <>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[var(--text-secondary)]">
+                                  Comisión Pago Móvil
                                 </span>
-                              </td>
-
-                              <td
-                                className={`py-3 px-4 text-right font-mono-tabular font-semibold whitespace-nowrap ${
-                                  isDebit
-                                    ? 'text-[var(--expense-color)]'
-                                    : 'text-[var(--income-color)]'
-                                }`}
-                              >
-                                <div>
-                                  {isDebit ? '-' : '+'}
-                                  {displayMonto(
-                                    row.amountNominal,
-                                    isVesWallet ? 'VES' : 'USD',
-                                    locale
-                                  )}
-                                </div>
-                                {(showStatementEquiv || (!isVesWallet && row.recordedRate)) && (
-                                  <div className="text-[10px] font-normal text-[var(--text-secondary)] mt-0.5">
-                                    ≈{' '}
+                                <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                                  {wb.wallet.comisionPagoMovil ??
+                                    (isVes ? 0.3 : 0)}
+                                  %
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[var(--text-secondary)]">
+                                  Comisión Transferencia
+                                </span>
+                                <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                                  {wb.wallet.comisionTransferenciaTipo ===
+                                    'percent' ||
+                                  (wb.wallet.comisionTransferenciaTipo == null &&
+                                    isBonusWallet)
+                                    ? `${wb.wallet.comisionTransferencia ?? 1.5}%`
+                                    : isVes
+                                      ? `${wb.wallet.comisionTransferencia != null && wb.wallet.comisionTransferencia >= 1 ? wb.wallet.comisionTransferencia : 54} Bs`
+                                      : '0 Bs'}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[var(--text-secondary)]">
+                                  Ingresos / Gastos
+                                </span>
+                                <span className="font-mono-tabular text-[11px]">
+                                  <strong className="text-[var(--income-color)]">
+                                    +
                                     {displayMonto(
-                                      row.secondaryEquiv,
-                                      isVesWallet ? 'USD' : 'VES',
+                                      isVes
+                                        ? wb.ingresosCompletadosVes
+                                        : wb.ingresosCompletadosUsd,
+                                      isVes ? 'VES' : 'USD',
                                       locale
                                     )}
-                                    {row.recordedRate && !isVesWallet ? (
-                                      <span className="ml-1 opacity-80">
-                                        · Tasa {formatearTasa(row.recordedRate, locale)}
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                )}
-                              </td>
-
-                              <td className="py-3 px-4 text-right font-mono-tabular text-[var(--text-primary)] whitespace-nowrap">
-                                <div className="font-medium">
-                                  {displayMonto(
-                                    row.saldoAfter,
-                                    isVesWallet ? 'VES' : 'USD',
-                                    locale
-                                  )}
-                                </div>
-                                {showStatementEquiv && activeRate > 0 && (
-                                  <div className="text-[10px] text-[var(--text-secondary)] mt-0.5">
-                                    ≈{' '}
+                                  </strong>{' '}
+                                  /{' '}
+                                  <strong className="text-[var(--expense-color)]">
+                                    -
                                     {displayMonto(
-                                      isVesWallet
-                                        ? row.saldoAfter / activeRate
-                                        : row.saldoAfter * activeRate,
-                                      isVesWallet ? 'USD' : 'VES',
+                                      isVes
+                                        ? wb.gastosCompletadosVes
+                                        : wb.gastosCompletadosUsd,
+                                      isVes ? 'VES' : 'USD',
                                       locale
                                     )}
-                                  </div>
-                                )}
-                              </td>
-
-                              <td className="py-3 px-4 text-right whitespace-nowrap">
-                                <div className="inline-flex items-center justify-end gap-1">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleStartEditStatementRow(row)
-                                    }
-                                    title="Editar monto o descripción"
-                                    className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition-colors"
-                                  >
-                                    <Edit3 className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteStatementRow(row)}
-                                    title="Eliminar movimiento"
-                                    className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--expense-color)] hover:bg-[var(--expense-bg)] transition-colors"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-
-                        {/* Fila de Saldo Inicial de Apertura */}
-                        {walletStatementScope === 'all' &&
-                          walletStatementTypeFilter === 'all' &&
-                          !walletStatementSearch.trim() &&
-                          selectedWalletEntry && (
-                            <tr className="bg-[var(--surface-subtle)]/50 text-[var(--text-secondary)]">
-                              <td className="py-3 px-4 font-mono-tabular whitespace-nowrap">
-                                Apertura
-                              </td>
-                              <td className="py-3 px-4 font-medium">
-                                Saldo inicial de apertura de cuenta
-                              </td>
-                              <td className="py-3 px-4">Base</td>
-                              <td className="py-3 px-4 text-right font-mono-tabular">
-                                {displayMonto(
-                                  selectedWalletEntry.initialBalanceNominal,
-                                  selectedWalletEntry.wallet.currency === 'VES'
-                                    ? 'VES'
-                                    : 'USD',
-                                  locale
-                                )}
-                              </td>
-                              <td className="py-3 px-4 text-right font-mono-tabular font-semibold text-[var(--text-primary)]">
-                                {displayMonto(
-                                  selectedWalletEntry.initialBalanceNominal,
-                                  selectedWalletEntry.wallet.currency === 'VES'
-                                    ? 'VES'
-                                    : 'USD',
-                                  locale
-                                )}
-                              </td>
-                              <td className="py-3 px-4 text-right">
-                                {selectedWalletEntry.initialBalanceNominal > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setAppData((prev) => ({
-                                        ...prev,
-                                        wallets: (
-                                          prev.wallets || INITIAL_WALLETS
-                                        ).map((w) =>
-                                          w.id ===
-                                          selectedWalletEntry.wallet.id
-                                            ? {
-                                                ...w,
-                                                initialBalanceUsd: 0,
-                                                initialBalanceVes: 0,
-                                              }
-                                            : w
-                                        ),
-                                      }));
-                                      showToast(
-                                        'Saldo inicial de apertura puesto en 0,00.',
-                                        'info'
-                                      );
-                                    }}
-                                    className="px-2 py-1 rounded-lg text-[10px] font-medium bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--expense-color)] border border-[var(--border-hairline)]"
-                                  >
-                                    Poner en 0
-                                  </button>
-                                )}
-                              </td>
-                            </tr>
+                                  </strong>
+                                </span>
+                              </div>
+                            </>
                           )}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-
-                {/* Movimientos pendientes programados en esta cuenta */}
-                {walletBankStatement.pendingRows.length > 0 && (
-                  <div className="p-4 border-t border-[var(--border-hairline)] bg-[var(--surface-subtle)]/40 space-y-2.5">
-                    <div className="text-xs font-medium text-[var(--lavender-accent)] flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5" />
-                      <span>
-                        Pendientes en esta cuenta ({walletBankStatement.pendingRows.length}) — Aún no descontados del saldo real
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {walletBankStatement.pendingRows.map((pt) => (
-                        <div
-                          key={pt.id}
-                          className="px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] flex items-center justify-between text-xs"
-                        >
-                          <div className="truncate pr-2">
-                            <span className="font-mono-tabular text-[var(--text-secondary)] mr-2">
-                              {pt.date}
+                          {(isThirdParty || isPassThrough) && (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[var(--text-secondary)]">
+                                Beneficiario
+                              </span>
+                              <span className="font-semibold text-[var(--text-primary)] truncate">
+                                {wb.wallet.beneficiaryName || 'Terceros'}
+                              </span>
+                            </div>
+                          )}
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[var(--text-secondary)]">
+                              Movimientos totales
                             </span>
-                            <span className="font-medium text-[var(--text-primary)]">
-                              {pt.description}
+                            <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                              {wb.movimientosCompletadosCount +
+                                wb.movimientosPendientesCount}
                             </span>
                           </div>
-                          <span className="font-mono-tabular font-semibold text-[var(--lavender-accent)] shrink-0">
-                            {pt.type === 'income' ? '+' : '-'}
-                            {displayMonto(pt.amount, pt.currency, locale)}
-                          </span>
-                        </div>
-                      ))}
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[var(--text-secondary)]">
+                              Moneda base cuenta
+                            </span>
+                            <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                              {isVes ? 'VES (Bs)' : `${wb.wallet.currency} ($)`}
+                            </span>
+                          </div>
+                        </>
+                      )}
+                      {wb.wallet.notes && (
+                        <p className="text-[11px] text-[var(--text-secondary)] pt-1.5 border-t border-[var(--border-divider)]/60">
+                          {wb.wallet.notes}
+                        </p>
+                      )}
                     </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+                  </aside>
+                </section>
+              );
+            })()
+          ) : (
+            <div className="p-10 text-center bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] space-y-3">
+              <p className="text-xs text-[var(--text-secondary)]">
+                Aún no tienes cuentas registradas.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  resetForm();
+                  setActiveViewTab('form');
+                }}
+                className="px-4 py-2 text-xs font-semibold rounded-full bg-[var(--pink-primary)] text-white cursor-pointer"
+              >
+                Crear primera cuenta
+              </button>
+            </div>
+          )}
         </div>
       )}
 

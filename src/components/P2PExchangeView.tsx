@@ -11,6 +11,7 @@ import {
   Clock,
   Filter,
   Info,
+  Landmark,
   Layers,
   Plus,
   Repeat,
@@ -53,6 +54,7 @@ import {
   SettleP2POperationInput,
 } from '../utils/p2pController';
 import { P2PContactsManagerModal } from './P2PContactsManagerModal';
+import { usePrivacyMode } from '../contexts/PrivacyContext';
 
 interface SettleP2PModalProps {
   isOpen: boolean;
@@ -976,6 +978,7 @@ interface P2PExchangeViewProps {
     } | null>
   >;
   autoOpenTrigger?: number;
+  onNavigateSection?: (section: 'wallets' | 'p2p') => void;
 }
 
 export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
@@ -986,7 +989,9 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
   showToast,
   setConfirmDialog,
   autoOpenTrigger,
+  onNavigateSection,
 }) => {
+  const { displayMonto } = usePrivacyMode();
   const operations = appData.p2pOperations || [];
   const managedContacts = useMemo<P2PContact[]>(
     () =>
@@ -1008,6 +1013,7 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
   const [directionFilter, setDirectionFilter] = useState<'all' | P2PDirection>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | P2POperationType>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedContactGroupKey, setSelectedContactGroupKey] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState<boolean>(false);
   const [editingOperationId, setEditingOperationId] = useState<string | null>(null);
   const [settledAtDate, setSettledAtDate] = useState<string>('');
@@ -1810,35 +1816,95 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
   const getWallet = (wId?: string | null) =>
     (appData.wallets || []).find((w) => w.id === wId);
 
+  const getInitials = (name: string) => {
+    const parts = name.trim().split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    }
+    return name.trim().slice(0, 2).toUpperCase() || 'P2';
+  };
+
+  const todayIsoForBadge = obtenerFechaLocalIso();
+  const activeOpsCount =
+    summary.receivableInTransitCount + summary.payableInTransitCount;
+  const overdueOpsCount = operations.filter(
+    (op) =>
+      op.status === 'in_transit' &&
+      Boolean(op.estimatedSettlementDate) &&
+      (op.estimatedSettlementDate as string) < todayIsoForBadge
+  ).length;
+  const netTransitUsd =
+    summary.totalInTransitUsd - summary.totalPayableInTransitUsd;
+  const totalFlowUsd =
+    summary.totalInTransitUsd + summary.totalPayableInTransitUsd;
+  const pctReceivable =
+    totalFlowUsd > 0
+      ? Math.round((summary.totalInTransitUsd / totalFlowUsd) * 100)
+      : 0;
+  const pctPayable =
+    totalFlowUsd > 0 ? Math.max(0, 100 - pctReceivable) : 0;
+
+  const selectedGroup =
+    filteredContactGroups.find((g) => g.groupKey === selectedContactGroupKey) ||
+    filteredContactGroups[0] ||
+    null;
+
   return (
     <div className="space-y-6">
-      {/* Cabecera Principal */}
-      <div className="bg-[var(--surface)] p-6 rounded-2xl border border-[var(--border-hairline)] flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-700 dark:text-blue-400 text-[11px] font-semibold border border-blue-500/20">
-            <ArrowLeftRight className="w-3.5 h-3.5" />
-            <span>Módulo Multimoneda P2P · Bs · USD · USDT</span>
+      {/* Cabecera Editorial + Switcher Segmentado Billeteras / Cambios P2P */}
+      <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div className="flex flex-col gap-3">
+          <div
+            role="tablist"
+            aria-label="Subvistas de patrimonio y cambios"
+            className="inline-flex items-center p-1 rounded-full bg-[var(--surface)] border border-[var(--border-hairline)] self-start"
+          >
+            {onNavigateSection && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={false}
+                onClick={() => onNavigateSection('wallets')}
+                className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <Landmark className="w-3.5 h-3.5" />
+                <span>Mis Billeteras</span>
+              </button>
+            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={true}
+              className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[var(--pink-primary)] text-white text-xs font-semibold transition-colors cursor-default"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              <span>Cambios P2P y Por Cobrar</span>
+            </button>
           </div>
-          <h2 className="text-xl font-bold text-[var(--text-primary)]">
-            Cambios P2P: Por Cobrar y Por Entregar
-          </h2>
-          <p className="text-xs text-[var(--text-secondary)] max-w-2xl">
-            Registra tanto cuando <strong>compras divisas y te deben entregar</strong> el efectivo en otra fecha, como cuando <strong>vendes divisas (ya recibiste los Bs antes) y tú debes entregar los dólares</strong> en otra fecha.
-          </p>
+
+          <div>
+            <h1 className="text-2xl sm:text-[28px] font-bold text-[var(--text-primary)] tracking-tight leading-tight">
+              Cambios P2P: Por Cobrar y Por Entregar
+            </h1>
+            <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1">
+              Control de divisas en tránsito por contacto, liquidaciones en Saldo Real y entregas pendientes.
+            </p>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto shrink-0">
+        {/* Acciones en Pills */}
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => openContactsManager()}
-            className="px-3.5 py-2.5 rounded-xl bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 transition-all shadow-xs"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:bg-[var(--surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             title="Administrar contactos P2P y unificar nombres duplicados"
           >
-            <Users className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            <Users className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
             <span>Contactos ({managedContacts.length})</span>
             {unlinkedGroupsCount > 0 && (
               <span
-                className="px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-bold font-mono-tabular"
+                className="px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold font-mono-tabular"
                 title={`${unlinkedGroupsCount} nombre(s) del historial sin vincular`}
               >
                 {unlinkedGroupsCount}
@@ -1848,121 +1914,223 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
 
           <button
             type="button"
-            onClick={() => openCalculator('buy_usd')}
-            className="px-3.5 py-2.5 rounded-xl bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 transition-all shadow-xs"
-            title="Calcular compras o ventas de Dólares / USDT con Bolívares"
-          >
-            <Calculator className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-            <span>Calculadora ($ ⇄ Bs)</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => handleOpenNewModal()}
-            className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition-all flex items-center gap-2 shadow-lg shadow-blue-900/30"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Plus className="w-4 h-4" />
-            <span>Nueva Operación P2P</span>
+            <Plus className="w-3.5 h-3.5" />
+            <span>Nueva operación P2P</span>
           </button>
         </div>
-      </div>
+      </section>
 
-      {/* Tarjetas KPI de Resumen */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)] space-y-2">
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            <span>Me Deben (Por Cobrar)</span>
-            <ArrowUpRight className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-          </div>
-          <div className="text-2xl font-bold font-mono-tabular text-emerald-700 dark:text-emerald-400">
-            {formatearMonto(summary.totalInTransitUsd, 'USD', locale)}
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-secondary)] pt-1 border-t border-[var(--border-divider)] font-mono-tabular">
-            {summary.receivableInTransitCount === 0 && (
-              <span>Sin cobros pendientes</span>
-            )}
-            {summary.breakdownInTransit.USD > 0 && (
-              <span className="bg-emerald-500/10 dark:bg-[var(--surface-subtle)] text-emerald-800 dark:text-[var(--text-secondary)] font-semibold px-1.5 py-0.5 rounded">
-                ${summary.breakdownInTransit.USD.toFixed(2)} USD
+      {/* ===================================================================== */}
+      {/* SECCIÓN 1: EDITORIAL HERO BENTO (7 cols Posición Neta / 5 cols Liquidado) */}
+      {/* ===================================================================== */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* Izquierda (7 cols): Balance Neto P2P & Barra de Flujos */}
+        <article className="lg:col-span-7 bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">
+                Balance neto P2P en tránsito
               </span>
-            )}
-            {summary.breakdownInTransit.USDT > 0 && (
-              <span className="bg-emerald-500/10 dark:bg-[var(--surface-subtle)] text-emerald-800 dark:text-[var(--text-secondary)] font-semibold px-1.5 py-0.5 rounded">
-                {summary.breakdownInTransit.USDT.toFixed(2)} USDT
+              <div className="flex flex-wrap items-center gap-2.5">
+                <p
+                  className={`text-2xl sm:text-3xl font-bold font-mono-tabular tracking-tight ${
+                    netTransitUsd > 0
+                      ? 'text-[var(--income-color)]'
+                      : netTransitUsd < 0
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-[var(--text-primary)]'
+                  }`}
+                >
+                  {netTransitUsd > 0 ? '+' : netTransitUsd < 0 ? '-' : ''}
+                  {displayMonto(Math.abs(netTransitUsd), 'USD', locale)}
+                </p>
+                <span
+                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                    netTransitUsd > 0
+                      ? 'bg-[var(--income-bg)] text-[var(--income-color)]'
+                      : netTransitUsd < 0
+                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {netTransitUsd > 0
+                    ? 'A tu favor'
+                    : netTransitUsd < 0
+                      ? 'Por entregar'
+                      : 'Equilibrado'}
+                </span>
+              </div>
+              <span className="text-xs text-[var(--text-secondary)]">
+                Diferencia entre lo que te deben cobrar y lo que debes entregar en efectivo o transferencia.
               </span>
-            )}
-            {summary.breakdownInTransit.VES > 0 && (
-              <span className="bg-emerald-500/10 dark:bg-[var(--surface-subtle)] text-emerald-800 dark:text-[var(--text-secondary)] font-semibold px-1.5 py-0.5 rounded">
-                {formatearMonto(summary.breakdownInTransit.VES, 'VES', locale)}
-              </span>
-            )}
-          </div>
-        </div>
+            </div>
 
-        <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)] space-y-2">
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            <span>Yo Debo Entregar (Por Entregar)</span>
-            <ArrowDownRight className="w-4 h-4 text-amber-700 dark:text-amber-400" />
-          </div>
-          <div className="text-2xl font-bold font-mono-tabular text-amber-700 dark:text-amber-400">
-            {formatearMonto(summary.totalPayableInTransitUsd, 'USD', locale)}
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-secondary)] pt-1 border-t border-[var(--border-divider)] font-mono-tabular">
-            {summary.payableInTransitCount === 0 && (
-              <span>Sin entregas pendientes</span>
-            )}
-            {summary.breakdownPayableInTransit.USD > 0 && (
-              <span className="bg-amber-500/15 dark:bg-[var(--surface-subtle)] px-1.5 py-0.5 rounded text-amber-900 dark:text-amber-300 font-semibold">
-                Debes ${summary.breakdownPayableInTransit.USD.toFixed(2)} USD
+            <div className="bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-xl px-4 py-2.5 flex flex-col gap-0.5 min-w-[175px]">
+              <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                Operaciones activas
               </span>
-            )}
-            {summary.breakdownPayableInTransit.USDT > 0 && (
-              <span className="bg-amber-500/15 dark:bg-[var(--surface-subtle)] px-1.5 py-0.5 rounded text-amber-900 dark:text-amber-300 font-semibold">
-                Debes {summary.breakdownPayableInTransit.USDT.toFixed(2)} USDT
+              <span className="text-sm font-bold font-mono-tabular text-[var(--text-primary)]">
+                {activeOpsCount} {activeOpsCount === 1 ? 'op' : 'ops'} ·{' '}
+                {summary.activeContactsCount}{' '}
+                {summary.activeContactsCount === 1 ? 'contacto' : 'contactos'}
               </span>
+              {overdueOpsCount > 0 ? (
+                <span className="text-[11px] font-semibold text-[var(--expense-color)]">
+                  {overdueOpsCount} fecha(s) vencida(s)
+                </span>
+              ) : (
+                <span className="text-[11px] text-[var(--text-secondary)]">
+                  Sin fechas vencidas
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Barra Proporcional: Me Deben vs Yo Debo Entregar */}
+          <div className="space-y-3">
+            <div className="h-3 w-full rounded-full bg-[var(--surface-subtle)] overflow-hidden flex">
+              {totalFlowUsd > 0 ? (
+                <>
+                  {pctReceivable > 0 && (
+                    <div
+                      className="h-full bg-[var(--income-color)] transition-all duration-300"
+                      style={{ width: `${pctReceivable}%` }}
+                      title={`Me deben: ${pctReceivable}%`}
+                    />
+                  )}
+                  {pctPayable > 0 && (
+                    <div
+                      className="h-full bg-amber-500 transition-all duration-300"
+                      style={{ width: `${pctPayable}%` }}
+                      title={`Yo debo entregar: ${pctPayable}%`}
+                    />
+                  )}
+                </>
+              ) : (
+                <div className="h-full w-full bg-[var(--border-hairline)]/60" />
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-[var(--border-divider)]">
+              <div className="flex items-start gap-2.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[var(--income-color)] shrink-0 mt-1" />
+                <div className="flex flex-col min-w-0">
+                  <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    Me deben · Por cobrar ({summary.receivableInTransitCount})
+                  </span>
+                  <span className="text-sm sm:text-base font-mono-tabular font-bold text-[var(--income-color)]">
+                    {displayMonto(summary.totalInTransitUsd, 'USD', locale)}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono-tabular text-[var(--text-secondary)] mt-0.5">
+                    {summary.receivableInTransitCount === 0 && (
+                      <span>Sin cobros pendientes</span>
+                    )}
+                    {summary.breakdownInTransit.USD > 0 && (
+                      <span>{displayMonto(summary.breakdownInTransit.USD, 'USD', locale)} USD</span>
+                    )}
+                    {summary.breakdownInTransit.USDT > 0 && (
+                      <span>{summary.breakdownInTransit.USDT.toFixed(2)} USDT</span>
+                    )}
+                    {summary.breakdownInTransit.VES > 0 && (
+                      <span>{displayMonto(summary.breakdownInTransit.VES, 'VES', locale)}</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-2.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0 mt-1" />
+                <div className="flex flex-col min-w-0">
+                  <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    Yo debo entregar ({summary.payableInTransitCount})
+                  </span>
+                  <span className="text-sm sm:text-base font-mono-tabular font-bold text-amber-600 dark:text-amber-400">
+                    {displayMonto(summary.totalPayableInTransitUsd, 'USD', locale)}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono-tabular text-[var(--text-secondary)] mt-0.5">
+                    {summary.payableInTransitCount === 0 && (
+                      <span>Sin entregas pendientes</span>
+                    )}
+                    {summary.breakdownPayableInTransit.USD > 0 && (
+                      <span>{displayMonto(summary.breakdownPayableInTransit.USD, 'USD', locale)} USD</span>
+                    )}
+                    {summary.breakdownPayableInTransit.USDT > 0 && (
+                      <span>{summary.breakdownPayableInTransit.USDT.toFixed(2)} USDT</span>
+                    )}
+                    {summary.breakdownPayableInTransit.VES > 0 && (
+                      <span>{displayMonto(summary.breakdownPayableInTransit.VES, 'VES', locale)}</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        {/* Derecha (5 cols): Total Liquidado & Tasa BCV + Simulador */}
+        <article className="lg:col-span-5 bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[var(--income-bg)] text-[var(--income-color)] flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Total Liquidado (Cerrado)
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {summary.settledCount} operación(es) completada(s) en Saldo Real
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <p className="text-2xl sm:text-3xl font-bold font-mono-tabular text-[var(--text-primary)] tracking-tight">
+              {displayMonto(summary.totalSettledUsd, 'USD', locale)}
+            </p>
+            {officialRate && officialRate > 0 && (
+              <p className="text-xs font-mono-tabular text-[var(--text-secondary)] mt-1">
+                ≈ {displayMonto(summary.totalSettledUsd * officialRate, 'VES', locale)} a tasa BCV
+              </p>
             )}
-            {summary.breakdownPayableInTransit.VES > 0 && (
-              <span className="bg-amber-500/15 dark:bg-[var(--surface-subtle)] px-1.5 py-0.5 rounded text-amber-900 dark:text-amber-300 font-semibold">
-                Debes {formatearMonto(summary.breakdownPayableInTransit.VES, 'VES', locale)}
+          </div>
+
+          <div className="pt-4 border-t border-[var(--border-divider)] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="text-[11px] text-[var(--text-secondary)] block">
+                Tasa BCV de referencia
               </span>
-            )}
-          </div>
-        </div>
+              <span className="text-xs sm:text-sm font-bold font-mono-tabular text-[var(--text-primary)]">
+                {officialRate
+                  ? `1 USD = ${formatearTasa(officialRate, locale)} Bs`
+                  : 'Sin tasa oficial'}
+              </span>
+            </div>
 
-        <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)] space-y-2">
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            <span>Total Liquidado (Cerrado)</span>
-            <CheckCircle2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            <button
+              type="button"
+              onClick={() => openCalculator('buy_usd')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] transition-colors cursor-pointer"
+              title="Calcular compras o ventas de Dólares / USDT con Bolívares"
+            >
+              <Calculator className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
+              <span>Simular cambio</span>
+            </button>
           </div>
-          <div className="text-2xl font-bold font-mono-tabular text-[var(--text-primary)]">
-            {formatearMonto(summary.totalSettledUsd, 'USD', locale)}
-          </div>
-          <p className="text-[11px] text-[var(--text-secondary)] pt-1 border-t border-[var(--border-divider)]">
-            {summary.settledCount} operación(es) completada(s) en Saldo Real.
-          </p>
-        </div>
+        </article>
+      </section>
 
-        <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)] space-y-2">
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            <span>Tasa BCV de Referencia</span>
-            <Banknote className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-          </div>
-          <div className="text-lg font-bold font-mono-tabular text-[var(--text-primary)]">
-            {officialRate
-              ? `1 USD = ${formatearTasa(officialRate, locale)} Bs`
-              : 'Sin tasa oficial'}
-          </div>
-          <p className="text-[11px] text-[var(--text-secondary)] pt-1 border-t border-[var(--border-divider)]">
-            {summary.activeContactsCount} contacto(s) con operaciones activas.
-          </p>
-        </div>
-      </div>
-
-      {/* Barra de Filtros y Búsqueda */}
-      <div className="bg-[var(--surface)] p-4 rounded-2xl border border-[var(--border-hairline)] flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+      {/* ===================================================================== */}
+      {/* SECCIÓN 2: DOCK UNIFICADO DE FILTROS Y BÚSQUEDA                       */}
+      {/* ===================================================================== */}
+      <section className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-3.5 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          {/* Pestañas de Estado */}
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
+          {/* Estado */}
+          <div className="inline-flex items-center p-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
             {(
               [
                 { id: 'in_transit', label: 'Pendientes' },
@@ -1974,9 +2142,9 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setStatusFilter(tab.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                className={`px-3.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                   statusFilter === tab.id
-                    ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                    ? 'bg-[var(--pink-primary)] text-white'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -1985,14 +2153,14 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
             ))}
           </div>
 
-          {/* Filtro rápido por sentido: Todos / Me deben / Yo debo entregar */}
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
+          {/* Sentido */}
+          <div className="inline-flex flex-wrap items-center p-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
             <button
               type="button"
               onClick={() => setDirectionFilter('all')}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
+              className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                 directionFilter === 'all'
-                  ? 'bg-[var(--surface)] text-[var(--text-primary)] font-semibold shadow-xs border border-[var(--border-hairline)]'
+                  ? 'bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-hairline)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -2001,10 +2169,10 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
             <button
               type="button"
               onClick={() => setDirectionFilter('receivable')}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1 ${
+              className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors inline-flex items-center gap-1 cursor-pointer ${
                 directionFilter === 'receivable'
-                  ? 'bg-emerald-600 text-white font-semibold shadow-xs'
-                  : 'text-[var(--text-secondary)] hover:text-emerald-700 dark:hover:text-emerald-400'
+                  ? 'bg-[var(--income-color)] text-white'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--income-color)]'
               }`}
             >
               <ArrowUpRight className="w-3.5 h-3.5" />
@@ -2013,28 +2181,28 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
             <button
               type="button"
               onClick={() => setDirectionFilter('payable')}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1 ${
+              className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors inline-flex items-center gap-1 cursor-pointer ${
                 directionFilter === 'payable'
-                  ? 'bg-amber-600 text-white font-semibold shadow-xs'
-                  : 'text-[var(--text-secondary)] hover:text-amber-700 dark:hover:text-amber-400'
+                  ? 'bg-amber-600 text-white'
+                  : 'text-[var(--text-secondary)] hover:text-amber-600 dark:hover:text-amber-400'
               }`}
             >
               <ArrowDownRight className="w-3.5 h-3.5" />
-              <span>Yo debo entregar ({summary.payableInTransitCount})</span>
+              <span>Yo debo ({summary.payableInTransitCount})</span>
             </button>
           </div>
         </div>
 
-        {/* Filtro por Tipo y Búsqueda */}
-        <div className="flex flex-col sm:flex-row items-center gap-2">
-          <div className="flex items-center gap-1 bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-xl px-2.5 py-1.5 w-full sm:w-auto">
-            <Filter className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+        {/* Tipo y Buscador */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <div className="inline-flex items-center gap-1.5 bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-full px-3 py-1.5">
+            <Filter className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
             <select
               value={typeFilter}
               onChange={(e) =>
                 setTypeFilter(e.target.value as 'all' | P2POperationType)
               }
-              className="bg-transparent text-xs text-[var(--text-primary)] focus:outline-none"
+              className="bg-transparent text-xs font-medium text-[var(--text-primary)] focus:outline-none cursor-pointer"
             >
               <option value="all">Todos los tipos</option>
               <option value="currency_exchange">Cambios P2P</option>
@@ -2043,22 +2211,34 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
           </div>
 
           <div className="relative w-full sm:w-64">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)]" />
+            <Search className="w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)]" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Buscar persona o concepto..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+              className="w-full pl-9 pr-8 py-1.5 text-xs rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-[var(--pink-primary)]"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                title="Limpiar búsqueda"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* Listado Agrupado por Persona / Contacto */}
-      {filteredContactGroups.length === 0 ? (
+      {/* ===================================================================== */}
+      {/* SECCIÓN 3: MASTER-DETAIL CONTACT LEDGER (4 cols Lista / 8 cols Detalle) */}
+      {/* ===================================================================== */}
+      {filteredContactGroups.length === 0 || !selectedGroup ? (
         <div className="bg-[var(--surface)] p-10 rounded-2xl border border-[var(--border-hairline)] text-center space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto">
+          <div className="w-12 h-12 rounded-2xl bg-[var(--pink-light)] text-[var(--pink-primary)] flex items-center justify-center mx-auto">
             <Users className="w-6 h-6" />
           </div>
           <h4 className="text-base font-semibold text-[var(--text-primary)]">
@@ -2073,221 +2253,293 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
             <button
               type="button"
               onClick={() => handleOpenNewModal()}
-              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-all shadow-md"
+              className="px-4 py-2 rounded-full bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>Nueva Operación P2P</span>
+              <span>Nueva operación P2P</span>
             </button>
           </div>
         </div>
       ) : (
-        <div className="space-y-4">
-          {filteredContactGroups.map((group) => {
-            return (
-              <div
-                key={group.groupKey}
-                className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden shadow-xs"
-              >
-                {/* Cabecera del Contacto con Subtotales */}
-                <div className="p-4 sm:p-5 bg-[var(--surface-subtle)] border-b border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-xl bg-blue-600/15 dark:bg-blue-600/20 text-blue-700 dark:text-blue-400 border border-blue-500/30 flex items-center justify-center font-bold text-sm shrink-0">
-                      {group.contactName.slice(0, 2).toUpperCase()}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-base font-bold text-[var(--text-primary)] truncate">
-                          {group.contactName}
-                        </h3>
-                        {group.contactAlias && (
-                          <span className="px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border-hairline)] text-[10px] font-semibold text-[var(--text-secondary)]">
-                            {group.contactAlias}
-                          </span>
-                        )}
-                        {group.hasOverdue && (
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-rose-500/15 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400 border border-rose-500/30">
-                            Fecha vencida
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-[var(--text-secondary)]">
-                        {group.operations.length} movimiento(s) registrado(s) · Último:{' '}
-                        <span className="font-semibold text-[var(--text-primary)]">{group.lastDate}</span>
-                        {group.contactNotes && (
-                          <span className="text-[var(--text-secondary)]">
-                            {' '}· {group.contactNotes}
-                          </span>
-                        )}
-                      </p>
-                    </div>
-                  </div>
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Izquierda (4 cols): Selector de Contrapartes */}
+          <aside className="lg:col-span-4 bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="text-xs font-semibold text-[var(--text-primary)]">
+                Contrapartes ({filteredContactGroups.length})
+              </h2>
+              <span className="text-[11px] text-[var(--text-secondary)]">
+                Selecciona una
+              </span>
+            </div>
 
-                  {/* Resumen de deuda del contacto (Por cobrar y/o Por entregar) y acciones rápidas */}
-                  <div className="flex flex-wrap items-center gap-3 self-end sm:self-auto">
-                    {group.totalInTransitUsd > 0 && (
-                      <div className="text-right">
-                        <span className="text-[11px] text-emerald-700 dark:text-emerald-400/90 block font-semibold">
-                          Te debe (Por Cobrar)
-                        </span>
-                        <span className="text-base font-bold font-mono-tabular text-emerald-700 dark:text-emerald-400">
-                          {formatearMonto(group.totalInTransitUsd, 'USD', locale)}
-                        </span>
-                        <div className="text-[10px] text-[var(--text-primary)] dark:text-[var(--text-secondary)] font-semibold font-mono-tabular">
-                          {group.inTransitBreakdown.USD > 0 &&
-                            `${group.inTransitBreakdown.USD} USD `}
-                          {group.inTransitBreakdown.USDT > 0 &&
-                            `${group.inTransitBreakdown.USDT} USDT `}
-                          {group.inTransitBreakdown.VES > 0 &&
-                            `${formatearMonto(group.inTransitBreakdown.VES, 'VES', locale)}`}
-                        </div>
-                      </div>
-                    )}
+            <div className="space-y-2 max-h-[640px] overflow-y-auto pr-0.5">
+              {filteredContactGroups.map((group) => {
+                const isSelected = selectedGroup.groupKey === group.groupKey;
+                const netGroupUsd =
+                  group.totalInTransitUsd - group.totalPayableInTransitUsd;
+                const hasPending =
+                  group.totalInTransitUsd > 0 ||
+                  group.totalPayableInTransitUsd > 0;
+                const avatarStyle = group.hasOverdue
+                  ? 'bg-[var(--expense-bg)] text-[var(--expense-color)] border border-[var(--expense-color)]/30'
+                  : netGroupUsd < 0
+                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30'
+                    : netGroupUsd > 0
+                      ? 'bg-[var(--income-bg)] text-[var(--income-color)] border border-[var(--income-color)]/30'
+                      : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] border border-[var(--border-hairline)]';
 
-                    {group.totalPayableInTransitUsd > 0 && (
-                      <div className="text-right">
-                        <span className="text-[11px] text-amber-800 dark:text-amber-400 block font-semibold">
-                          Debes entregar (Por Pagar)
-                        </span>
-                        <span className="text-base font-bold font-mono-tabular text-amber-700 dark:text-amber-400">
-                          {formatearMonto(
-                            group.totalPayableInTransitUsd,
-                            'USD',
-                            locale
-                          )}
-                        </span>
-                        <div className="text-[10px] text-[var(--text-primary)] dark:text-[var(--text-secondary)] font-semibold font-mono-tabular">
-                          {group.payableBreakdown.USD > 0 &&
-                            `${group.payableBreakdown.USD} USD `}
-                          {group.payableBreakdown.USDT > 0 &&
-                            `${group.payableBreakdown.USDT} USDT `}
-                          {group.payableBreakdown.VES > 0 &&
-                            `${formatearMonto(group.payableBreakdown.VES, 'VES', locale)}`}
-                        </div>
-                      </div>
-                    )}
-
-                    {group.totalInTransitUsd <= 0 &&
-                      group.totalPayableInTransitUsd <= 0 && (
-                        <div className="px-3 py-1 rounded-xl bg-emerald-500/15 dark:bg-emerald-500/10 text-emerald-800 dark:text-emerald-400 border border-emerald-500/25 text-xs font-semibold">
-                          Al día / Liquidado
-                        </div>
-                      )}
-
-                    <div className="flex items-center gap-1.5 pl-1 border-l border-[var(--border-divider)]">
-                      {!group.isManagedContact && (
-                        <button
-                          type="button"
-                          onClick={() => openContactsManager(group.contactName)}
-                          className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border border-amber-500/30 text-[11px] font-semibold flex items-center gap-1 transition-colors"
-                          title="Guardar en el directorio o unificar con otro contacto existente"
-                        >
-                          <GitMerge className="w-3.5 h-3.5" />
-                          <span>Guardar / Unificar</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleOpenNewModal({
-                            id: group.contactId,
-                            name: group.contactName,
-                          })
-                        }
-                        className="px-2.5 py-1.5 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border-hairline)] text-[11px] font-semibold text-blue-700 dark:text-blue-400 flex items-center gap-1 transition-colors"
-                        title={`Registrar nueva operación con ${group.contactName}`}
+                return (
+                  <button
+                    key={group.groupKey}
+                    type="button"
+                    onClick={() => setSelectedContactGroupKey(group.groupKey)}
+                    className={`w-full text-left p-3 rounded-xl border transition-all flex items-center justify-between gap-3 cursor-pointer ${
+                      isSelected
+                        ? 'border-[var(--pink-primary)] bg-[var(--surface-subtle)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--background)]/40 hover:bg-[var(--surface-hover)]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div
+                        className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${avatarStyle}`}
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Nueva</span>
-                      </button>
+                        {getInitials(group.contactName)}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-xs sm:text-sm font-semibold text-[var(--text-primary)] truncate">
+                            {group.contactName}
+                          </span>
+                          {!group.isManagedContact && (
+                            <span
+                              className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"
+                              title="Contacto sin guardar en directorio"
+                            />
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)] truncate flex items-center gap-1.5">
+                          <span>
+                            {group.operations.length}{' '}
+                            {group.operations.length === 1 ? 'op' : 'ops'}
+                          </span>
+                          <span>·</span>
+                          {group.hasOverdue ? (
+                            <span className="text-[var(--expense-color)] font-semibold">
+                              Vencida
+                            </span>
+                          ) : (
+                            <span className="font-mono-tabular">
+                              {group.lastDate}
+                            </span>
+                          )}
+                        </div>
+                      </div>
                     </div>
-                  </div>
+
+                    <div className="text-right shrink-0">
+                      {hasPending ? (
+                        <>
+                          <div
+                            className={`text-xs sm:text-sm font-bold font-mono-tabular ${
+                              netGroupUsd >= 0
+                                ? 'text-[var(--income-color)]'
+                                : 'text-amber-600 dark:text-amber-400'
+                            }`}
+                          >
+                            {netGroupUsd >= 0 ? '+' : '-'}
+                            {displayMonto(Math.abs(netGroupUsd), 'USD', locale)}
+                          </div>
+                          <span className="text-[10px] font-medium text-[var(--text-secondary)] block">
+                            {group.totalInTransitUsd > 0 &&
+                            group.totalPayableInTransitUsd > 0
+                              ? 'Neto mixto'
+                              : netGroupUsd >= 0
+                                ? 'Por cobrar'
+                                : 'Por entregar'}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <div className="text-xs font-semibold text-[var(--income-color)]">
+                            Al día
+                          </div>
+                          <span className="text-[10px] text-[var(--text-secondary)] block">
+                            Liquidado
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </aside>
+
+          {/* Derecha (8 cols): Detalle de Operaciones del Contacto Seleccionado */}
+          <div className="lg:col-span-8 bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl overflow-hidden">
+            {/* Cabecera del Contacto Seleccionado */}
+            <div className="p-5 bg-[var(--surface-subtle)]/60 border-b border-[var(--border-hairline)] flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div
+                  className={`w-11 h-11 rounded-full flex items-center justify-center font-bold text-sm shrink-0 ${
+                    selectedGroup.hasOverdue
+                      ? 'bg-[var(--expense-bg)] text-[var(--expense-color)] border border-[var(--expense-color)]/30'
+                      : selectedGroup.totalPayableInTransitUsd >
+                          selectedGroup.totalInTransitUsd
+                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30'
+                        : 'bg-[var(--pink-light)] text-[var(--pink-primary)] border border-[var(--pink-primary)]/30'
+                  }`}
+                >
+                  {getInitials(selectedGroup.contactName)}
                 </div>
 
-                {/* Lista de Operaciones de este Contacto */}
-                <div className="p-4 sm:p-5 space-y-3">
-                  {group.operations.map((op) => {
-                    const isInTransit = op.status === 'in_transit';
-                    const isPayable = op.direction === 'payable';
-                    const srcW = getWallet(op.sourceWalletId);
-                    const dstW = getWallet(op.destinationWalletId);
-                    const isExchange = op.operationType === 'currency_exchange';
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)] truncate">
+                      {selectedGroup.contactName}
+                    </h3>
+                    {selectedGroup.contactAlias && (
+                      <span className="px-2 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--border-hairline)] text-[11px] font-medium text-[var(--text-secondary)]">
+                        {selectedGroup.contactAlias}
+                      </span>
+                    )}
+                    {selectedGroup.hasOverdue && (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--expense-bg)] text-[var(--expense-color)]">
+                        Fecha vencida
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                    {selectedGroup.operations.length} operación(es) · Último movimiento:{' '}
+                    <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                      {selectedGroup.lastDate}
+                    </span>
+                    {selectedGroup.contactNotes && (
+                      <span> · {selectedGroup.contactNotes}</span>
+                    )}
+                  </p>
+                </div>
+              </div>
 
-                    return (
-                      <div
-                        key={op.id}
-                        className={`p-4 rounded-xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-all ${
-                          isInTransit
-                            ? isPayable
-                              ? 'bg-[var(--surface-subtle)] border-amber-500/40 hover:border-amber-500/60'
-                              : 'bg-[var(--surface-subtle)] border-emerald-500/30 hover:border-emerald-500/50'
-                            : 'bg-[var(--surface-subtle)]/40 border-[var(--border-hairline)] opacity-85'
-                        }`}
-                      >
-                        {/* Datos de la Operación */}
-                        <div className="space-y-1.5 flex-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                isExchange
-                                  ? 'bg-blue-500/15 text-blue-700 dark:text-blue-400 border border-blue-500/30'
-                                  : 'bg-purple-500/15 text-purple-700 dark:text-purple-400 border border-purple-500/30'
-                              }`}
-                            >
-                              {isExchange ? 'Cambio P2P' : 'Préstamo'}
-                            </span>
+              {/* Balance del Contacto y Botones Rápidos */}
+              <div className="flex flex-wrap items-center gap-3 self-end md:self-auto">
+                {selectedGroup.totalInTransitUsd > 0 && (
+                  <div className="text-right">
+                    <span className="text-[11px] font-medium text-[var(--income-color)] block">
+                      Te debe (Por cobrar)
+                    </span>
+                    <span className="text-base font-bold font-mono-tabular text-[var(--income-color)]">
+                      {displayMonto(selectedGroup.totalInTransitUsd, 'USD', locale)}
+                    </span>
+                    <div className="text-[10px] font-mono-tabular text-[var(--text-secondary)]">
+                      {selectedGroup.inTransitBreakdown.USD > 0 &&
+                        `${displayMonto(selectedGroup.inTransitBreakdown.USD, 'USD', locale)} `}
+                      {selectedGroup.inTransitBreakdown.USDT > 0 &&
+                        `${selectedGroup.inTransitBreakdown.USDT.toFixed(2)} USDT `}
+                      {selectedGroup.inTransitBreakdown.VES > 0 &&
+                        displayMonto(selectedGroup.inTransitBreakdown.VES, 'VES', locale)}
+                    </div>
+                  </div>
+                )}
 
-                            <span
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${
-                                isPayable
-                                  ? 'bg-amber-500/15 dark:bg-amber-500/20 text-amber-900 dark:text-amber-300 border border-amber-500/40'
-                                  : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30'
-                              }`}
-                            >
-                              {isPayable ? (
-                                <>
-                                  <ArrowDownRight className="w-3 h-3" />
-                                  <span>Yo debo entregar</span>
-                                </>
-                              ) : (
-                                <>
-                                  <ArrowUpRight className="w-3 h-3" />
-                                  <span>Me deben (Por cobrar)</span>
-                                </>
-                              )}
-                            </span>
+                {selectedGroup.totalPayableInTransitUsd > 0 && (
+                  <div className="text-right">
+                    <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 block">
+                      Debes entregar
+                    </span>
+                    <span className="text-base font-bold font-mono-tabular text-amber-600 dark:text-amber-400">
+                      {displayMonto(
+                        selectedGroup.totalPayableInTransitUsd,
+                        'USD',
+                        locale
+                      )}
+                    </span>
+                    <div className="text-[10px] font-mono-tabular text-[var(--text-secondary)]">
+                      {selectedGroup.payableBreakdown.USD > 0 &&
+                        `${displayMonto(selectedGroup.payableBreakdown.USD, 'USD', locale)} `}
+                      {selectedGroup.payableBreakdown.USDT > 0 &&
+                        `${selectedGroup.payableBreakdown.USDT.toFixed(2)} USDT `}
+                      {selectedGroup.payableBreakdown.VES > 0 &&
+                        displayMonto(selectedGroup.payableBreakdown.VES, 'VES', locale)}
+                    </div>
+                  </div>
+                )}
 
-                            <span
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold ${
-                                isInTransit
-                                  ? 'bg-amber-500/15 text-amber-800 dark:text-amber-400 border border-amber-500/30 animate-pulse'
-                                  : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-400 border border-emerald-500/30'
-                              }`}
-                            >
-                              {isInTransit ? (
-                                <>
-                                  <Clock className="w-3 h-3" />
-                                  <span>
-                                    {isPayable
-                                      ? 'Pendiente por entregar'
-                                      : 'En Tránsito por cobrar'}
-                                  </span>
-                                </>
-                              ) : (
-                                <>
-                                  <CheckCircle2 className="w-3 h-3" />
-                                  <span>
-                                    {isPayable
-                                      ? `Entregado (${op.settledAt})`
-                                      : `Liquidado (${op.settledAt})`}
-                                  </span>
-                                </>
-                              )}
-                            </span>
-                            <span className="text-xs font-semibold font-mono-tabular text-[var(--text-primary)] dark:text-[var(--text-secondary)]">
-                              Fecha: {op.operationDate}
-                            </span>
-                          </div>
+                {selectedGroup.totalInTransitUsd <= 0 &&
+                  selectedGroup.totalPayableInTransitUsd <= 0 && (
+                    <span className="px-3 py-1 rounded-full bg-[var(--income-bg)] text-[var(--income-color)] text-xs font-semibold">
+                      Al día · Liquidado
+                    </span>
+                  )}
 
+                <div className="flex items-center gap-1.5 pl-2 border-l border-[var(--border-divider)]">
+                  {!selectedGroup.isManagedContact && (
+                    <button
+                      type="button"
+                      onClick={() => openContactsManager(selectedGroup.contactName)}
+                      className="px-3 py-1.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border border-amber-500/30 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                      title="Guardar en el directorio o unificar con otro contacto existente"
+                    >
+                      <GitMerge className="w-3.5 h-3.5" />
+                      <span>Guardar / Unificar</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleOpenNewModal({
+                        id: selectedGroup.contactId,
+                        name: selectedGroup.contactName,
+                      })
+                    }
+                    className="px-3 py-1.5 rounded-full bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--pink-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                    title={`Registrar nueva operación con ${selectedGroup.contactName}`}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Nueva</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Tarjetas de Operaciones 2-Step del Contacto */}
+            <div className="p-4 sm:p-5 space-y-3.5">
+              {selectedGroup.operations.map((op) => {
+                const isInTransit = op.status === 'in_transit';
+                const isPayable = op.direction === 'payable';
+                const srcW = getWallet(op.sourceWalletId);
+                const dstW = getWallet(op.destinationWalletId);
+                const isExchange = op.operationType === 'currency_exchange';
+                const isOpOverdue =
+                  isInTransit &&
+                  Boolean(op.estimatedSettlementDate) &&
+                  (op.estimatedSettlementDate as string) < todayIsoForBadge;
+
+                return (
+                  <article
+                    key={op.id}
+                    className={`rounded-2xl border p-4 space-y-3 transition-colors ${
+                      isInTransit
+                        ? isPayable
+                          ? 'bg-[var(--surface-subtle)]/50 border-amber-500/35'
+                          : 'bg-[var(--surface-subtle)]/50 border-[var(--income-color)]/30'
+                        : 'bg-[var(--surface)] border-[var(--border-hairline)] opacity-90'
+                    }`}
+                  >
+                    {/* Fila Superior: Título, Metadatos Limpios y Acciones */}
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              !isInTransit
+                                ? 'bg-[var(--income-color)]'
+                                : isPayable
+                                  ? 'bg-amber-500'
+                                  : 'bg-[var(--income-color)]'
+                            }`}
+                          />
                           <h4 className="text-sm font-semibold text-[var(--text-primary)] truncate">
                             {op.concept ||
                               (isPayable
@@ -2296,247 +2548,267 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
                                   ? 'Cambio de divisas'
                                   : 'Préstamo acordado')}
                           </h4>
-
-                          {/* Flujo Visual Adaptado según sea Por Cobrar o Por Entregar */}
-                          {isPayable ? (
-                            <div className="flex flex-wrap items-center gap-3 pt-1 text-xs">
-                              {op.alreadyPaidExternally ? (
-                                <div className="p-2 rounded-lg bg-[var(--surface)] border border-teal-500/30 min-w-[155px]">
-                                  <span className="text-[10px] text-teal-700 dark:text-teal-400 flex items-center gap-1 font-semibold">
-                                    <CheckCircle2 className="w-3 h-3 text-teal-700 dark:text-teal-400" />
-                                    Ya recibí ese dinero antes
-                                  </span>
-                                  <div className="font-mono-tabular font-bold text-[var(--text-primary)] text-sm">
-                                    {op.expectedAmount > 0
-                                      ? formatearMonto(
-                                          op.expectedAmount,
-                                          op.expectedCurrency,
-                                          locale
-                                        )
-                                      : 'Recibido previamente'}
-                                  </div>
-                                  <span className="text-[10px] text-[var(--text-secondary)] truncate block">
-                                    No duplicó tu saldo actual
-                                  </span>
-                                </div>
-                              ) : (
-                                <div className="p-2 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] min-w-[155px]">
-                                  <span className="text-[10px] text-[var(--text-secondary)] flex items-center gap-1">
-                                    <ArrowUpRight className="w-3 h-3 text-emerald-700 dark:text-emerald-400" />
-                                    Recibido hoy (Saldo Real)
-                                  </span>
-                                  <div className="font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400 text-sm">
-                                    {formatearMonto(
-                                      op.expectedAmount,
-                                      op.expectedCurrency,
-                                      locale
-                                    )}
-                                  </div>
-                                  <span className="text-[10px] text-[var(--text-secondary)] truncate block">
-                                    En: {dstW?.name || 'Wallet'}
-                                  </span>
-                                </div>
-                              )}
-
-                              <ArrowRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0 hidden sm:block" />
-
-                              <div className="p-2 rounded-lg bg-[var(--surface)] border border-amber-500/40 min-w-[155px]">
-                                <span className="text-[10px] text-amber-800 dark:text-amber-300 flex items-center gap-1 font-semibold">
-                                  <ArrowDownRight className="w-3 h-3 text-amber-700 dark:text-amber-400" />
-                                  {isInTransit
-                                    ? 'Yo Debo Entregar (Pendiente)'
-                                    : 'Entregado (Saldo Real)'}
-                                </span>
-                                <div className="font-mono-tabular font-bold text-amber-700 dark:text-amber-400 text-sm">
-                                  {formatearMonto(
-                                    op.deliveredAmount,
-                                    op.deliveredCurrency,
-                                    locale
-                                  )}
-                                </div>
-                                {op.bankFeeAmount && op.bankFeeAmount > 0 && (
-                                  <div className="text-[10px] font-mono-tabular font-semibold text-rose-700 dark:text-rose-300 mt-0.5">
-                                    + Comisión: {formatearMonto(op.bankFeeAmount, 'VES', locale)} (Total:{' '}
-                                    {formatearMonto(
-                                      op.deliveredAmount + op.bankFeeAmount,
-                                      'VES',
-                                      locale
-                                    )}
-                                    )
-                                  </div>
-                                )}
-                                <span className="text-[10px] text-[var(--text-secondary)] truncate block">
-                                  De: {srcW?.name || 'Efectivo / Wallet'}
-                                </span>
-                              </div>
-
-                              {op.rateDescription && (
-                                <div className="text-[11px] text-[var(--text-secondary)]">
-                                  Tasa pactada:{' '}
-                                  <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
-                                    {op.rateDescription}
-                                  </span>
-                                </div>
-                              )}
-
-                              {op.estimatedSettlementDate && isInTransit && (
-                                <div className="text-[11px] font-mono-tabular text-amber-800 dark:text-amber-300 font-semibold">
-                                  Fecha para entregar: {op.estimatedSettlementDate}
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            <div className="flex flex-wrap items-center gap-3 pt-1 text-xs">
-                              {op.alreadyPaidExternally ? (
-                                <div className="p-2 rounded-lg bg-[var(--surface)] border border-teal-500/30 min-w-[140px]">
-                                  <span className="text-[10px] text-teal-700 dark:text-teal-400 flex items-center gap-1 font-semibold">
-                                    <CheckCircle2 className="w-3 h-3 text-teal-700 dark:text-teal-400" />
-                                    Ya pagado previamente
-                                  </span>
-                                  <div className="font-mono-tabular font-bold text-[var(--text-primary)] text-sm">
-                                    {op.deliveredAmount > 0
-                                      ? formatearMonto(
-                                          op.deliveredAmount,
-                                          op.deliveredCurrency,
-                                          locale
-                                        )
-                                      : 'Pago previo'}
-                                  </div>
-                                  <span className="text-[10px] text-[var(--text-secondary)] truncate block">
-                                    Sin descuento en tu balance
-                                  </span>
-                                </div>
-                              ) : (
-                                <div className="p-2 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] min-w-[140px]">
-                                  <span className="text-[10px] text-[var(--text-secondary)] flex items-center gap-1">
-                                    <ArrowDownRight className="w-3 h-3 text-rose-600 dark:text-rose-400" />
-                                    Entregado (Saldo Real)
-                                  </span>
-                                  <div className="font-mono-tabular font-bold text-rose-600 dark:text-rose-400 text-sm">
-                                    {formatearMonto(
-                                      op.deliveredAmount,
-                                      op.deliveredCurrency,
-                                      locale
-                                    )}
-                                  </div>
-                                  {op.bankFeeAmount && op.bankFeeAmount > 0 && (
-                                    <div className="text-[10px] font-mono-tabular font-semibold text-rose-700 dark:text-rose-300 mt-0.5">
-                                      + Comisión: {formatearMonto(op.bankFeeAmount, 'VES', locale)} (Total:{' '}
-                                      {formatearMonto(
-                                        op.deliveredAmount + op.bankFeeAmount,
-                                        'VES',
-                                        locale
-                                      )}
-                                      )
-                                    </div>
-                                  )}
-                                  <span className="text-[10px] text-[var(--text-secondary)] truncate block">
-                                    De: {srcW?.name || 'Wallet'}
-                                  </span>
-                                </div>
-                              )}
-
-                              <ArrowRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0 hidden sm:block" />
-
-                              <div className="p-2 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] min-w-[140px]">
-                                <span className="text-[10px] text-[var(--text-secondary)] flex items-center gap-1">
-                                  <ArrowUpRight className="w-3 h-3 text-emerald-700 dark:text-emerald-400" />
-                                  Por Recibir ({isInTransit ? 'Proyectado' : 'Real'})
-                                </span>
-                                <div className="font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400 text-sm">
-                                  {formatearMonto(
-                                    op.expectedAmount,
-                                    op.expectedCurrency,
-                                    locale
-                                  )}
-                                </div>
-                                <span className="text-[10px] text-[var(--text-secondary)] truncate block">
-                                  A: {dstW?.name || 'Wallet'}
-                                </span>
-                              </div>
-
-                              {op.rateDescription && (
-                                <div className="text-[11px] text-[var(--text-secondary)]">
-                                  Tasa pactada:{' '}
-                                  <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
-                                    {op.rateDescription}
-                                  </span>
-                                </div>
-                              )}
-
-                              {op.estimatedSettlementDate && isInTransit && (
-                                <div className="text-[11px] font-mono-tabular text-amber-800 dark:text-amber-300 font-semibold">
-                                  Cobro estimado: {op.estimatedSettlementDate}
-                                </div>
-                              )}
-                            </div>
-                          )}
-
-                          {op.notes && (
-                            <p className="text-[11px] text-[var(--text-secondary)] italic pt-1">
-                              «{op.notes}»
-                            </p>
-                          )}
+                          <span
+                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                              isInTransit
+                                ? isPayable
+                                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                  : 'bg-[var(--income-bg)] text-[var(--income-color)]'
+                                : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
+                            }`}
+                          >
+                            {isInTransit
+                              ? isPayable
+                                ? 'Por entregar'
+                                : 'En tránsito'
+                              : isPayable
+                                ? `Entregado · ${op.settledAt || op.operationDate}`
+                                : `Liquidado · ${op.settledAt || op.operationDate}`}
+                          </span>
                         </div>
 
-                        {/* Botones de Acción */}
-                        <div className="flex flex-wrap items-center gap-2 self-end lg:self-center shrink-0">
-                          {isInTransit ? (
-                            <button
-                              type="button"
-                              onClick={() => setSettlingOperation(op)}
-                              className={`px-3.5 py-2 rounded-xl text-white text-xs font-semibold flex items-center gap-1.5 transition-all shadow-md ${
-                                isPayable
-                                  ? 'bg-amber-600 hover:bg-amber-500'
-                                  : 'bg-emerald-600 hover:bg-emerald-500'
-                              }`}
-                            >
-                              <CheckCircle2 className="w-4 h-4" />
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--text-secondary)]">
+                          <span className="font-mono-tabular font-medium text-[var(--text-primary)]">
+                            {op.operationDate}
+                          </span>
+                          <span>·</span>
+                          <span>{isExchange ? 'Cambio P2P' : 'Préstamo'}</span>
+                          {op.rateDescription && (
+                            <>
+                              <span>·</span>
                               <span>
-                                {isPayable
-                                  ? 'Marcar como Entregado'
-                                  : 'Liquidar y Recibir'}
+                                Tasa:{' '}
+                                <strong className="font-mono-tabular text-[var(--text-primary)]">
+                                  {op.rateDescription}
+                                </strong>
                               </span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleRevert(op)}
-                              className="px-3 py-1.5 rounded-xl bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)] text-xs flex items-center gap-1.5 transition-all"
-                              title="Revertir a Pendiente"
-                            >
-                              <RotateCcw className="w-3.5 h-3.5" />
-                              <span>Revertir</span>
-                            </button>
+                            </>
                           )}
-
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEditModal(op)}
-                            className="px-3 py-1.5 rounded-xl bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] text-xs font-semibold flex items-center gap-1.5 transition-all"
-                            title="Editar fecha, monto o detalles de la operación"
-                          >
-                            <Edit3 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                            <span>Editar</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(op)}
-                            className="p-2 rounded-xl text-[var(--text-secondary)] hover:text-rose-400 hover:bg-[var(--surface)] border border-transparent hover:border-rose-500/20 transition-all"
-                            title="Eliminar operación"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {op.estimatedSettlementDate && isInTransit && (
+                            <>
+                              <span>·</span>
+                              <span
+                                className={`font-mono-tabular font-semibold ${
+                                  isOpOverdue
+                                    ? 'text-[var(--expense-color)]'
+                                    : 'text-amber-600 dark:text-amber-400'
+                                }`}
+                              >
+                                {isPayable ? 'Entrega est.: ' : 'Cobro est.: '}
+                                {op.estimatedSettlementDate}
+                                {isOpOverdue ? ' (Vencida)' : ''}
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+
+                      {/* Botones de Acción */}
+                      <div className="flex flex-wrap items-center gap-1.5 self-end sm:self-start shrink-0">
+                        {isInTransit ? (
+                          <button
+                            type="button"
+                            onClick={() => setSettlingOperation(op)}
+                            className={`px-3.5 py-1.5 rounded-full text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                              isPayable
+                                ? 'bg-amber-600 hover:bg-amber-500'
+                                : 'bg-[var(--income-color)] hover:opacity-90'
+                            }`}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>
+                              {isPayable
+                                ? 'Marcar entregado'
+                                : 'Liquidar y recibir'}
+                            </span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleRevert(op)}
+                            className="px-3 py-1.5 rounded-full bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)] text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            title="Revertir a Pendiente"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Revertir</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditModal(op)}
+                          className="px-3 py-1.5 rounded-full bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
+                          title="Editar fecha, monto o detalles de la operación"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                          <span>Editar</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(op)}
+                          className="p-1.5 rounded-full text-[var(--text-secondary)] hover:text-[var(--expense-color)] hover:bg-[var(--expense-bg)] transition-colors cursor-pointer"
+                          title="Eliminar operación"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Flujo Visual 2-Step */}
+                    {isPayable ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] p-3.5">
+                        {/* Paso 1: Lo que recibí (o ya tenía de antes) */}
+                        <div className="space-y-0.5 min-w-0">
+                          <span className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1 font-medium">
+                            {op.alreadyPaidExternally ? (
+                              <>
+                                <CheckCircle2 className="w-3.5 h-3.5 text-[var(--income-color)]" />
+                                <span>Ya recibido previamente</span>
+                              </>
+                            ) : (
+                              <>
+                                <ArrowUpRight className="w-3.5 h-3.5 text-[var(--income-color)]" />
+                                <span>Recibido en Saldo Real</span>
+                              </>
+                            )}
+                          </span>
+                          <div className="font-mono-tabular font-bold text-sm sm:text-base text-[var(--text-primary)]">
+                            {op.expectedAmount > 0
+                              ? displayMonto(
+                                  op.expectedAmount,
+                                  op.expectedCurrency,
+                                  locale
+                                )
+                              : 'Recibido previamente'}
+                          </div>
+                          <span className="text-[11px] text-[var(--text-secondary)] truncate block">
+                            {op.alreadyPaidExternally
+                              ? 'Sin duplicar tu saldo actual'
+                              : `En: ${dstW?.name || 'Cuenta'}`}
+                          </span>
+                        </div>
+
+                        {/* Paso 2: Lo que debo entregar / entregué */}
+                        <div className="space-y-0.5 min-w-0 sm:border-l sm:border-[var(--border-divider)] sm:pl-4">
+                          <span className="text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1 font-medium">
+                            <ArrowDownRight className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                            <span>
+                              {isInTransit
+                                ? 'Yo debo entregar (Pendiente)'
+                                : 'Entregado (Saldo Real)'}
+                            </span>
+                          </span>
+                          <div className="font-mono-tabular font-bold text-sm sm:text-base text-amber-600 dark:text-amber-400">
+                            {displayMonto(
+                              op.deliveredAmount,
+                              op.deliveredCurrency,
+                              locale
+                            )}
+                          </div>
+                          {op.bankFeeAmount && op.bankFeeAmount > 0 && (
+                            <div className="text-[10px] font-mono-tabular font-semibold text-[var(--expense-color)]">
+                              + Comisión: {displayMonto(op.bankFeeAmount, 'VES', locale)} (Total:{' '}
+                              {displayMonto(
+                                op.deliveredAmount + op.bankFeeAmount,
+                                'VES',
+                                locale
+                              )}
+                              )
+                            </div>
+                          )}
+                          <span className="text-[11px] text-[var(--text-secondary)] truncate block">
+                            Desde: {srcW?.name || 'Efectivo / Cuenta'}
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] p-3.5">
+                        {/* Paso 1: Lo que entregué (o pagué previamente) */}
+                        <div className="space-y-0.5 min-w-0">
+                          <span className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1 font-medium">
+                            {op.alreadyPaidExternally ? (
+                              <>
+                                <CheckCircle2 className="w-3.5 h-3.5 text-[var(--income-color)]" />
+                                <span>Pagado previamente</span>
+                              </>
+                            ) : (
+                              <>
+                                <ArrowDownRight className="w-3.5 h-3.5 text-[var(--expense-color)]" />
+                                <span>Entregado (Saldo Real)</span>
+                              </>
+                            )}
+                          </span>
+                          <div
+                            className={`font-mono-tabular font-bold text-sm sm:text-base ${
+                              op.alreadyPaidExternally
+                                ? 'text-[var(--text-primary)]'
+                                : 'text-[var(--expense-color)]'
+                            }`}
+                          >
+                            {op.deliveredAmount > 0
+                              ? displayMonto(
+                                  op.deliveredAmount,
+                                  op.deliveredCurrency,
+                                  locale
+                                )
+                              : 'Pago previo'}
+                          </div>
+                          {!op.alreadyPaidExternally &&
+                            op.bankFeeAmount &&
+                            op.bankFeeAmount > 0 && (
+                              <div className="text-[10px] font-mono-tabular font-semibold text-[var(--expense-color)]">
+                                + Comisión: {displayMonto(op.bankFeeAmount, 'VES', locale)} (Total:{' '}
+                                {displayMonto(
+                                  op.deliveredAmount + op.bankFeeAmount,
+                                  'VES',
+                                  locale
+                                )}
+                                )
+                              </div>
+                            )}
+                          <span className="text-[11px] text-[var(--text-secondary)] truncate block">
+                            {op.alreadyPaidExternally
+                              ? 'Sin descuento en tu balance'
+                              : `Desde: ${srcW?.name || 'Cuenta'}`}
+                          </span>
+                        </div>
+
+                        {/* Paso 2: Lo que voy a recibir / recibí */}
+                        <div className="space-y-0.5 min-w-0 sm:border-l sm:border-[var(--border-divider)] sm:pl-4">
+                          <span className="text-[11px] text-[var(--income-color)] flex items-center gap-1 font-medium">
+                            <ArrowUpRight className="w-3.5 h-3.5 text-[var(--income-color)]" />
+                            <span>
+                              {isInTransit
+                                ? 'Por recibir (Proyectado)'
+                                : 'Recibido (Saldo Real)'}
+                            </span>
+                          </span>
+                          <div className="font-mono-tabular font-bold text-sm sm:text-base text-[var(--income-color)]">
+                            {displayMonto(
+                              op.expectedAmount,
+                              op.expectedCurrency,
+                              locale
+                            )}
+                          </div>
+                          <span className="text-[11px] text-[var(--text-secondary)] truncate block">
+                            Destino: {dstW?.name || 'Cuenta'}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {op.notes && (
+                      <p className="text-[11px] text-[var(--text-secondary)] italic">
+                        «{op.notes}»
+                      </p>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        </section>
       )}
 
       {/* Modal para Registrar o Editar Operación P2P */}

@@ -1191,7 +1191,7 @@
 }
 
 /* Inputs, selects y textareas dentro de ventanas emergentes con contraste nítido */
-[data-theme^="dark"] .fixed.inset-0 > div input:not([type="checkbox"]):not([type="radio"]),
+[data-theme^="dark"] .fixed.inset-0 > div input:not([type="checkbox"]):not([type="radio"]):not([data-plain-input="true"]),
 [data-theme^="dark"] .fixed.inset-0 > div select,
 [data-theme^="dark"] .fixed.inset-0 > div textarea {
   background-color: #15151C !important;
@@ -1199,11 +1199,17 @@
   color: #FAFAFA !important;
 }
 
-[data-theme^="dark"] .fixed.inset-0 > div input:not([type="checkbox"]):not([type="radio"]):focus,
+[data-theme^="dark"] .fixed.inset-0 > div input:not([type="checkbox"]):not([type="radio"]):not([data-plain-input="true"]):focus,
 [data-theme^="dark"] .fixed.inset-0 > div select:focus,
 [data-theme^="dark"] .fixed.inset-0 > div textarea:focus {
   border-color: var(--pink-primary) !important;
   background-color: #191922 !important;
+}
+
+[data-theme^="dark"] .fixed.inset-0 > div input[data-plain-input="true"] {
+  background-color: transparent !important;
+  border-color: transparent !important;
+  color: #FAFAFA !important;
 }
 
 /* Reemplazar tonos slate en vistas generales por grafito/antracita (y en ventanas por titanio) */

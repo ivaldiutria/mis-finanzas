@@ -12,15 +12,12 @@ import {
   Minus,
   Trash2,
   ArrowUpRight,
-  ArrowDownRight,
-  Wallet,
-  Calendar,
-  Tag,
-  FileText,
+  ArrowDownLeft,
+  Briefcase,
+  ReceiptText,
   Repeat,
   RotateCcw,
   ChevronDown,
-  ChevronUp,
   Sparkles,
   Info,
 } from 'lucide-react';
@@ -1135,9 +1132,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           ? 'Registrar ingreso'
           : 'Registrar gasto';
 
+  const INCOME_QUICK_SOURCES = ['Sueldo', 'Freelance', 'Venta', 'Bono', 'Reembolso'];
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-[2px] sm:p-4 lg:p-6"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -1146,66 +1145,64 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="transaction-modal-title"
-        className="w-full sm:max-w-[580px] max-h-[94dvh] sm:max-h-[90vh] flex flex-col bg-[var(--surface)] sm:rounded-2xl rounded-t-2xl border border-[var(--border-hairline)] shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        className="w-full sm:max-w-[900px] max-h-[95dvh] sm:max-h-[92vh] flex flex-col bg-[var(--surface)] sm:rounded-[20px] rounded-t-[20px] border border-[var(--border-hairline)] shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
       >
-        {/* Header limpio y estructurado */}
-        <div className="shrink-0 px-5 sm:px-6 pt-5 pb-4 border-b border-[var(--border-hairline)] space-y-3.5">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2
-                id="transaction-modal-title"
-                className="text-lg font-bold tracking-tight text-[var(--text-primary)] leading-snug"
-              >
-                {editingTransaction
-                  ? 'Editar movimiento'
-                  : isItemizedPurchase && !isIncome
-                    ? 'Compra detallada'
-                    : 'Registrar movimiento'}
-              </h2>
-              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                {executionMode === 'before'
-                  ? 'Historial sin modificar el saldo de tus billeteras'
-                  : executionMode === 'pending'
-                    ? 'Movimiento programado para tu saldo proyectado'
-                    : 'Actualiza tus estadísticas y saldo al instante'}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-2 -mr-1.5 -mt-1 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition-colors"
-              aria-label="Cerrar ventana"
+        {/* Cabecera con selector integrado de Gasto / Ingreso y Desglose */}
+        <header className="shrink-0 px-5 sm:px-7 py-4 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3.5">
+          <div className="min-w-0">
+            <h2
+              id="transaction-modal-title"
+              className="text-xl sm:text-[22px] font-semibold tracking-tight text-[var(--text-primary)] leading-snug"
             >
-              <X className="w-5 h-5" />
-            </button>
+              {editingTransaction
+                ? isIncome
+                  ? 'Editar ingreso'
+                  : 'Editar gasto'
+                : isItemizedPurchase && !isIncome
+                  ? 'Compra detallada'
+                  : 'Registrar movimiento'}
+            </h2>
+            <p className="text-[13px] text-[var(--text-secondary)] mt-0.5">
+              {executionMode === 'before'
+                ? 'Registro histórico sin modificar el saldo actual de tus billeteras.'
+                : executionMode === 'pending'
+                  ? 'Movimiento programado para tu saldo proyectado.'
+                  : 'Actualiza tus estadísticas y saldo al instante.'}
+            </p>
           </div>
 
-          {/* Selector de naturaleza (Gasto / Ingreso) + acceso rápido a Desglose */}
-          <div className="flex items-center gap-2">
-            <div className="flex-1 grid grid-cols-2 p-1 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Switcher Gasto / Ingreso */}
+            <div
+              role="group"
+              aria-label="Tipo de movimiento"
+              className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)]"
+            >
               <button
                 type="button"
+                aria-pressed={!isIncome}
                 onClick={() => setType('expense')}
-                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-semibold transition-all ${
+                className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-3.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   !isIncome
-                    ? 'bg-[var(--surface)] text-[var(--expense-color)] shadow-xs border border-[var(--border-hairline)]'
+                    ? 'bg-[var(--expense-bg)] text-[var(--expense-color)] border border-[var(--expense-border)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
                 }`}
               >
-                <ArrowDownRight className="w-3.5 h-3.5" />
+                <ArrowDownLeft className="w-3.5 h-3.5" />
                 <span>Gasto</span>
               </button>
               <button
                 type="button"
+                aria-pressed={isIncome}
                 onClick={() => {
                   setType('income');
                   setIsItemizedPurchase(false);
                   setUseQuantityMultiplier(false);
                   setQuantityStr('1');
                 }}
-                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-semibold transition-all ${
+                className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-3.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   isIncome
-                    ? 'bg-[var(--surface)] text-[var(--income-color)] shadow-xs border border-[var(--border-hairline)]'
+                    ? 'bg-[var(--income-bg)] text-[var(--income-color)] border border-[var(--income-color)]/35'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
                 }`}
               >
@@ -1217,679 +1214,941 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             {!isIncome && (
               <button
                 type="button"
+                aria-pressed={isItemizedPurchase}
                 onClick={() => setIsItemizedPurchase((v) => !v)}
-                className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold border transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
                   isItemizedPurchase
-                    ? 'bg-[var(--pink-light)] text-[var(--pink-primary)] border-[var(--pink-primary)]/40'
-                    : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]'
+                    ? 'bg-[var(--pink-light)] text-[var(--pink-primary)] border-[var(--pink-primary)]/45'
+                    : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
                 }`}
                 title="Añadir lista de productos y tienda"
               >
                 <ShoppingBag className="w-3.5 h-3.5" />
                 <span>Desglose</span>
                 {purchasedItems.length > 0 && (
-                  <span className="font-mono-tabular text-[10px] opacity-90">
+                  <span className="font-mono-tabular text-[11px] opacity-90">
                     ({purchasedItems.length})
                   </span>
                 )}
               </button>
             )}
-          </div>
-        </div>
 
-        {/* Cuerpo scrollable del formulario */}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Cerrar ventana"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pink-primary)]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </header>
+
+        {/* Cuerpo scrollable del formulario: Bento 2 Columnas en escritorio */}
         <form
           id="transaction-modal-form"
           onSubmit={handleSubmit}
-          className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-5"
+          className="flex-1 overflow-y-auto px-5 sm:px-7 py-5 sm:py-6 space-y-5"
         >
           {errorMsg && (
-            <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-[var(--expense-bg)] border border-[var(--expense-color)]/30 text-[var(--expense-color)] text-xs font-medium">
+            <div className="flex items-start gap-2.5 px-4 py-3 rounded-xl bg-[var(--expense-bg)] border border-[var(--expense-border)] text-[var(--expense-color)] text-xs font-medium">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{errorMsg}</span>
             </div>
           )}
 
-          {/* 1. BLOQUE PRINCIPAL DE MONTO Y MONEDA */}
-          <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="txn-amount-input"
-                className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]"
-              >
-                {isIncome
-                  ? 'Monto recibido'
-                  : isQuantityActive
-                    ? 'Precio unitario'
-                    : 'Monto del gasto'}
-              </label>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
+            {/* COLUMNA IZQUIERDA (7 cols): Monto Hero, Descripción, Categoría y Billetera */}
+            <div className="lg:col-span-7 flex flex-col gap-4">
+              {/* Tarjeta Hero de Monto y Conversión */}
+              <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] p-4 sm:p-5 flex flex-col gap-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="txn-amount-input"
+                    className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]"
+                  >
+                    {isIncome
+                      ? 'Monto del ingreso'
+                      : isQuantityActive
+                        ? 'Precio unitario'
+                        : 'Monto del gasto'}
+                  </label>
 
-              <div className="inline-flex p-0.5 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)]">
-                <button
-                  type="button"
-                  onClick={() => setCurrency('USD')}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                    currency === 'USD'
-                      ? 'bg-[var(--pink-primary)] text-white'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  {/* Selector de moneda USD / Bs */}
+                  <div
+                    role="group"
+                    aria-label="Moneda del monto"
+                    className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[var(--background)] border border-[var(--border-hairline)]"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={currency === 'USD'}
+                      onClick={() => setCurrency('USD')}
+                      className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                        currency === 'USD'
+                          ? isIncome
+                            ? 'bg-[var(--income-color)] text-white'
+                            : 'bg-[var(--pink-primary)] text-white'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      USD
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={currency === 'VES'}
+                      onClick={() => setCurrency('VES')}
+                      className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                        currency === 'VES'
+                          ? isIncome
+                            ? 'bg-[var(--income-color)] text-white'
+                            : 'bg-[var(--pink-primary)] text-white'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      Bs (VES)
+                    </button>
+                  </div>
+                </div>
+
+                {/* Caja numérica hundida de alto contraste */}
+                <div
+                  className={`flex items-center gap-2.5 rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] px-4 py-2.5 transition-colors ${
+                    isIncome
+                      ? 'focus-within:border-[var(--income-color)]'
+                      : 'focus-within:border-[var(--pink-primary)]'
                   }`}
                 >
-                  USD
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCurrency('VES')}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                    currency === 'VES'
-                      ? 'bg-[var(--pink-primary)] text-white'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  Bs (VES)
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-baseline gap-2">
-              <span
-                className={`text-2xl sm:text-3xl font-bold select-none ${
-                  isIncome ? 'text-[var(--income-color)]' : 'text-[var(--text-primary)]'
-                }`}
-              >
-                {currency === 'USD' ? '$' : 'Bs'}
-              </span>
-              <input
-                ref={amountInputRef}
-                id="txn-amount-input"
-                type="number"
-                inputMode="decimal"
-                step="0.01"
-                min="0"
-                required
-                value={amountStr}
-                onChange={(e) => setAmountStr(e.target.value)}
-                placeholder="0.00"
-                className="w-full bg-transparent text-3xl sm:text-4xl font-bold font-mono-tabular tracking-tight text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/35 focus:outline-none"
-              />
-            </div>
-
-            {/* Opción para ingresar cantidad y multiplicar por el monto (solo gastos: hoy, antes o programado) */}
-            {!isIncome && (
-              <div className="pt-2.5 border-t border-[var(--border-divider)] space-y-2.5">
-                <label
-                  htmlFor="txn-use-quantity"
-                  className="inline-flex items-center gap-2 cursor-pointer select-none"
-                >
+                  <span
+                    className={`text-2xl sm:text-3xl font-bold select-none shrink-0 ${
+                      isIncome
+                        ? 'text-[var(--income-color)]'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {currency === 'USD' ? '$' : 'Bs'}
+                  </span>
                   <input
-                    id="txn-use-quantity"
-                    type="checkbox"
-                    checked={useQuantityMultiplier}
-                    onChange={(e) => {
-                      const nextChecked = e.target.checked;
-                      setUseQuantityMultiplier(nextChecked);
-                      if (nextChecked) {
-                        const currentQty = Number(quantityStr.replace(',', '.'));
-                        if (!Number.isFinite(currentQty) || currentQty <= 0) {
-                          setQuantityStr('1');
-                        }
-                        window.setTimeout(() => {
-                          quantityInputRef.current?.focus();
-                          quantityInputRef.current?.select();
-                        }, 30);
-                      }
-                    }}
-                    className="w-4 h-4 rounded border-[var(--border-hairline)] accent-[var(--pink-primary)] cursor-pointer"
+                    ref={amountInputRef}
+                    id="txn-amount-input"
+                    data-plain-input="true"
+                    type="number"
+                    inputMode="decimal"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={amountStr}
+                    onChange={(e) => setAmountStr(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full bg-transparent border-0 p-0 text-2xl sm:text-[30px] font-semibold font-mono-tabular tracking-tight text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/35 focus:outline-none focus:ring-0"
                   />
-                  <span className="text-xs font-semibold text-[var(--text-primary)]">
-                    ¿Ingresar cantidad?
-                  </span>
-                  <span className="text-[11px] text-[var(--text-secondary)]">
-                    (multiplica por el monto)
-                  </span>
-                </label>
+                </div>
 
-                {useQuantityMultiplier && (
-                  <div className="rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] px-3 py-2.5 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
+                {/* Fila de Tasa BCV / Manual + Cantidad (en gastos) + Equivalencia */}
+                <div className="pt-3 border-t border-[var(--border-divider)] space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[var(--background)] border border-[var(--border-hairline)]">
+                        <button
+                          type="button"
+                          aria-pressed={rateSource === 'bcv'}
+                          onClick={() => setRateSource('bcv')}
+                          disabled={!lockedOfficialRate}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-mono-tabular font-semibold transition-colors whitespace-nowrap ${
+                            rateSource === 'bcv'
+                              ? 'bg-[var(--surface-hover)] text-[var(--text-primary)]'
+                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          } ${!lockedOfficialRate ? 'opacity-45 cursor-not-allowed' : ''}`}
+                        >
+                          BCV{' '}
+                          {lockedOfficialRate
+                            ? formatearTasa(lockedOfficialRate, locale)
+                            : 'N/D'}
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={rateSource === 'manual'}
+                          onClick={() => setRateSource('manual')}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                            rateSource === 'manual'
+                              ? 'bg-[var(--surface-hover)] text-[var(--text-primary)]'
+                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          Tasa manual
+                        </button>
+                      </div>
+
+                      {!isIncome && (
+                        <label
+                          htmlFor="txn-use-quantity"
+                          className="inline-flex items-center gap-1.5 cursor-pointer select-none"
+                        >
+                          <input
+                            id="txn-use-quantity"
+                            type="checkbox"
+                            checked={useQuantityMultiplier}
+                            onChange={(e) => {
+                              const nextChecked = e.target.checked;
+                              setUseQuantityMultiplier(nextChecked);
+                              if (nextChecked) {
+                                const currentQty = Number(quantityStr.replace(',', '.'));
+                                if (!Number.isFinite(currentQty) || currentQty <= 0) {
+                                  setQuantityStr('1');
+                                }
+                                window.setTimeout(() => {
+                                  quantityInputRef.current?.focus();
+                                  quantityInputRef.current?.select();
+                                }, 30);
+                              }
+                            }}
+                            className="w-4 h-4 rounded border-[var(--border-hairline)] accent-[var(--pink-primary)] cursor-pointer"
+                          />
+                          <span className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                            Cantidad
+                          </span>
+                        </label>
+                      )}
+                    </div>
+
+                    <div className="text-xs font-mono-tabular flex items-center gap-1.5">
+                      <span className="text-[var(--text-secondary)] font-sans">
+                        Equivale a
+                      </span>
+                      <span
+                        className={`font-semibold ${
+                          isIncome
+                            ? 'text-[var(--income-color)]'
+                            : 'text-[var(--pink-primary)]'
+                        }`}
+                      >
+                        {currency === 'USD'
+                          ? previewVesFromUsd > 0
+                            ? formatearMonto(previewVesFromUsd, 'VES', locale)
+                            : '—'
+                          : previewUsd > 0
+                            ? formatearMonto(previewUsd, 'USD', locale)
+                            : '—'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Caja desplegable de cantidad multiplicadora */}
+                  {!isIncome && useQuantityMultiplier && (
+                    <div className="rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] px-3 py-2 flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2">
+                        <label
+                          htmlFor="txn-quantity-input"
+                          className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]"
+                        >
+                          Cantidad
+                        </label>
+                        <div className="inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const cur = Number(quantityStr.replace(',', '.'));
+                              const nextVal =
+                                Number.isFinite(cur) && cur > 1
+                                  ? Number(Math.max(1, cur - 1).toFixed(2))
+                                  : 1;
+                              setQuantityStr(String(nextVal));
+                            }}
+                            className="px-2 py-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
+                            aria-label="Disminuir cantidad"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <input
+                            ref={quantityInputRef}
+                            id="txn-quantity-input"
+                            data-plain-input="true"
+                            type="number"
+                            inputMode="decimal"
+                            step="any"
+                            min="0.01"
+                            value={quantityStr}
+                            onChange={(e) => setQuantityStr(e.target.value)}
+                            placeholder="1"
+                            className="w-16 px-1.5 py-1 bg-transparent border-0 text-center text-sm font-bold font-mono-tabular text-[var(--text-primary)] focus:outline-none focus:ring-0"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const cur = Number(quantityStr.replace(',', '.'));
+                              const nextVal =
+                                Number.isFinite(cur) && cur > 0
+                                  ? Number((cur + 1).toFixed(2))
+                                  : 1;
+                              setQuantityStr(String(nextVal));
+                            }}
+                            className="px-2 py-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
+                            aria-label="Aumentar cantidad"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="text-right font-mono-tabular">
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          {Number.isFinite(parsedUnitAmount) &&
+                          parsedUnitAmount > 0 &&
+                          hasValidQuantity
+                            ? `${parsedQuantity} × ${formatearMonto(parsedUnitAmount, currency, locale)}`
+                            : 'Total a registrar'}
+                        </div>
+                        <div className="text-sm font-bold text-[var(--expense-color)]">
+                          Total:{' '}
+                          {hasValidAmount
+                            ? formatearMonto(parsedAmount, currency, locale)
+                            : '—'}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Entrada de tasa manual (tanto en USD como en VES) */}
+                  {rateSource === 'manual' && (
+                    <div className="flex flex-wrap items-center gap-2">
                       <label
-                        htmlFor="txn-quantity-input"
-                        className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]"
+                        htmlFor="txn-manual-rate-input"
+                        className="text-[11px] font-medium text-[var(--text-secondary)] shrink-0"
                       >
-                        Cantidad
+                        Tasa (Bs/USD):
                       </label>
-                      <div className="inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] overflow-hidden">
+                      <input
+                        id="txn-manual-rate-input"
+                        type="number"
+                        inputMode="decimal"
+                        step="0.01"
+                        min="0.01"
+                        value={manualRateStr}
+                        onChange={(e) => setManualRateStr(e.target.value)}
+                        placeholder={currency === 'USD' ? 'Ej. 600.00' : 'Ej. 385.50'}
+                        className="w-32 px-2.5 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border-hairline)] text-xs font-mono-tabular font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
+                      />
+                      {officialRateDate && lockedOfficialRate && (
                         <button
                           type="button"
-                          onClick={() => {
-                            const cur = Number(quantityStr.replace(',', '.'));
-                            const nextVal =
-                              Number.isFinite(cur) && cur > 1
-                                ? Number(Math.max(1, cur - 1).toFixed(2))
-                                : 1;
-                            setQuantityStr(String(nextVal));
-                          }}
-                          className="px-2 py-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)] transition-colors"
-                          aria-label="Disminuir cantidad"
+                          onClick={() => setManualRateStr(String(lockedOfficialRate))}
+                          className="text-[11px] font-semibold text-[var(--pink-primary)] hover:underline"
                         >
-                          <Minus className="w-3.5 h-3.5" />
+                          Usar BCV
                         </button>
-                        <input
-                          ref={quantityInputRef}
-                          id="txn-quantity-input"
-                          type="number"
-                          inputMode="decimal"
-                          step="any"
-                          min="0.01"
-                          value={quantityStr}
-                          onChange={(e) => setQuantityStr(e.target.value)}
-                          placeholder="1"
-                          className="w-16 px-1.5 py-1 bg-transparent text-center text-sm font-bold font-mono-tabular text-[var(--text-primary)] focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const cur = Number(quantityStr.replace(',', '.'));
-                            const nextVal =
-                              Number.isFinite(cur) && cur > 0
-                                ? Number((cur + 1).toFixed(2))
-                                : 1;
-                            setQuantityStr(String(nextVal));
-                          }}
-                          className="px-2 py-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)] transition-colors"
-                          aria-label="Aumentar cantidad"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      )}
+                      {currency === 'USD' && (
+                        <span className="text-[11px] text-[var(--text-secondary)]">
+                          Referencia para el registro en Bs
+                        </span>
+                      )}
                     </div>
+                  )}
 
-                    <div className="text-right font-mono-tabular">
-                      <div className="text-[11px] text-[var(--text-secondary)]">
-                        {Number.isFinite(parsedUnitAmount) &&
-                        parsedUnitAmount > 0 &&
-                        hasValidQuantity
-                          ? `${parsedQuantity} × ${formatearMonto(parsedUnitAmount, currency, locale)}`
-                          : 'Total a registrar'}
-                      </div>
-                      <div className="text-sm font-bold text-[var(--expense-color)]">
-                        Total:{' '}
-                        {hasValidAmount
-                          ? formatearMonto(parsedAmount, currency, locale)
-                          : '—'}
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Conversión y tasa de cambio inline */}
-            {currency === 'USD' ? (
-              <div className="pt-3 border-t border-[var(--border-divider)] space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="inline-flex p-0.5 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)]">
-                    <button
-                      type="button"
-                      onClick={() => setRateSource('bcv')}
-                      disabled={!lockedOfficialRate}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                        rateSource === 'bcv'
-                          ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)] shadow-xs'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      } ${!lockedOfficialRate ? 'opacity-45 cursor-not-allowed' : ''}`}
-                    >
-                      BCV {lockedOfficialRate ? formatearTasa(lockedOfficialRate, locale) : 'N/D'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRateSource('manual')}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                        rateSource === 'manual'
-                          ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)] shadow-xs'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      Tasa manual
-                    </button>
-                  </div>
-
-                  <div className="text-xs font-mono-tabular">
-                    <span className="text-[var(--text-secondary)] mr-1.5">Equivale a</span>
-                    <span className="font-bold text-[var(--text-primary)]">
-                      {previewVesFromUsd > 0
-                        ? formatearMonto(previewVesFromUsd, 'VES', locale)
-                        : '—'}
-                    </span>
-                  </div>
-                </div>
-
-                {rateSource === 'manual' && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label
-                      htmlFor="txn-manual-rate-usd"
-                      className="text-[11px] font-medium text-[var(--text-secondary)] shrink-0"
-                    >
-                      Tasa (Bs/USD):
-                    </label>
-                    <input
-                      id="txn-manual-rate-usd"
-                      type="number"
-                      inputMode="decimal"
-                      step="0.01"
-                      min="0.01"
-                      value={manualRateStr}
-                      onChange={(e) => setManualRateStr(e.target.value)}
-                      placeholder="Ej. 600.00"
-                      className="w-32 px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
+                  {/* Calculadora auxiliar USD → Bs cuando el movimiento es en VES */}
+                  {currency === 'VES' && (
+                    <UsdToVesHelper
+                      officialRate={lockedOfficialRate}
+                      defaultManualRate={defaultManualRate}
+                      currentRate={validSelectedRate}
+                      rateSource={rateSource === 'bcv' ? 'bcv' : 'manual'}
+                      locale={locale}
+                      compact
+                      onApplyVesAmount={(vesAmountStr, usedRate, src) => {
+                        setAmountStr(vesAmountStr);
+                        setRateSource(src);
+                        if (src === 'manual') {
+                          setManualRateStr(String(usedRate));
+                        }
+                      }}
+                      onRateChange={(usedRate, src) => {
+                        setRateSource(src);
+                        if (src === 'manual') {
+                          setManualRateStr(String(usedRate));
+                        }
+                      }}
                     />
-                    {officialRateDate && lockedOfficialRate && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setManualRateStr(String(lockedOfficialRate));
-                        }}
-                        className="text-[11px] font-medium text-[var(--pink-primary)] hover:underline"
-                      >
-                        Usar BCV
-                      </button>
-                    )}
-                    <span className="text-[10px] text-[var(--text-secondary)]">
-                      Referencia para el registro en Bs
-                    </span>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="pt-3 border-t border-[var(--border-divider)] space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="inline-flex p-0.5 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)]">
-                    <button
-                      type="button"
-                      onClick={() => setRateSource('bcv')}
-                      disabled={!lockedOfficialRate}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                        rateSource === 'bcv'
-                          ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)] shadow-xs'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      } ${!lockedOfficialRate ? 'opacity-45 cursor-not-allowed' : ''}`}
-                    >
-                      BCV {lockedOfficialRate ? formatearTasa(lockedOfficialRate, locale) : 'N/D'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRateSource('manual')}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                        rateSource === 'manual'
-                          ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)] shadow-xs'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      Tasa manual
-                    </button>
-                  </div>
-
-                  <div className="text-xs font-mono-tabular">
-                    <span className="text-[var(--text-secondary)] mr-1.5">Equivale a</span>
-                    <span className="font-bold text-[var(--text-primary)]">
-                      {previewUsd > 0 ? formatearMonto(previewUsd, 'USD', locale) : '$0.00'}
-                    </span>
-                  </div>
+                  )}
                 </div>
-
-                {rateSource === 'manual' && (
-                  <div className="flex items-center gap-2">
-                    <label
-                      htmlFor="txn-manual-rate"
-                      className="text-[11px] font-medium text-[var(--text-secondary)] shrink-0"
-                    >
-                      Tasa (Bs/USD):
-                    </label>
-                    <input
-                      id="txn-manual-rate"
-                      type="number"
-                      inputMode="decimal"
-                      step="0.01"
-                      min="0.01"
-                      value={manualRateStr}
-                      onChange={(e) => setManualRateStr(e.target.value)}
-                      placeholder="Ej. 385.50"
-                      className="w-32 px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
-                    />
-                    {officialRateDate && lockedOfficialRate && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setManualRateStr(String(lockedOfficialRate));
-                        }}
-                        className="text-[11px] font-medium text-[var(--pink-primary)] hover:underline"
-                      >
-                        Usar BCV
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                <UsdToVesHelper
-                  officialRate={lockedOfficialRate}
-                  defaultManualRate={defaultManualRate}
-                  currentRate={validSelectedRate}
-                  rateSource={rateSource === 'bcv' ? 'bcv' : 'manual'}
-                  locale={locale}
-                  compact
-                  onApplyVesAmount={(vesAmountStr, usedRate, src) => {
-                    setAmountStr(vesAmountStr);
-                    setRateSource(src);
-                    if (src === 'manual') {
-                      setManualRateStr(String(usedRate));
-                    }
-                  }}
-                  onRateChange={(usedRate, src) => {
-                    setRateSource(src);
-                    if (src === 'manual') {
-                      setManualRateStr(String(usedRate));
-                    }
-                  }}
-                />
               </div>
-            )}
-          </div>
 
-          {/* 2. MODO DE REGISTRO / IMPACTO EN BILLETERAS (3 OPCIONES CLARAS) */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                Estado e impacto en billeteras
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
-              <button
-                type="button"
-                onClick={() => handleSelectExecutionMode('today')}
-                className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-semibold transition-all ${
-                  executionMode === 'today'
-                    ? 'bg-[var(--surface)] text-[var(--income-color)] shadow-xs border border-[var(--border-hairline)]'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
-                }`}
-              >
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{isIncome ? 'Recibido hoy' : 'Pagado hoy'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleSelectExecutionMode('before')}
-                className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-semibold transition-all ${
-                  executionMode === 'before'
-                    ? 'bg-[var(--surface)] text-[var(--pink-primary)] shadow-xs border border-[var(--pink-primary)]/35'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
-                }`}
-              >
-                <History className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{isIncome ? 'Recibido antes' : 'Pagado antes'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleSelectExecutionMode('pending')}
-                className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-semibold transition-all ${
-                  executionMode === 'pending'
-                    ? 'bg-[var(--surface)] text-[var(--lavender-accent)] shadow-xs border border-[var(--border-hairline)]'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
-                }`}
-              >
-                <Clock className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Pendiente</span>
-              </button>
-            </div>
-
-            <div className="flex items-start gap-2 px-1 text-[11px] text-[var(--text-secondary)] leading-relaxed">
-              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[var(--text-secondary)]/80" />
-              <span>
-                {executionMode === 'before'
-                  ? 'Solo registro histórico: se guarda en tus movimientos y estadísticas sin descontar ni sumar saldo a ninguna billetera.'
-                  : executionMode === 'pending'
-                    ? 'Se guarda como programado: solo afecta tu saldo proyectado hasta que lo marques como completado.'
-                    : isSelectedCreditCard
-                      ? isIncome
-                        ? 'Se registrará como reembolso o nota de crédito en tu tarjeta, reduciendo el saldo utilizado.'
-                        : 'Se cargará al cupo utilizado de tu tarjeta de crédito (aumenta el monto por pagar).'
-                      : isIncome
-                        ? 'Se sumará de inmediato al saldo disponible de la billetera seleccionada.'
-                        : 'Se descontará de inmediato del saldo disponible de la billetera seleccionada.'}
-              </span>
-            </div>
-          </div>
-
-          {/* 3. CONCEPTO / DESCRIPCIÓN */}
-          <div className="space-y-1.5">
-            <label
-              htmlFor="txn-description-input"
-              className="text-xs font-semibold text-[var(--text-primary)]"
-            >
-              Descripción
-            </label>
-            <input
-              id="txn-description-input"
-              type="text"
-              required
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder={
-                isIncome
-                  ? 'Ej. Pago de quincena, proyecto freelance, reembolso...'
-                  : isItemizedPurchase
-                    ? 'Ej. Compra en Farmatodo, mercado semanal...'
-                    : 'Ej. Almuerzo, supermercado, internet, farmacia...'
-              }
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
-            />
-
-            {autoSuggestionInfo && (
-              <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[11px]">
-                <div className="flex items-center gap-1.5 text-[var(--text-secondary)] min-w-0 truncate">
-                  <Sparkles className="w-3.5 h-3.5 text-[var(--pink-primary)] shrink-0" />
-                  <span className="truncate">
-                    Auto-completado por historial:{' '}
-                    <strong className="font-semibold text-[var(--text-primary)]">
-                      {autoSuggestionInfo.summaryText}
-                    </strong>
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleUndoAutoSuggestion}
-                  className="shrink-0 inline-flex items-center gap-1 font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+              {/* Descripción */}
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="txn-description-input"
+                  className="text-[13px] font-semibold text-[var(--text-primary)]"
                 >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Deshacer</span>
-                </button>
-              </div>
-            )}
-          </div>
+                  Descripción
+                </label>
+                <input
+                  id="txn-description-input"
+                  type="text"
+                  required
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder={
+                    isIncome
+                      ? 'Ej. Pago de quincena, proyecto freelance, reembolso...'
+                      : isItemizedPurchase
+                        ? 'Ej. Compra en Farmatodo, mercado semanal...'
+                        : 'Ej. Almuerzo, supermercado, internet, farmacia...'
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
+                />
 
-          {/* 4. CUADRÍCULA PRINCIPAL: CATEGORÍA + BILLETERA / FECHA + HORA */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            {/* Categoría */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="txn-category-select"
-                className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]"
-              >
-                <Tag className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-                <span>Categoría</span>
-              </label>
-              <select
-                id="txn-category-select"
-                value={categoryId}
-                onChange={(e) => {
-                  userEditedCategoryRef.current = true;
-                  setCategoryId(e.target.value);
-                }}
-                required
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
-              >
-                {filteredCategories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
+                {autoSuggestionInfo && (
+                  <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[11px]">
+                    <div className="flex items-center gap-1.5 text-[var(--text-secondary)] min-w-0 truncate">
+                      <Sparkles className="w-3.5 h-3.5 text-[var(--pink-primary)] shrink-0" />
+                      <span className="truncate">
+                        Auto-completado por historial:{' '}
+                        <strong className="font-semibold text-[var(--text-primary)]">
+                          {autoSuggestionInfo.summaryText}
+                        </strong>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleUndoAutoSuggestion}
+                      className="shrink-0 inline-flex items-center gap-1 font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Deshacer</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Categoría y Billetera (2 columnas) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor="txn-category-select"
+                    className="text-[13px] font-semibold text-[var(--text-primary)]"
+                  >
+                    Categoría
+                  </label>
+                  <select
+                    id="txn-category-select"
+                    value={categoryId}
+                    onChange={(e) => {
+                      userEditedCategoryRef.current = true;
+                      setCategoryId(e.target.value);
+                    }}
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
+                  >
+                    {filteredCategories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor="txn-wallet-select"
+                    className="text-[13px] font-semibold text-[var(--text-primary)]"
+                  >
+                    Billetera / Cuenta
+                  </label>
+
+                  {executionMode === 'before' ? (
+                    <div className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface-subtle)] border border-dashed border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] flex items-center gap-2 min-h-[42px]">
+                      <History className="w-3.5 h-3.5 text-[var(--pink-primary)] shrink-0" />
+                      <span className="truncate">Sin afectar ninguna billetera</span>
+                    </div>
+                  ) : (
+                    <select
+                      id="txn-wallet-select"
+                      value={walletId}
+                      onChange={(e) => {
+                        userEditedWalletRef.current = true;
+                        setWalletId(e.target.value);
+                      }}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
+                    >
+                      <option value="">Sin billetera asignada</option>
+                      {activeWallets.map((w) => {
+                        const isCard = Boolean(
+                          w.isCreditCard || w.type === 'credit_card'
+                        );
+                        return (
+                          <option key={w.id} value={w.id}>
+                            {w.name} ({isCard ? `Crédito · ${w.currency}` : w.currency})
+                          </option>
+                        );
+                      })}
+                    </select>
+                  )}
+                </div>
+              </div>
             </div>
 
-            {/* Billetera / Cuenta */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="txn-wallet-select"
-                className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]"
-              >
-                <Wallet className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-                <span>Billetera / Cuenta</span>
-              </label>
+            {/* COLUMNA DERECHA (5 cols): Estado e Impacto, Fecha/Hora, Clasificación/Fuente y Extras */}
+            <div className="lg:col-span-5 flex flex-col gap-4">
+              {/* Tarjeta Estado e Impacto */}
+              <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] p-4 flex flex-col gap-3">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Estado e impacto
+                </span>
 
-              {executionMode === 'before' ? (
-                <div className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface-subtle)] border border-dashed border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] flex items-center gap-2 min-h-[42px]">
-                  <History className="w-3.5 h-3.5 text-[var(--pink-primary)] shrink-0" />
-                  <span className="truncate">Sin afectar ninguna billetera</span>
+                <div
+                  role="group"
+                  aria-label="Estado del movimiento"
+                  className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[var(--background)] border border-[var(--border-hairline)]"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={executionMode === 'today'}
+                    onClick={() => handleSelectExecutionMode('today')}
+                    className={`flex items-center justify-center py-1.5 px-2 rounded-full text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      executionMode === 'today'
+                        ? 'bg-[var(--income-bg)] text-[var(--income-color)] border border-[var(--income-color)]/35'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
+                    }`}
+                  >
+                    <span className="truncate">
+                      {isIncome ? 'Recibido hoy' : 'Pagado hoy'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-pressed={executionMode === 'before'}
+                    onClick={() => handleSelectExecutionMode('before')}
+                    className={`flex items-center justify-center py-1.5 px-2 rounded-full text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      executionMode === 'before'
+                        ? 'bg-[var(--pink-light)] text-[var(--pink-primary)] border border-[var(--pink-primary)]/35'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
+                    }`}
+                  >
+                    <span className="truncate">
+                      {isIncome ? 'Recibido antes' : 'Pagado antes'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-pressed={executionMode === 'pending'}
+                    onClick={() => handleSelectExecutionMode('pending')}
+                    className={`flex items-center justify-center py-1.5 px-2 rounded-full text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      executionMode === 'pending'
+                        ? 'bg-[var(--lavender-soft)] text-[var(--lavender-text)] border border-[var(--lavender-accent)]/35'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
+                    }`}
+                  >
+                    <span className="truncate">Pendiente</span>
+                  </button>
+                </div>
+
+                <p className="flex items-start gap-2 text-xs text-[var(--text-secondary)] leading-relaxed">
+                  <Info
+                    className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                      executionMode === 'today'
+                        ? 'text-[var(--income-color)]'
+                        : executionMode === 'pending'
+                          ? 'text-[var(--lavender-accent)]'
+                          : 'text-[var(--pink-primary)]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {executionMode === 'before'
+                      ? 'Se registrará en el historial sin alterar el saldo actual de tus billeteras.'
+                      : executionMode === 'pending'
+                        ? isIncome
+                          ? 'Se agregará a tu saldo proyectado como ingreso por recibir.'
+                          : 'Se agregará a tu Agenda de Pagos como compromiso pendiente.'
+                        : isSelectedCreditCard
+                          ? isIncome
+                            ? 'Se registrará como reembolso o nota de crédito en tu tarjeta, reduciendo el saldo utilizado.'
+                            : 'Se cargará al cupo utilizado de tu tarjeta de crédito (aumenta el monto por pagar).'
+                          : isIncome
+                            ? 'Se sumará de inmediato al saldo disponible de la billetera seleccionada.'
+                            : 'Se descontará de inmediato del saldo disponible de la billetera seleccionada.'}
+                  </span>
+                </p>
+              </div>
+
+              {/* Fecha y Hora (2 columnas) */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor="txn-date-input"
+                    className="text-[13px] font-semibold text-[var(--text-primary)]"
+                  >
+                    Fecha
+                  </label>
+                  <input
+                    id="txn-date-input"
+                    type="date"
+                    required
+                    value={date}
+                    onChange={(e) => applyRateForSelectedDate(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] text-[13px] font-mono-tabular text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
+                  />
+                  {dateRateHint && (
+                    <p className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                      Tasa aplicada: {dateRateHint}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor="txn-time-input"
+                    className="text-[13px] font-semibold text-[var(--text-primary)]"
+                  >
+                    Hora
+                  </label>
+                  <input
+                    id="txn-time-input"
+                    type="time"
+                    value={timeStr}
+                    onChange={(e) => setTimeStr(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] text-[13px] font-mono-tabular text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
+                  />
+                </div>
+              </div>
+
+              {/* Clasificación y Recurrencia (Gasto) / Origen y Fuente (Ingreso) en misma armonía */}
+              {!isIncome ? (
+                <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] p-4 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--text-secondary)]">
+                      Clasificación
+                    </span>
+                    <div
+                      role="group"
+                      aria-label="Clasificación del gasto"
+                      className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[var(--background)] border border-[var(--border-hairline)]"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={expenseType === 'variable'}
+                        onClick={() => {
+                          userEditedExpenseTypeRef.current = true;
+                          setExpenseType('variable');
+                        }}
+                        className={`px-3.5 py-1 rounded-full text-xs font-semibold transition-colors ${
+                          expenseType === 'variable'
+                            ? 'bg-[var(--surface-hover)] text-[var(--text-primary)]'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        Variable
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={expenseType === 'fixed'}
+                        onClick={() => {
+                          userEditedExpenseTypeRef.current = true;
+                          setExpenseType('fixed');
+                        }}
+                        className={`px-3.5 py-1 rounded-full text-xs font-semibold transition-colors ${
+                          expenseType === 'fixed'
+                            ? 'bg-[var(--surface-hover)] text-[var(--text-primary)]'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        Fijo
+                      </button>
+                    </div>
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none pt-2.5 border-t border-[var(--border-divider)] text-[13px] font-semibold text-[var(--text-primary)]">
+                    <input
+                      type="checkbox"
+                      checked={isRecurring}
+                      onChange={(e) => setIsRecurring(e.target.checked)}
+                      className="w-4 h-4 rounded border-[var(--border-hairline)] accent-[var(--pink-primary)] cursor-pointer"
+                    />
+                    <Repeat
+                      className="w-3.5 h-3.5 text-[var(--text-secondary)]"
+                      aria-hidden="true"
+                    />
+                    <span>Repetir mensualmente</span>
+                  </label>
                 </div>
               ) : (
-                <select
-                  id="txn-wallet-select"
-                  value={walletId}
-                  onChange={(e) => {
-                    userEditedWalletRef.current = true;
-                    setWalletId(e.target.value);
-                  }}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
+                <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] p-4 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="txn-source-input"
+                      className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]"
+                    >
+                      <Briefcase
+                        className="w-3.5 h-3.5 text-[var(--income-color)]"
+                        aria-hidden="true"
+                      />
+                      <span>Origen / Fuente</span>
+                    </label>
+                    <span className="text-[11px] text-[var(--text-secondary)]">
+                      Opcional
+                    </span>
+                  </div>
+
+                  <input
+                    id="txn-source-input"
+                    type="text"
+                    value={source}
+                    onChange={(e) => setSource(e.target.value)}
+                    placeholder="Ej. Empresa, cliente, venta, bono..."
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--income-color)] transition-colors"
+                  />
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {INCOME_QUICK_SOURCES.map((presetSource) => {
+                      const active =
+                        source.trim().toLowerCase() === presetSource.toLowerCase();
+                      return (
+                        <button
+                          key={presetSource}
+                          type="button"
+                          onClick={() => setSource(presetSource)}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                            active
+                              ? 'bg-[var(--income-bg)] text-[var(--income-color)] border-[var(--income-color)]/40'
+                              : 'bg-[var(--background)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {presetSource}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Panel colapsable: Comisión bancaria, método de pago y notas */}
+              <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] overflow-hidden">
+                <button
+                  type="button"
+                  aria-expanded={showAdvanced}
+                  onClick={() => setShowAdvanced((v) => !v)}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
                 >
-                  <option value="">Sin billetera asignada</option>
-                  {activeWallets.map((w) => {
-                    const isCard = Boolean(w.isCreditCard || w.type === 'credit_card');
-                    return (
-                      <option key={w.id} value={w.id}>
-                        {w.name} ({isCard ? `Crédito · ${w.currency}` : w.currency})
-                      </option>
-                    );
-                  })}
-                </select>
-              )}
-            </div>
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <ReceiptText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+                      {canApplyBankFee ? 'Comisión y notas' : 'Método de pago y notas'}
+                    </span>
+                    {!showAdvanced && advancedActiveSummary && (
+                      <span className="text-[11px] font-normal text-[var(--pink-primary)] truncate">
+                        · {advancedActiveSummary}
+                      </span>
+                    )}
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 shrink-0 transition-transform duration-150 ${
+                      showAdvanced ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
 
-            {/* Fecha */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="txn-date-input"
-                className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]"
-              >
-                <Calendar className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-                <span>Fecha</span>
-              </label>
-              <input
-                id="txn-date-input"
-                type="date"
-                required
-                value={date}
-                onChange={(e) => applyRateForSelectedDate(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-sm font-mono-tabular text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
-              />
-              {dateRateHint && (
-                <p className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-                  Tasa aplicada: {dateRateHint}
-                </p>
-              )}
-            </div>
+                {showAdvanced && (
+                  <div className="px-4 pb-4 pt-3 border-t border-[var(--border-divider)] space-y-3.5">
+                    {/* Comisión bancaria interbancaria */}
+                    {canApplyBankFee && (
+                      <div className="space-y-2.5">
+                        <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                          <Landmark className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Comisión bancaria</span>
+                        </span>
 
-            {/* Hora */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="txn-time-input"
-                className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]"
-              >
-                <Clock className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-                <span>Hora</span>
-              </label>
-              <input
-                id="txn-time-input"
-                type="time"
-                value={timeStr}
-                onChange={(e) => setTimeStr(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-sm font-mono-tabular text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
-              />
+                        <div className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[var(--background)] border border-[var(--border-hairline)]">
+                          <button
+                            type="button"
+                            aria-pressed={!isOtherBank}
+                            onClick={() => setIsOtherBank(false)}
+                            className={`py-1 px-2 rounded-full text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                              !isOtherBank
+                                ? 'bg-[var(--surface-hover)] text-[var(--text-primary)]'
+                                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            Sin comisión
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={isOtherBank && interbankType === 'pago_movil'}
+                            onClick={() => {
+                              setIsOtherBank(true);
+                              setInterbankType('pago_movil');
+                            }}
+                            className={`py-1 px-2 rounded-full text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                              isOtherBank && interbankType === 'pago_movil'
+                                ? 'bg-[var(--pink-light)] text-[var(--pink-primary)]'
+                                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            Pago Móvil
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={
+                              isOtherBank && interbankType === 'transferencia'
+                            }
+                            onClick={() => {
+                              setIsOtherBank(true);
+                              setInterbankType('transferencia');
+                            }}
+                            className={`py-1 px-2 rounded-full text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                              isOtherBank && interbankType === 'transferencia'
+                                ? 'bg-[var(--pink-light)] text-[var(--pink-primary)]'
+                                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            Transferencia
+                          </button>
+                        </div>
+
+                        {isOtherBank && (
+                          <div className="rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] p-3 space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <label
+                                htmlFor="txn-fee-input"
+                                className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]"
+                              >
+                                <Percent className="w-3 h-3" aria-hidden="true" />
+                                <span>
+                                  {interbankType === 'transferencia' &&
+                                  transferFeeMode === 'fixed_ves'
+                                    ? 'Monto fijo (Bs)'
+                                    : 'Porcentaje (%)'}
+                                </span>
+                              </label>
+                              <div className="flex items-center gap-1.5">
+                                {interbankType === 'transferencia' && (
+                                  <div className="inline-flex p-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[10px] font-semibold">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setTransferFeeMode('fixed_ves');
+                                        setFeePercentStr('54');
+                                      }}
+                                      className={`px-2 py-0.5 rounded-full ${
+                                        transferFeeMode === 'fixed_ves'
+                                          ? 'bg-[var(--surface-hover)] text-[var(--text-primary)]'
+                                          : 'text-[var(--text-secondary)]'
+                                      }`}
+                                    >
+                                      Bs fijo
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setTransferFeeMode('percent');
+                                        setFeePercentStr('1.5');
+                                      }}
+                                      className={`px-2 py-0.5 rounded-full ${
+                                        transferFeeMode === 'percent'
+                                          ? 'bg-[var(--surface-hover)] text-[var(--text-primary)]'
+                                          : 'text-[var(--text-secondary)]'
+                                      }`}
+                                    >
+                                      %
+                                    </button>
+                                  </div>
+                                )}
+                                <input
+                                  id="txn-fee-input"
+                                  type="number"
+                                  inputMode="decimal"
+                                  step="0.01"
+                                  min="0"
+                                  value={feePercentStr}
+                                  onChange={(e) => setFeePercentStr(e.target.value)}
+                                  className="w-20 px-2 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular font-semibold text-right text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
+                                />
+                              </div>
+                            </div>
+
+                            {calculatedFeeAmount > 0 && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-divider)] text-[11px] font-mono-tabular">
+                                <span className="text-[var(--text-secondary)]">
+                                  Comisión:{' '}
+                                  <strong className="text-[var(--text-primary)]">
+                                    {formatearMonto(
+                                      calculatedFeeAmount,
+                                      currency,
+                                      locale
+                                    )}
+                                  </strong>
+                                  {isMinimumFeeApplied &&
+                                  interbankType === 'pago_movil'
+                                    ? ' (mín. 14 Bs)'
+                                    : ''}
+                                </span>
+                                <span className="font-semibold text-[var(--expense-color)]">
+                                  Débito:{' '}
+                                  {formatearMonto(
+                                    totalDebitedFromWallet,
+                                    currency,
+                                    locale
+                                  )}
+                                  {currency === 'VES' && totalDebitedUsd > 0
+                                    ? ` (${formatearMonto(totalDebitedUsd, 'USD', locale)})`
+                                    : ''}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Método de pago */}
+                    <div className="flex flex-col gap-1.5">
+                      <label
+                        htmlFor="txn-payment-method"
+                        className="text-xs font-medium text-[var(--text-secondary)]"
+                      >
+                        Método de pago (opcional)
+                      </label>
+                      <input
+                        id="txn-payment-method"
+                        type="text"
+                        value={paymentMethod}
+                        onChange={(e) => setPaymentMethod(e.target.value)}
+                        placeholder={
+                          isIncome
+                            ? 'Ej. Transferencia, Zelle, Efectivo, Pago Móvil...'
+                            : 'Ej. Pago Móvil, Zelle, Efectivo, Tarjeta...'
+                        }
+                        className="w-full px-3 py-2 rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)]"
+                      />
+                    </div>
+
+                    {/* Notas opcionales */}
+                    <div className="flex flex-col gap-1.5">
+                      <label
+                        htmlFor="txn-notes-input"
+                        className="text-xs font-medium text-[var(--text-secondary)]"
+                      >
+                        Notas opcionales
+                      </label>
+                      <textarea
+                        id="txn-notes-input"
+                        rows={2}
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        placeholder="Referencia o comentario..."
+                        className="w-full px-3 py-2 rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)] resize-none"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* 5. CLASIFICACIÓN (GASTO) O FUENTE (INGRESO) */}
-          {!isIncome ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="flex items-center gap-2.5">
-                <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                  Clasificación
-                </span>
-                <div className="inline-flex p-0.5 rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      userEditedExpenseTypeRef.current = true;
-                      setExpenseType('variable');
-                    }}
-                    className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
-                      expenseType === 'variable'
-                        ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-xs'
-                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    Variable
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      userEditedExpenseTypeRef.current = true;
-                      setExpenseType('fixed');
-                    }}
-                    className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
-                      expenseType === 'fixed'
-                        ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-xs'
-                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    Fijo
-                  </button>
-                </div>
-              </div>
-
-              <label className="inline-flex items-center gap-2 cursor-pointer select-none text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
-                <input
-                  type="checkbox"
-                  checked={isRecurring}
-                  onChange={(e) => setIsRecurring(e.target.checked)}
-                  className="w-4 h-4 rounded accent-[var(--pink-primary)]"
-                />
-                <Repeat className="w-3.5 h-3.5" />
-                <span>Gasto recurrente</span>
-              </label>
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              <label
-                htmlFor="txn-source-input"
-                className="text-xs font-semibold text-[var(--text-primary)]"
-              >
-                Origen / Fuente <span className="font-normal text-[var(--text-secondary)]">(opcional)</span>
-              </label>
-              <input
-                id="txn-source-input"
-                type="text"
-                value={source}
-                onChange={(e) => setSource(e.target.value)}
-                placeholder="Ej. Empresa, cliente, venta, bono..."
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
-              />
-            </div>
-          )}
-
-          {/* 6. PANEL DE COMPRA DETALLADA (Solo si el usuario activó Desglose) */}
+          {/* PANEL DE COMPRA DETALLADA (Ancho completo cuando el usuario activó Desglose) */}
           {!isIncome && isItemizedPurchase && (
-            <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] p-4 space-y-3.5">
+            <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] p-4 sm:p-5 space-y-3.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <ShoppingBag className="w-4 h-4 text-[var(--pink-primary)]" />
@@ -1903,23 +2162,26 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     onClick={() => {
                       setUseQuantityMultiplier(false);
                       setQuantityStr('1');
-                      setAmountStr(String(Number(itemizedSubtotalWithPrices.toFixed(2))));
+                      setAmountStr(
+                        String(Number(itemizedSubtotalWithPrices.toFixed(2)))
+                      );
                     }}
-                    className="text-[11px] font-semibold text-[var(--pink-primary)] hover:underline font-mono-tabular"
+                    className="text-xs font-semibold text-[var(--pink-primary)] hover:underline font-mono-tabular"
                   >
-                    Usar suma ({formatearMonto(itemizedSubtotalWithPrices, currency, locale)})
+                    Usar suma (
+                    {formatearMonto(itemizedSubtotalWithPrices, currency, locale)})
                   </button>
                 )}
               </div>
 
               {/* Comercio / Tienda */}
-              <div className="space-y-2">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
                 <input
                   type="text"
                   value={storeName}
                   onChange={(e) => setStoreName(e.target.value)}
                   placeholder="Comercio o tienda (ej. Farmatodo, Locatel...)"
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)]"
+                  className="sm:flex-1 px-3.5 py-2 rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)]"
                 />
                 <div className="flex flex-wrap gap-1.5">
                   {QUICK_STORES.map((st) => (
@@ -1932,10 +2194,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                           setDescription(`Compra en ${st}`);
                         }
                       }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
                         storeName.toLowerCase() === st.toLowerCase()
                           ? 'bg-[var(--pink-light)] text-[var(--pink-primary)] border-[var(--pink-primary)]/40'
-                          : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:text-[var(--text-primary)]'
+                          : 'bg-[var(--background)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:text-[var(--text-primary)]'
                       }`}
                     >
                       {st}
@@ -1958,7 +2220,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       }
                     }}
                     placeholder="Nombre del producto..."
-                    className="col-span-6 px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)]"
+                    className="col-span-6 px-3 py-2 rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)]"
                   />
                   <input
                     type="number"
@@ -1969,7 +2231,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     onChange={(e) => setNewItemQtyStr(e.target.value)}
                     placeholder="Cant."
                     title="Cantidad"
-                    className="col-span-2 px-2 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular text-center text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
+                    className="col-span-2 px-2 py-2 rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] text-xs font-mono-tabular text-center text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
                   />
                   <input
                     type="number"
@@ -1986,13 +2248,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     }}
                     placeholder={currency === 'USD' ? '$ unit.' : 'Bs unit.'}
                     title="Precio unitario (opcional)"
-                    className="col-span-3 px-2.5 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)]"
+                    className="col-span-3 px-2.5 py-2 rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] text-xs font-mono-tabular text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)]"
                   />
                   <button
                     type="button"
                     onClick={handleAddPurchasedItem}
                     disabled={!newItemName.trim()}
-                    className="col-span-1 flex items-center justify-center rounded-xl bg-[var(--pink-primary)] text-white hover:bg-[var(--pink-hover)] disabled:opacity-40 transition-colors"
+                    className="col-span-1 flex items-center justify-center rounded-xl bg-[var(--pink-primary)] text-white hover:opacity-90 disabled:opacity-40 transition-opacity"
                     aria-label="Agregar producto"
                     title="Agregar producto"
                   >
@@ -2001,7 +2263,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 </div>
 
                 {quickPriceMatch && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border-hairline)] text-[11px]">
                     <span className="text-[var(--text-secondary)]">
                       Último precio registrado:{' '}
                       <strong className="font-mono-tabular text-[var(--text-primary)]">
@@ -2011,7 +2273,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                           locale
                         )}
                       </strong>
-                      {quickPriceMatch.storeName ? ` en ${quickPriceMatch.storeName}` : ''}
+                      {quickPriceMatch.storeName
+                        ? ` en ${quickPriceMatch.storeName}`
+                        : ''}
                     </span>
                     {suggestedPriceInModalCurrency != null && (
                       <button
@@ -2021,7 +2285,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                         }
                         className="font-semibold text-[var(--pink-primary)] hover:underline"
                       >
-                        Usar {formatearMonto(suggestedPriceInModalCurrency, currency, locale)}
+                        Usar{' '}
+                        {formatearMonto(
+                          suggestedPriceInModalCurrency,
+                          currency,
+                          locale
+                        )}
                       </button>
                     )}
                   </div>
@@ -2030,7 +2299,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
               {/* Lista de productos agregados */}
               {purchasedItems.length > 0 && (
-                <div className="divide-y divide-[var(--border-divider)] rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] overflow-hidden">
+                <div className="divide-y divide-[var(--border-divider)] rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] overflow-hidden">
                   {purchasedItems.map((it) => (
                     <div
                       key={it.id}
@@ -2040,7 +2309,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                         <div className="inline-flex items-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-subtle)]">
                           <button
                             type="button"
-                            onClick={() => handleUpdatePurchasedItemQuantity(it.id, -1)}
+                            onClick={() =>
+                              handleUpdatePurchasedItemQuantity(it.id, -1)
+                            }
                             className="px-1.5 py-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                             aria-label="Disminuir cantidad"
                           >
@@ -2051,7 +2322,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                           </span>
                           <button
                             type="button"
-                            onClick={() => handleUpdatePurchasedItemQuantity(it.id, 1)}
+                            onClick={() =>
+                              handleUpdatePurchasedItemQuantity(it.id, 1)
+                            }
                             className="px-1.5 py-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                             aria-label="Aumentar cantidad"
                           >
@@ -2066,7 +2339,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       <div className="flex items-center gap-2 shrink-0">
                         {it.unitPrice != null && it.unitPrice > 0 && (
                           <span className="font-mono-tabular text-[11px] text-[var(--text-secondary)]">
-                            {formatearMonto(it.unitPrice * it.quantity, currency, locale)}
+                            {formatearMonto(
+                              it.unitPrice * it.quantity,
+                              currency,
+                              locale
+                            )}
                           </span>
                         )}
                         <button
@@ -2084,220 +2361,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               )}
             </div>
           )}
-
-          {/* 7. DETALLES OPCIONALES (Comisión bancaria, método y notas) */}
-          <div className="border-t border-[var(--border-divider)] pt-3">
-            <button
-              type="button"
-              onClick={() => setShowAdvanced((v) => !v)}
-              className="w-full flex items-center justify-between gap-2 py-1 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <FileText className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {canApplyBankFee
-                    ? 'Comisión bancaria, método de pago y notas'
-                    : 'Método de pago y notas'}
-                </span>
-                {!showAdvanced && advancedActiveSummary && (
-                  <span className="text-[11px] font-normal text-[var(--pink-primary)] truncate">
-                    · {advancedActiveSummary}
-                  </span>
-                )}
-              </div>
-              {showAdvanced ? (
-                <ChevronUp className="w-4 h-4 shrink-0" />
-              ) : (
-                <ChevronDown className="w-4 h-4 shrink-0" />
-              )}
-            </button>
-
-            {showAdvanced && (
-              <div className="mt-3.5 space-y-4">
-                {/* Comisión bancaria interbancaria (solo gasto con billetera) */}
-                {canApplyBankFee && (
-                  <div className="rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] p-3.5 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-                        <Landmark className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-                        <span>Comisión bancaria</span>
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)]">
-                      <button
-                        type="button"
-                        onClick={() => setIsOtherBank(false)}
-                        className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-colors ${
-                          !isOtherBank
-                            ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)] shadow-xs'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        Sin comisión
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsOtherBank(true);
-                          setInterbankType('pago_movil');
-                        }}
-                        className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-colors ${
-                          isOtherBank && interbankType === 'pago_movil'
-                            ? 'bg-[var(--pink-light)] text-[var(--pink-primary)]'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        Pago Móvil
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsOtherBank(true);
-                          setInterbankType('transferencia');
-                        }}
-                        className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-colors ${
-                          isOtherBank && interbankType === 'transferencia'
-                            ? 'bg-[var(--pink-light)] text-[var(--pink-primary)]'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        Transferencia
-                      </button>
-                    </div>
-
-                    {isOtherBank && (
-                      <div className="space-y-2.5 pt-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <label
-                            htmlFor="txn-fee-input"
-                            className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]"
-                          >
-                            <Percent className="w-3 h-3" />
-                            <span>
-                              {interbankType === 'transferencia' && transferFeeMode === 'fixed_ves'
-                                ? 'Monto fijo de comisión (Bs)'
-                                : 'Porcentaje de comisión (%)'}
-                            </span>
-                          </label>
-                          <div className="flex items-center gap-2">
-                            {interbankType === 'transferencia' && (
-                              <div className="inline-flex p-0.5 rounded-md bg-[var(--surface)] border border-[var(--border-hairline)] text-[10px] font-semibold">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setTransferFeeMode('fixed_ves');
-                                    setFeePercentStr('54');
-                                  }}
-                                  className={`px-2 py-0.5 rounded ${
-                                    transferFeeMode === 'fixed_ves'
-                                      ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)]'
-                                      : 'text-[var(--text-secondary)]'
-                                  }`}
-                                >
-                                  Bs fijo
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setTransferFeeMode('percent');
-                                    setFeePercentStr('1.5');
-                                  }}
-                                  className={`px-2 py-0.5 rounded ${
-                                    transferFeeMode === 'percent'
-                                      ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)]'
-                                      : 'text-[var(--text-secondary)]'
-                                  }`}
-                                >
-                                  %
-                                </button>
-                              </div>
-                            )}
-                            <input
-                              id="txn-fee-input"
-                              type="number"
-                              inputMode="decimal"
-                              step="0.01"
-                              min="0"
-                              value={feePercentStr}
-                              onChange={(e) => setFeePercentStr(e.target.value)}
-                              className="w-24 px-2.5 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular font-semibold text-right text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
-                            />
-                          </div>
-                        </div>
-
-                        {calculatedFeeAmount > 0 && (
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-divider)] text-[11px] font-mono-tabular">
-                            <span className="text-[var(--text-secondary)]">
-                              Comisión:{' '}
-                              <strong className="text-[var(--text-primary)]">
-                                {formatearMonto(calculatedFeeAmount, currency, locale)}
-                              </strong>
-                              {isMinimumFeeApplied && interbankType === 'pago_movil'
-                                ? ' (mín. 14 Bs)'
-                                : ''}
-                            </span>
-                            <span className="font-semibold text-[var(--expense-color)]">
-                              Total débito: {formatearMonto(totalDebitedFromWallet, currency, locale)}
-                              {currency === 'VES' && totalDebitedUsd > 0
-                                ? ` (${formatearMonto(totalDebitedUsd, 'USD', locale)})`
-                                : ''}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Método de pago + Notas */}
-                <div className="grid grid-cols-1 gap-3">
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="txn-payment-method"
-                      className="text-xs font-semibold text-[var(--text-primary)]"
-                    >
-                      Método de pago <span className="font-normal text-[var(--text-secondary)]">(opcional)</span>
-                    </label>
-                    <input
-                      id="txn-payment-method"
-                      type="text"
-                      value={paymentMethod}
-                      onChange={(e) => setPaymentMethod(e.target.value)}
-                      placeholder="Ej. Pago Móvil, Zelle, Efectivo, Tarjeta..."
-                      className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)]"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="txn-notes-input"
-                      className="text-xs font-semibold text-[var(--text-primary)]"
-                    >
-                      Notas adicionales <span className="font-normal text-[var(--text-secondary)]">(opcional)</span>
-                    </label>
-                    <textarea
-                      id="txn-notes-input"
-                      rows={2}
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      placeholder="Detalles útiles, referencia o recordatorio..."
-                      className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)] resize-none"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
         </form>
 
-        {/* Footer fijo con resumen neto y botón de confirmación */}
-        <div className="shrink-0 px-5 sm:px-6 py-3.5 border-t border-[var(--border-hairline)] bg-[var(--surface-subtle)]/65 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {/* Footer fijo con estado/resumen neto y botones pill */}
+        <footer className="shrink-0 px-5 sm:px-7 py-4 border-t border-[var(--border-hairline)] bg-[var(--surface-subtle)]/55 flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 text-xs">
             {hasValidAmount ? (
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 <span
-                  className={`font-mono-tabular font-bold ${
+                  className={`font-mono-tabular text-sm font-bold ${
                     executionMode === 'pending'
                       ? 'text-[var(--lavender-accent)]'
                       : isIncome
@@ -2307,7 +2379,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 >
                   {isIncome ? '+' : '-'}
                   {formatearMonto(
-                    canApplyBankFee && isOtherBank ? totalDebitedFromWallet : parsedAmount,
+                    canApplyBankFee && isOtherBank
+                      ? totalDebitedFromWallet
+                      : parsedAmount,
                     currency,
                     locale
                   )}
@@ -2329,27 +2403,27 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             )}
           </div>
 
-          <div className="flex items-center justify-end gap-2 shrink-0">
+          <div className="flex items-center justify-end gap-2.5 shrink-0">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)] border border-transparent hover:border-[var(--border-hairline)] transition-colors"
+              className="px-4 py-2 rounded-full text-xs font-semibold bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
             >
               Cancelar
             </button>
             <button
               type="submit"
               form="transaction-modal-form"
-              className={`px-5 py-2.5 rounded-xl text-xs font-semibold text-white shadow-xs transition-all active:scale-[0.99] ${
+              className={`px-6 py-2 rounded-full text-xs font-semibold text-white shadow-xs transition-all active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 ${
                 isIncome
-                  ? 'bg-[var(--income-color)] hover:opacity-90'
-                  : 'bg-[var(--pink-primary)] hover:bg-[var(--pink-hover)]'
+                  ? 'bg-[var(--income-color)] hover:opacity-90 focus-visible:ring-[var(--income-color)]'
+                  : 'bg-[var(--pink-primary)] hover:opacity-90 focus-visible:ring-[var(--pink-primary)]'
               }`}
             >
               {submitLabel}
             </button>
           </div>
-        </div>
+        </footer>
       </div>
     </div>
   );

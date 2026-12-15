@@ -1,0 +1,700 @@
+<!DOCTYPE html><html lang="es"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cambios P2P (Rediseño) — Mis Finanzas</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#FFD165',
+        'on-primary': '#3F2E00',
+        'primary-container': '#EAB308',
+        'on-primary-container': '#604700',
+        'secondary': '#4AE176',
+        'on-secondary': '#003915',
+        'secondary-container': '#00B954',
+        'on-secondary-container': '#004119',
+        'tertiary': '#ADDDFF',
+        'on-tertiary': '#00344C',
+        'tertiary-container': '#60C5FF',
+        'on-tertiary-container': '#005072',
+        'error': '#FFB3AD',
+        'on-error': '#68000A',
+        'error-container': '#930013',
+        'on-error-container': '#FFDAD7',
+        'background': '#151311',
+        'on-background': '#E8E1DD',
+        'surface': '#151311',
+        'surface-dim': '#151311',
+        'surface-bright': '#3C3936',
+        'surface-container-lowest': '#100E0C',
+        'surface-container-low': '#1D1B19',
+        'surface-container': '#211F1D',
+        'surface-container-high': '#2C2927',
+        'surface-container-highest': '#373432',
+        'on-surface': '#E8E1DD',
+        'surface-variant': '#4F4633',
+        'on-surface-variant': '#D3C5AC',
+        'outline': '#9B8F79',
+        'outline-variant': '#4F4633',
+        'inverse-surface': '#E8E1DD',
+        'inverse-on-surface': '#33302D',
+        'inverse-primary': '#785A00',
+        'shadow': '#000000',
+        'scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'card-pad': '28px',
+        'section': '40px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Wix Madefor Display"', 'sans-serif'],
+        'headline': ['"Wix Madefor Display"', 'sans-serif'],
+        'title': ['"Instrument Sans"', 'sans-serif'],
+        'body': ['"Instrument Sans"', 'sans-serif'],
+        'label': ['"Instrument Sans"', 'sans-serif'],
+        'mono': ['"Red Hat Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['44px', { lineHeight: '50px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.015em', fontWeight: '600' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.02em', fontWeight: '500' }],
+        'mono-lg': ['28px', { lineHeight: '34px', fontWeight: '600' }],
+        'mono-md': ['16px', { lineHeight: '22px', fontWeight: '500' }],
+        'mono-sm': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&amp;family=Red+Hat+Mono:wght@500;600&amp;family=Wix+Madefor+Display:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-[1024px] flex flex-col bg-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Sticky Slim Top Navigation Bar (Shell Parity) -->
+    <header class="sticky top-0 z-30 bg-surface-container-lowest border-b border-outline-variant">
+      <div class="max-w-[1360px] mx-auto px-page-margin h-16 flex items-center justify-between gap-gutter-md">
+
+        <!-- Brand & Primary Nav -->
+        <div class="flex items-center gap-gutter-lg">
+          <a href="#dashboard" class="flex items-center gap-gutter-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded">
+            <span class="w-9 h-9 rounded-md bg-primary text-on-primary flex items-center justify-center">
+              <span class="material-symbols-outlined text-title-lg" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">account_balance_wallet</span>
+            </span>
+            <div class="flex flex-col">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface leading-tight">Mis Finanzas</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant leading-tight">Base USD</span>
+            </div>
+          </a>
+
+          <nav aria-label="Navegación principal" class="hidden lg:flex items-center gap-gutter-xs">
+            <a href="#dashboard" class="px-gutter-md py-gutter-sm rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-state-change ease-state-change">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Dashboard</span>
+            </a>
+            <a href="#movimientos" class="px-gutter-md py-gutter-sm rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-state-change ease-state-change">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Movimientos</span>
+            </a>
+            <a href="#billeteras" aria-current="page" class="px-gutter-md py-gutter-sm rounded-full bg-surface-container-high text-primary transition-colors duration-state-change ease-state-change">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Billeteras</span>
+            </a>
+            <a href="#agenda" class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-state-change ease-state-change">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Agenda y Cuotas</span>
+              <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" role="status" class="inline-flex items-center justify-center min-w-6 h-5 px-gutter-xs rounded-full bg-surface-container-highest text-on-surface">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm tabular-nums">3</span>
+              </span>
+            </a>
+
+            <!-- Secondary Modules Menu -->
+            <div class="relative">
+              <button id="more-nav-btn" type="button" aria-expanded="false" aria-controls="more-nav-menu" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg">Más</span>
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">expand_more</span>
+              </button>
+
+              <div id="more-nav-menu" hidden class="absolute left-0 mt-gutter-sm w-60 bg-surface-container-high border border-outline-variant rounded-xl p-gutter-sm z-40 flex flex-col gap-gutter-xs">
+                <a href="#presupuesto" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-on-surface hover:bg-surface-bright transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">pie_chart</span>
+                  <span data-design-text-token="body-md" class="font-body text-body-md">Presupuesto mensual</span>
+                </a>
+                <a href="#ahorros" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-on-surface hover:bg-surface-bright transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">savings</span>
+                  <span data-design-text-token="body-md" class="font-body text-body-md">Ahorros, metas y deseos</span>
+                </a>
+                <a href="#hogar" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-on-surface hover:bg-surface-bright transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">home</span>
+                  <span data-design-text-token="body-md" class="font-body text-body-md">Hogar y pareja</span>
+                </a>
+                <a href="#reportes" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-on-surface hover:bg-surface-bright transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">bar_chart</span>
+                  <span data-design-text-token="body-md" class="font-body text-body-md">Estadísticas, PDF y logros</span>
+                </a>
+                <div class="my-gutter-xs border-t border-outline-variant"></div>
+                <a href="#configuracion" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-bright transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-title-md" aria-hidden="true">settings</span>
+                  <span data-design-text-token="body-md" class="font-body text-body-md">Configuración y respaldo</span>
+                </a>
+              </div>
+            </div>
+          </nav>
+        </div>
+
+        <!-- Right Action Dock -->
+        <div class="flex items-center gap-gutter-sm">
+          <div class="flex items-center gap-gutter-xs pl-gutter-md pr-gutter-xs py-gutter-xs rounded-full bg-surface-container border border-outline-variant">
+            <span data-component-id="badge-dot" data-component-type="badge" data-component-variant="dot" role="status" aria-label="Tasa BCV sincronizada" class="inline-block w-2 h-2 rounded-full bg-secondary"></span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">BCV</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface tabular-nums">48,65 Bs</span>
+            <button id="calc-toggle-btn" type="button" aria-label="Abrir calculadora rápida dólar a bolívar" aria-expanded="false" aria-controls="bcv-calc-modal" class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-surface-container-high text-primary hover:bg-surface-bright transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">calculate</span>
+            </button>
+          </div>
+
+          <button id="privacy-toggle-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Ocultar o mostrar saldos" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-surface-container-high text-on-surface-variant hover:text-on-surface hover:bg-surface-bright transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span id="privacy-icon" class="material-symbols-outlined text-title-lg" aria-hidden="true">visibility</span>
+          </button>
+
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-full bg-primary text-on-primary hover:bg-primary-container transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">add</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Nuevo movimiento</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 max-w-[1360px] w-full mx-auto px-page-margin py-section flex flex-col gap-gutter-lg">
+
+      <!-- Page Header + Segmented View Switcher (P2P Tab Active) -->
+      <section class="flex flex-wrap items-end justify-between gap-gutter-md">
+        <div class="flex flex-col gap-gutter-sm">
+          <div role="tablist" aria-label="Vistas de Billeteras y P2P" class="inline-flex items-center gap-gutter-xs p-gutter-xs bg-surface-container rounded-full border border-outline-variant w-fit">
+            <button role="tab" id="tab-billeteras" aria-selected="false" tabindex="-1" class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-full text-on-surface-variant hover:text-on-surface transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">account_balance</span>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Mis Billeteras</span>
+            </button>
+            <button role="tab" id="tab-p2p" aria-selected="true" tabindex="0" class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-full bg-primary text-on-primary transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">currency_exchange</span>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Cambios P2P y Por Cobrar</span>
+            </button>
+          </div>
+
+          <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface text-balance">
+            Cambios P2P: Por Cobrar y Por Entregar
+          </h1>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant text-pretty">
+            Control de divisas en tránsito por contacto, liquidaciones en Saldo Real y entregas pendientes.
+          </p>
+        </div>
+
+        <!-- P2P Contextual Actions -->
+        <div class="flex flex-wrap items-center gap-gutter-sm">
+          <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-surface-container-high text-on-surface border border-outline-variant hover:bg-surface-bright transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">group</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Contactos (8)</span>
+          </button>
+          <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-primary text-on-primary hover:bg-primary-container transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">add</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Nueva operación P2P</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 1. Editorial Hero Bento (7 cols Net P2P Position / 5 cols Closed & BCV Summary) -->
+      <section class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch">
+
+        <!-- Left (7 cols): Net P2P Position & Proportional Flow Bar -->
+        <article class="lg:col-span-7 bg-surface-container-low border border-outline-variant rounded-xl p-card-pad flex flex-col justify-between gap-gutter-md">
+          <div class="flex flex-wrap items-start justify-between gap-gutter-md">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Balance neto P2P en tránsito</span>
+              <div class="flex flex-wrap items-baseline gap-gutter-md">
+                <p data-balance-mask data-design-text-token="headline-lg" class="font-headline text-headline-lg text-secondary tabular-nums">+$185.00 USD</p>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm px-gutter-sm py-gutter-xs rounded-full bg-secondary-container text-on-secondary-container">A tu favor</span>
+              </div>
+            </div>
+
+            <div class="bg-surface-container border border-outline-variant rounded-xl px-gutter-md py-gutter-sm flex flex-col items-end">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Operaciones activas</span>
+              <span data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface tabular-nums">6 ops · 4 contactos</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-error">1 fecha vencida</span>
+            </div>
+          </div>
+
+          <!-- Proportional Flow Bar (Por Cobrar vs Por Entregar) -->
+          <div class="flex flex-col gap-gutter-sm">
+            <div class="w-full h-3 rounded-full bg-surface-container-highest overflow-hidden flex gap-gutter-xs">
+              <div class="h-full bg-secondary rounded-l-full" style="width: 82%;" title="Me deben: $235.00 USD"></div>
+              <div class="h-full bg-primary rounded-r-full" style="width: 18%;" title="Yo debo entregar: $50.00 USD"></div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="w-2.5 h-2.5 rounded-full bg-secondary shrink-0"></span>
+                <div class="flex flex-col">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Me deben (Por cobrar · 5 ops)</span>
+                  <span data-balance-mask data-design-text-token="mono-md" class="font-mono text-mono-md text-secondary tabular-nums">$235.00 USD</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-gutter-sm">
+                <span class="w-2.5 h-2.5 rounded-full bg-primary shrink-0"></span>
+                <div class="flex flex-col">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Yo debo entregar (1 op)</span>
+                  <span data-balance-mask data-design-text-token="mono-md" class="font-mono text-mono-md text-primary tabular-nums">$50.00 USD</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Right (5 cols): Liquidado & Tasa BCV Reference -->
+        <article class="lg:col-span-5 bg-surface-container border border-outline-variant rounded-xl p-card-pad flex flex-col justify-between gap-gutter-md">
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="w-9 h-9 rounded-md bg-surface-container-highest text-secondary flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">task_alt</span>
+              </span>
+              <div class="flex flex-col">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Total Liquidado (Cerrado)</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">6 operaciones completadas en Saldo Real</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex items-baseline justify-between gap-gutter-sm">
+            <p data-balance-mask data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface tabular-nums">$233.50 USD</p>
+            <span data-balance-mask data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">≈ 11.359,78 Bs</span>
+          </div>
+
+          <div class="flex items-center justify-between pt-gutter-sm border-t border-outline-variant">
+            <div class="flex flex-col">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Tasa BCV de referencia</span>
+              <span data-design-text-token="mono-md" class="font-mono text-mono-md text-primary tabular-nums">1 USD = 48,65 Bs</span>
+            </div>
+            <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-surface-container-high border border-outline-variant text-on-surface hover:bg-surface-bright">
+              <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">calculate</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">Simular cambio</span>
+            </button>
+          </div>
+        </article>
+      </section>
+
+      <!-- 2. Unified Filter & Search Dock -->
+      <section class="bg-surface-container-low border border-outline-variant rounded-xl p-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex flex-wrap items-center gap-gutter-sm">
+          <!-- Status Filter -->
+          <div role="group" aria-label="Filtrar por estado" class="inline-flex items-center gap-gutter-xs p-gutter-xs rounded-full bg-surface-container border border-outline-variant">
+            <button type="button" data-p2p-status="pendientes" aria-pressed="true" class="p2p-status-btn px-gutter-md py-gutter-xs rounded-full bg-primary text-on-primary transition-colors duration-state-change">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">Pendientes</span>
+            </button>
+            <button type="button" data-p2p-status="liquidadas" aria-pressed="false" class="p2p-status-btn px-gutter-md py-gutter-xs rounded-full text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">Liquidadas</span>
+            </button>
+            <button type="button" data-p2p-status="todas" aria-pressed="false" class="p2p-status-btn px-gutter-md py-gutter-xs rounded-full text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">Todas</span>
+            </button>
+          </div>
+
+          <!-- Direction Filter -->
+          <div role="group" aria-label="Filtrar por sentido" class="inline-flex items-center gap-gutter-xs p-gutter-xs rounded-full bg-surface-container border border-outline-variant">
+            <button type="button" data-p2p-dir="todos" aria-pressed="true" class="p2p-dir-btn px-gutter-md py-gutter-xs rounded-full bg-surface-container-high text-on-surface transition-colors duration-state-change">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">Ambos sentidos</span>
+            </button>
+            <button type="button" data-p2p-dir="cobrar" aria-pressed="false" class="p2p-dir-btn px-gutter-md py-gutter-xs rounded-full text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">Me deben (5)</span>
+            </button>
+            <button type="button" data-p2p-dir="entregar" aria-pressed="false" class="p2p-dir-btn px-gutter-md py-gutter-xs rounded-full text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">Yo debo (1)</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Search Input -->
+        <div class="relative min-w-[240px] flex-1 max-w-xs">
+          <span class="material-symbols-outlined text-title-md text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+          <input type="search" aria-label="Buscar persona o concepto" placeholder="Buscar persona o concepto..." class="w-full pl-9 pr-gutter-md py-gutter-xs rounded-full bg-surface-container border border-outline-variant text-on-surface placeholder:text-on-surface-variant font-body text-body-md focus:ring-primary focus:border-primary">
+        </div>
+      </section>
+
+      <!-- 3. Master-Detail Contact Ledger (4 cols Contacts / 8 cols Selected Contact Operations) -->
+      <section class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+
+        <!-- Left (4 cols): Contact Selector List -->
+        <aside class="lg:col-span-4 bg-surface-container-low border border-outline-variant rounded-xl p-gutter-md flex flex-col gap-gutter-sm">
+          <div class="flex items-center justify-between px-gutter-xs">
+            <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Contrapartes (4)</h2>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Selecciona una</span>
+          </div>
+
+          <div class="flex flex-col gap-gutter-xs">
+            <button type="button" data-contact="angely" aria-pressed="true" class="contact-item w-full text-left p-gutter-sm rounded-xl bg-surface-container-high border border-primary flex items-center justify-between gap-gutter-sm transition-colors duration-state-change">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="w-9 h-9 rounded-full bg-error-container text-on-error-container flex items-center justify-center font-label text-label-lg shrink-0">AN</span>
+                <div class="flex flex-col">
+                  <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">ANGELY</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-error">3 ops · Fecha vencida</span>
+                </div>
+              </div>
+              <div class="flex flex-col items-end">
+                <span data-balance-mask data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary tabular-nums">+$125.00</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Por cobrar</span>
+              </div>
+            </button>
+
+            <button type="button" data-contact="antony" aria-pressed="false" class="contact-item w-full text-left p-gutter-sm rounded-xl bg-surface-container border border-outline-variant hover:bg-surface-container-high flex items-center justify-between gap-gutter-sm transition-colors duration-state-change">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="w-9 h-9 rounded-full bg-surface-container-highest text-on-surface flex items-center justify-center font-label text-label-lg shrink-0">AT</span>
+                <div class="flex flex-col">
+                  <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">ANTONY</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">1 op · 12 dic</span>
+                </div>
+              </div>
+              <div class="flex flex-col items-end">
+                <span data-balance-mask data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary tabular-nums">+$80.00</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Por cobrar</span>
+              </div>
+            </button>
+
+            <button type="button" data-contact="carlos" aria-pressed="false" class="contact-item w-full text-left p-gutter-sm rounded-xl bg-surface-container border border-outline-variant hover:bg-surface-container-high flex items-center justify-between gap-gutter-sm transition-colors duration-state-change">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="w-9 h-9 rounded-full bg-surface-container-highest text-on-surface flex items-center justify-center font-label text-label-lg shrink-0">CR</span>
+                <div class="flex flex-col">
+                  <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">CARLOS</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">1 op · 08 dic</span>
+                </div>
+              </div>
+              <div class="flex flex-col items-end">
+                <span data-balance-mask data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary tabular-nums">+$30.00</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Por cobrar</span>
+              </div>
+            </button>
+
+            <button type="button" data-contact="maria" aria-pressed="false" class="contact-item w-full text-left p-gutter-sm rounded-xl bg-surface-container border border-outline-variant hover:bg-surface-container-high flex items-center justify-between gap-gutter-sm transition-colors duration-state-change">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="w-9 h-9 rounded-full bg-surface-container-highest text-primary flex items-center justify-center font-label text-label-lg shrink-0">MR</span>
+                <div class="flex flex-col">
+                  <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">MARÍA</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">1 op · 14 dic</span>
+                </div>
+              </div>
+              <div class="flex flex-col items-end">
+                <span data-balance-mask data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary tabular-nums">-$50.00</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-primary">Por entregar</span>
+              </div>
+            </button>
+          </div>
+        </aside>
+
+        <!-- Right (8 cols): Selected Contact Operations Detail -->
+        <article class="lg:col-span-8 bg-surface-container-low border border-outline-variant rounded-xl p-card-pad flex flex-col gap-gutter-md">
+          <header class="flex flex-wrap items-center justify-between gap-gutter-md pb-gutter-md border-b border-outline-variant">
+            <div class="flex items-center gap-gutter-md">
+              <span class="w-11 h-11 rounded-full bg-error-container text-on-error-container flex items-center justify-center font-title text-title-md shrink-0">AN</span>
+              <div class="flex flex-col">
+                <div class="flex items-center gap-gutter-sm">
+                  <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">ANGELY</h2>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm px-gutter-sm py-gutter-xs rounded-full bg-error-container text-on-error-container">Fecha vencida</span>
+                </div>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">3 operaciones en tránsito · Último movimiento: 12 dic 2026</span>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-gutter-md">
+              <div class="flex flex-col items-end">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-secondary">Te debe (Por cobrar)</span>
+                <span data-balance-mask data-design-text-token="headline-md" class="font-headline text-headline-md text-secondary tabular-nums">$125.00 USD</span>
+              </div>
+              <button type="button" class="px-gutter-md py-gutter-xs rounded-full bg-primary text-on-primary hover:bg-primary-container">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg">+ Nueva</span>
+              </button>
+            </div>
+          </header>
+
+          <!-- Clean 2-Step Operation Cards (Zero Badge Clutter) -->
+          <div class="flex flex-col gap-gutter-md">
+
+            <!-- Operation 1 -->
+            <div class="bg-surface-container border border-outline-variant rounded-xl p-gutter-md flex flex-col gap-gutter-md">
+              <div class="flex flex-wrap items-start justify-between gap-gutter-sm">
+                <div class="flex flex-col gap-gutter-xs">
+                  <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Compra de divisas (dos de 20 y 30)</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">12 dic 2026 · Cobro estimado: 31 dic · Nota: Pasar a cuenta de efectivo mamá</span>
+                </div>
+                <div class="flex items-center gap-gutter-xs">
+                  <button type="button" class="liquidate-btn px-gutter-md py-gutter-xs rounded-full bg-secondary-container text-on-secondary-container hover:opacity-90 transition-opacity">
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm">Liquidar y recibir</span>
+                  </button>
+                  <button type="button" class="px-gutter-md py-gutter-xs rounded-full bg-surface-container-high border border-outline-variant text-on-surface-variant hover:text-on-surface">
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm">Editar</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 2-Step Visual Flow Strip -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm bg-surface-container-lowest rounded-xl p-gutter-sm border border-outline-variant">
+                <div class="flex flex-col gap-gutter-xs px-gutter-sm py-gutter-xs">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Entregado / Pago previo</span>
+                  <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface">Pago previo</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Sin descuento en tu balance</span>
+                </div>
+                <div class="flex flex-col gap-gutter-xs px-gutter-sm py-gutter-xs sm:border-l sm:border-outline-variant">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-secondary">Por recibir (Proyectado)</span>
+                  <span data-balance-mask data-design-text-token="mono-md" class="font-mono text-mono-md text-secondary tabular-nums">+$50.00 USD</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Destino: Efectivo USD ($)</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Operation 2 -->
+            <div class="bg-surface-container border border-outline-variant rounded-xl p-gutter-md flex flex-col gap-gutter-md">
+              <div class="flex flex-wrap items-start justify-between gap-gutter-sm">
+                <div class="flex flex-col gap-gutter-xs">
+                  <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Pagué su cuota de $60, ella me dará cash</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">20 oct 2026 · Cobro estimado: 01 dic 2026 (Vencida) · Tasa pactada: 48,65 Bs/$</span>
+                </div>
+                <div class="flex items-center gap-gutter-xs">
+                  <button type="button" class="liquidate-btn px-gutter-md py-gutter-xs rounded-full bg-secondary-container text-on-secondary-container hover:opacity-90 transition-opacity">
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm">Liquidar y recibir</span>
+                  </button>
+                  <button type="button" class="px-gutter-md py-gutter-xs rounded-full bg-surface-container-high border border-outline-variant text-on-surface-variant hover:text-on-surface">
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm">Editar</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm bg-surface-container-lowest rounded-xl p-gutter-sm border border-outline-variant">
+                <div class="flex flex-col gap-gutter-xs px-gutter-sm py-gutter-xs">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Ya pagado previamente</span>
+                  <span data-balance-mask data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface tabular-nums">2.432,50 Bs</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Sin descuento en tu balance</span>
+                </div>
+                <div class="flex flex-col gap-gutter-xs px-gutter-sm py-gutter-xs sm:border-l sm:border-outline-variant">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-secondary">Por recibir (Proyectado)</span>
+                  <span data-balance-mask data-design-text-token="mono-md" class="font-mono text-mono-md text-secondary tabular-nums">+$50.00 USD</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Destino: Efectivo USD ($)</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Operation 3 -->
+            <div class="bg-surface-container border border-outline-variant rounded-xl p-gutter-md flex flex-col gap-gutter-md">
+              <div class="flex flex-wrap items-start justify-between gap-gutter-sm">
+                <div class="flex flex-col gap-gutter-xs">
+                  <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Transfiero Bs hoy, me devuelve cash luego</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">20 oct 2026 · Cobro estimado: 01 nov 2026 · Tasa pactada: 48,65 Bs/$</span>
+                </div>
+                <div class="flex items-center gap-gutter-xs">
+                  <button type="button" class="liquidate-btn px-gutter-md py-gutter-xs rounded-full bg-secondary-container text-on-secondary-container hover:opacity-90 transition-opacity">
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm">Liquidar y recibir</span>
+                  </button>
+                  <button type="button" class="px-gutter-md py-gutter-xs rounded-full bg-surface-container-high border border-outline-variant text-on-surface-variant hover:text-on-surface">
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm">Editar</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm bg-surface-container-lowest rounded-xl p-gutter-sm border border-outline-variant">
+                <div class="flex flex-col gap-gutter-xs px-gutter-sm py-gutter-xs">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Ya pagado previamente</span>
+                  <span data-balance-mask data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface tabular-nums">1.216,25 Bs</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Sin descuento en tu balance</span>
+                </div>
+                <div class="flex flex-col gap-gutter-xs px-gutter-sm py-gutter-xs sm:border-l sm:border-outline-variant">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-secondary">Por recibir (Proyectado)</span>
+                  <span data-balance-mask data-design-text-token="mono-md" class="font-mono text-mono-md text-secondary tabular-nums">+$25.00 USD</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Destino: Efectivo USD ($)</span>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </article>
+      </section>
+
+    </main>
+
+    <!-- Quick BCV Calculator Popover -->
+    <div id="bcv-calc-modal" hidden role="dialog" aria-label="Calculadora rápida dólar a bolívar" class="fixed top-20 right-page-margin z-40 w-80 bg-surface-container-high border border-outline-variant rounded-xl p-card-pad flex flex-col gap-gutter-md">
+      <div class="flex items-center justify-between">
+        <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Calculadora $ ⇄ Bs</span>
+        <button id="calc-close-btn" type="button" aria-label="Cerrar calculadora" class="text-on-surface-variant hover:text-on-surface">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">close</span>
+        </button>
+      </div>
+      <div class="flex flex-col gap-gutter-sm">
+        <label for="usd-input" data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Monto en USD ($)</label>
+        <input id="usd-input" type="number" value="100" step="0.01" class="w-full rounded bg-surface-container-lowest border border-outline-variant text-on-surface font-mono text-mono-md px-gutter-md py-gutter-sm focus:ring-primary focus:border-primary">
+        <div class="flex items-center justify-between pt-gutter-xs">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Equivalente BCV (48,65)</span>
+          <span id="bs-output" data-design-text-token="mono-md" class="font-mono text-mono-md text-primary tabular-nums">Bs. 4.865,00</span>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    (function () {
+      const moreBtn = document.getElementById('more-nav-btn');
+      const moreMenu = document.getElementById('more-nav-menu');
+      if (moreBtn && moreMenu) {
+        moreBtn.addEventListener('click', function () {
+          const open = moreBtn.getAttribute('aria-expanded') === 'true';
+          moreBtn.setAttribute('aria-expanded', String(!open));
+          moreMenu.hidden = open;
+        });
+      }
+
+      const privBtn = document.getElementById('privacy-toggle-btn');
+      const privIcon = document.getElementById('privacy-icon');
+      let masked = false;
+      if (privBtn) {
+        privBtn.addEventListener('click', function () {
+          masked = !masked;
+          document.querySelectorAll('[data-balance-mask]').forEach(function (el) {
+            if (masked) {
+              el.dataset.original = el.innerHTML;
+              el.textContent = '••••••';
+            } else if (el.dataset.original) {
+              el.innerHTML = el.dataset.original;
+            }
+          });
+          if (privIcon) privIcon.textContent = masked ? 'visibility_off' : 'visibility';
+        });
+      }
+
+      const calcBtn = document.getElementById('calc-toggle-btn');
+      const calcModal = document.getElementById('bcv-calc-modal');
+      const calcClose = document.getElementById('calc-close-btn');
+      const usdInput = document.getElementById('usd-input');
+      const bsOutput = document.getElementById('bs-output');
+      if (calcBtn && calcModal) {
+        calcBtn.addEventListener('click', function () {
+          const open = !calcModal.hidden;
+          calcModal.hidden = open;
+          calcBtn.setAttribute('aria-expanded', String(!open));
+        });
+      }
+      if (calcClose && calcModal) {
+        calcClose.addEventListener('click', function () {
+          calcModal.hidden = true;
+          if (calcBtn) calcBtn.setAttribute('aria-expanded', 'false');
+        });
+      }
+      if (usdInput && bsOutput) {
+        usdInput.addEventListener('input', function () {
+          const val = parseFloat(usdInput.value) || 0;
+          const bs = (val * 48.65).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          bsOutput.textContent = 'Bs. ' + bs;
+        });
+      }
+
+      // Status & Direction Filter Pills
+      document.querySelectorAll('.p2p-status-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          document.querySelectorAll('.p2p-status-btn').forEach(function (b) {
+            const active = b === btn;
+            b.setAttribute('aria-pressed', String(active));
+            b.classList.toggle('bg-primary', active);
+            b.classList.toggle('text-on-primary', active);
+            b.classList.toggle('text-on-surface-variant', !active);
+          });
+        });
+      });
+
+      document.querySelectorAll('.p2p-dir-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          document.querySelectorAll('.p2p-dir-btn').forEach(function (b) {
+            const active = b === btn;
+            b.setAttribute('aria-pressed', String(active));
+            b.classList.toggle('bg-surface-container-high', active);
+            b.classList.toggle('text-on-surface', active);
+            b.classList.toggle('text-on-surface-variant', !active);
+          });
+        });
+      });
+
+      // Contact Item Selection
+      document.querySelectorAll('.contact-item').forEach(function (item) {
+        item.addEventListener('click', function () {
+          document.querySelectorAll('.contact-item').forEach(function (c) {
+            const selected = c === item;
+            c.setAttribute('aria-pressed', String(selected));
+            c.classList.toggle('bg-surface-container-high', selected);
+            c.classList.toggle('border-primary', selected);
+            c.classList.toggle('bg-surface-container', !selected);
+            c.classList.toggle('border-outline-variant', !selected);
+          });
+        });
+      });
+
+      // P2P Liquidate Feedback
+      document.querySelectorAll('.liquidate-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const label = btn.querySelector('[data-design-text-token]');
+          if (label) label.textContent = 'Liquidado';
+          btn.disabled = true;
+          btn.classList.remove('bg-secondary-container', 'text-on-secondary-container', 'hover:opacity-90');
+          btn.classList.add('bg-surface-container-highest', 'text-secondary', 'cursor-default');
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>
