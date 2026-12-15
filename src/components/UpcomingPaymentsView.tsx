@@ -1,26 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowRight,
   Calendar,
   CalendarClock,
   CheckCircle2,
   CheckSquare,
-  Clock,
+  ChevronLeft,
+  ChevronRight,
   CreditCard,
-  DollarSign,
   FileDown,
-  Filter,
-  HandCoins,
-  Layers,
   ListChecks,
-  Repeat,
+  Plus,
   Search,
   ShoppingBag,
-  Smartphone,
-  Sparkles,
   Square,
-  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -119,6 +112,7 @@ interface UpcomingPaymentsViewProps {
   onPayPendingTransaction: (txn: Transaction) => void;
   onNavigate: (section: NavigationSection) => void;
   showToast: (msg: string, type?: 'success' | 'info' | 'error') => void;
+  onNewCommitment?: () => void;
 }
 
 function diffDaysFromToday(dueDateStr: string, todayStr: string): number {
@@ -171,6 +165,7 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
   onPayPendingTransaction,
   onNavigate,
   showToast,
+  onNewCommitment,
 }) => {
   const todayStr = useMemo(() => obtenerFechaLocalIso(), []);
   const currentMonthKey = todayStr.slice(0, 7);
@@ -201,6 +196,10 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
     'chronological' | 'grouped' | 'calendar'
   >('chronological');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState<string | null>(
+    null
+  );
+  const [miniCalMonthOffset, setMiniCalMonthOffset] = useState<number>(0);
 
   // Modo opcional de selección manual (desactivado por defecto)
   const [selectionMode, setSelectionMode] = useState<boolean>(false);
@@ -379,8 +378,8 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
         id: `pendtxn_${txn.id}`,
         sourceType: 'pending_expense',
         sourceBadgeLabel: linkedMarket
-          ? '🛒 Lista de Mercado Abierta'
-          : '🧾 Gasto Pendiente',
+          ? 'Lista de Mercado Abierta'
+          : 'Gasto Pendiente',
         title: linkedMarket ? linkedMarket.nombre : txn.description,
         subtitle: linkedMarket
           ? `Presupuesto estimado de mercado (${linkedMarket.items.length} artículos)`
@@ -415,7 +414,7 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
       items.push({
         id: `debt_${debt.id}`,
         sourceType: 'debt_payable',
-        sourceBadgeLabel: '🤝 Deuda por Pagar',
+        sourceBadgeLabel: 'Deuda por Pagar',
         title: `${debt.creditor} — ${debt.description}`,
         subtitle: debt.dueDate
           ? `Vencimiento acordado: ${debt.dueDate}`
@@ -444,7 +443,7 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
       items.push({
         id: `p2p_${op.id}`,
         sourceType: 'debt_payable',
-        sourceBadgeLabel: '🔄 Compromiso P2P por Entregar',
+        sourceBadgeLabel: 'Compromiso P2P por Entregar',
         title: `Entregar a ${op.contactName}${op.concept ? ` · ${op.concept}` : ''}`,
         subtitle: `Pactado el ${op.operationDate} · Entregar ${op.deliveredCurrency} ${op.deliveredAmount.toFixed(2)}`,
         dueDate: effectiveDueDate,
@@ -616,21 +615,26 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
       if (sourceFilter !== 'all' && item.sourceType !== sourceFilter) {
         return false;
       }
-      if (horizonFilter === 'overdue_today' && item.daysUntilDue > 0) {
+      if (selectedCalendarDate && item.dueDate !== selectedCalendarDate) {
         return false;
       }
-      if (horizonFilter === 'next_7' && item.daysUntilDue > 7) {
-        return false;
-      }
-      if (horizonFilter === 'next_15' && item.daysUntilDue > 15) {
-        return false;
-      }
-      if (
-        horizonFilter === 'this_month' &&
-        !item.dueDate.startsWith(currentMonthKey) &&
-        item.daysUntilDue > 0
-      ) {
-        return false;
+      if (!selectedCalendarDate) {
+        if (horizonFilter === 'overdue_today' && item.daysUntilDue > 0) {
+          return false;
+        }
+        if (horizonFilter === 'next_7' && item.daysUntilDue > 7) {
+          return false;
+        }
+        if (horizonFilter === 'next_15' && item.daysUntilDue > 15) {
+          return false;
+        }
+        if (
+          horizonFilter === 'this_month' &&
+          !item.dueDate.startsWith(currentMonthKey) &&
+          item.daysUntilDue > 0
+        ) {
+          return false;
+        }
       }
       if (searchQuery.trim().length > 0) {
         const q = searchQuery.trim().toLowerCase();
@@ -646,6 +650,7 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
     allUnifiedItems,
     sourceFilter,
     horizonFilter,
+    selectedCalendarDate,
     currentMonthKey,
     searchQuery,
     selectionMode,
@@ -792,37 +797,37 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
     }[] = [
       {
         key: 'overdue_or_today',
-        title: '🔴 Vencidos y Para Pagar Hoy',
+        title: 'Vencidos y para pagar hoy',
         subtitle: 'Compromisos que requieren atención inmediata',
         badgeClass:
-          'bg-rose-500/15 dark:bg-rose-500/20 text-rose-800 dark:text-rose-300 border-rose-500/40',
+          'bg-[var(--expense-bg)] text-[var(--expense-color)] border-[var(--expense-color)]/30',
         items: [],
         totalUsd: 0,
       },
       {
         key: 'next_7_days',
-        title: '🟠 Próximos 7 Días (Esta Semana)',
+        title: 'Próximos 7 días (Esta semana)',
         subtitle: 'Vencen entre mañana y los próximos 7 días',
         badgeClass:
-          'bg-amber-500/15 dark:bg-amber-500/20 text-amber-900 dark:text-amber-300 border-amber-500/40',
+          'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35',
         items: [],
         totalUsd: 0,
       },
       {
         key: 'next_15_days',
-        title: '🔵 Próximos 8 a 15 Días (Quincena)',
+        title: 'Próximos 8 a 15 días (Quincena)',
         subtitle: 'Compromisos de la quincena en curso',
         badgeClass:
-          'bg-sky-500/15 dark:bg-sky-500/20 text-sky-800 dark:text-sky-300 border-sky-500/40',
+          'bg-[var(--pink-light)] text-[var(--pink-primary)] border-[var(--pink-primary)]/30',
         items: [],
         totalUsd: 0,
       },
       {
         key: 'later',
-        title: '📅 Más Adelante (+15 Días)',
+        title: 'Más adelante (+15 días)',
         subtitle: 'Cuotas y suscripciones programadas a futuro',
         badgeClass:
-          'bg-slate-500/15 dark:bg-slate-500/20 text-slate-700 dark:text-slate-300 border-slate-500/40',
+          'bg-[var(--surface-subtle)] text-[var(--text-secondary)] border-[var(--border-hairline)]',
         items: [],
         totalUsd: 0,
       },
@@ -946,84 +951,37 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
     }
   };
 
-  const renderSourceBadge = (item: UnifiedUpcomingPaymentItem) => {
-    switch (item.sourceType) {
-      case 'installment':
-        return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-fuchsia-500/15 dark:bg-fuchsia-500/20 text-fuchsia-800 dark:text-fuchsia-300 border border-fuchsia-500/35">
-            <ShoppingBag className="w-3 h-3" />
-            {item.sourceBadgeLabel}
-          </span>
-        );
-      case 'app_credit':
-        return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-500/15 dark:bg-indigo-500/20 text-indigo-800 dark:text-indigo-300 border border-indigo-500/35">
-            <Smartphone className="w-3 h-3" />
-            {item.sourceBadgeLabel}
-          </span>
-        );
-      case 'subscription':
-        return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border border-emerald-500/35">
-            <Repeat className="w-3 h-3" />
-            {item.sourceBadgeLabel}
-          </span>
-        );
-      case 'pending_expense':
-        return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 dark:bg-amber-500/20 text-amber-900 dark:text-amber-300 border border-amber-500/35">
-            <Clock className="w-3 h-3" />
-            {item.sourceBadgeLabel}
-          </span>
-        );
-      case 'credit_card':
-        return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 dark:bg-amber-500/20 text-amber-900 dark:text-amber-300 border border-amber-500/40">
-            <CreditCard className="w-3 h-3" />
-            {item.sourceBadgeLabel}
-          </span>
-        );
-      case 'debt_payable':
-        return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-cyan-500/15 dark:bg-cyan-500/20 text-cyan-800 dark:text-cyan-300 border border-cyan-500/35">
-            <HandCoins className="w-3 h-3" />
-            {item.sourceBadgeLabel}
-          </span>
-        );
-    }
-  };
-
-  const renderDaysBadge = (days: number) => {
+  const renderDaysStatusPill = (days: number) => {
     if (days < 0) {
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-rose-500/20 dark:bg-rose-500/25 text-rose-800 dark:text-rose-300 border border-rose-500/40">
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--expense-bg)] text-[var(--expense-color)]">
           Vencido ({Math.abs(days)}d)
         </span>
       );
     }
     if (days === 0) {
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-500/20 dark:bg-amber-500/25 text-amber-900 dark:text-amber-200 border border-amber-500/50">
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--expense-bg)] text-[var(--expense-color)]">
           ¡Vence Hoy!
         </span>
       );
     }
     if (days === 1) {
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 dark:bg-amber-500/20 text-amber-900 dark:text-amber-300 border border-amber-500/35">
-          Mañana (1d)
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300">
+          Mañana
         </span>
       );
     }
     if (days <= 7) {
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-orange-500/15 dark:bg-orange-500/20 text-orange-800 dark:text-orange-300 border border-orange-500/35">
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--pink-light)] text-[var(--pink-primary)]">
           En {days} días
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--surface-subtle)] text-[var(--text-primary)] dark:text-[var(--text-secondary)] border border-[var(--border-hairline)]">
+      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[var(--surface-subtle)] text-[var(--text-secondary)]">
         En {days} días
       </span>
     );
@@ -1036,24 +994,28 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
     const isSoon = item.daysUntilDue > 0 && item.daysUntilDue <= 5;
     const isSelected = selectionMode && selectedIds.has(item.id);
 
+    const actionButtonClass = isUrgent
+      ? 'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--pink-primary)] text-white hover:bg-[var(--pink-dark)] transition-colors cursor-pointer whitespace-nowrap shrink-0'
+      : 'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--pink-primary)] hover:text-white hover:border-[var(--pink-primary)] transition-colors cursor-pointer whitespace-nowrap shrink-0';
+
     return (
       <div
         key={item.id}
         onClick={selectionMode ? () => toggleSelectItem(item.id) : undefined}
-        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl border transition-all ${
+        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 p-3.5 sm:p-4 rounded-xl border transition-colors ${
           selectionMode ? 'cursor-pointer select-none' : ''
         } ${
           isSelected
-            ? 'bg-[var(--pink-light)]/75 border-[var(--pink-primary)] ring-1 ring-[var(--pink-primary)]/40'
+            ? 'bg-[var(--pink-light)]/75 border-[var(--pink-primary)] ring-1 ring-[var(--pink-primary)]/30'
             : isUrgent
-              ? 'bg-rose-500/[0.06] border-rose-500/40 hover:border-rose-500/60'
+              ? 'bg-[var(--expense-bg)]/45 border-[var(--expense-color)]/45'
               : isSoon
-                ? 'bg-amber-500/[0.05] border-amber-500/35 hover:border-amber-500/55'
-                : 'bg-[var(--surface)] border-[var(--border-hairline)] hover:border-[var(--pink-primary)]/40'
+                ? 'bg-[var(--surface-subtle)]/70 border-[var(--pink-primary)]/35'
+                : 'bg-[var(--surface-subtle)]/40 border-[var(--border-hairline)] hover:border-[var(--pink-primary)]/40'
         }`}
       >
-        {/* Bloque Izquierdo: Checkbox opcional + Fecha Compacta + Información del Compromiso */}
-        <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+        {/* Izquierda: Checkbox opcional + Fecha + Información Limpia */}
+        <div className="flex items-start sm:items-center gap-3.5 min-w-0 flex-1">
           {selectionMode && (
             <button
               type="button"
@@ -1066,7 +1028,7 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
                   ? `Deseleccionar ${item.title}`
                   : `Seleccionar ${item.title}`
               }
-              className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-colors mt-1 sm:mt-0 ${
+              className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-colors mt-1 sm:mt-0 cursor-pointer ${
                 isSelected
                   ? 'bg-[var(--pink-primary)] border-[var(--pink-primary)] text-white'
                   : 'bg-[var(--surface)] border-[var(--border-input)] text-[var(--text-secondary)] hover:border-[var(--pink-primary)]'
@@ -1080,178 +1042,167 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
             </button>
           )}
 
-          {/* Calendario compacto */}
+          {/* Bloque de Fecha */}
           <div
-            className={`w-13 h-13 rounded-xl flex flex-col items-center justify-center shrink-0 border ${
+            className={`w-12 h-12 rounded-xl flex flex-col items-center justify-center shrink-0 border ${
               isUrgent
-                ? 'bg-rose-500/15 dark:bg-rose-500/20 border-rose-500/45 text-rose-800 dark:text-rose-200'
+                ? 'bg-[var(--expense-bg)] border-[var(--expense-color)]/45 text-[var(--expense-color)]'
                 : isSoon
-                  ? 'bg-amber-500/15 dark:bg-amber-500/20 border-amber-500/45 text-amber-900 dark:text-amber-200'
-                  : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)] text-[var(--text-primary)]'
+                  ? 'bg-[var(--pink-light)] border-[var(--pink-primary)]/40 text-[var(--pink-primary)]'
+                  : 'bg-[var(--surface)] border-[var(--border-hairline)] text-[var(--text-primary)]'
             }`}
           >
-            <span className="text-[10px] font-bold uppercase tracking-wider opacity-90 leading-none">
+            <span className="text-[10px] font-bold uppercase tracking-wider leading-none opacity-85">
               {monthShort}
             </span>
-            <span className="text-base font-extrabold font-mono-tabular leading-tight mt-0.5">
+            <span className="text-base font-bold font-mono-tabular leading-tight mt-0.5">
               {dayNum}
             </span>
           </div>
 
           <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {renderSourceBadge(item)}
-              {renderDaysBadge(item.daysUntilDue)}
-              <span className="text-[11px] font-semibold font-mono-tabular text-[var(--text-primary)] dark:text-[var(--text-secondary)]">
-                ({item.dueDate})
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-sm text-[var(--text-primary)] truncate">
+                {item.title}
               </span>
+              {renderDaysStatusPill(item.daysUntilDue)}
             </div>
 
-            <div className="font-bold text-sm text-[var(--text-primary)] truncate">
-              {item.title}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)]">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-secondary)]">
+              <span className="font-medium text-[var(--text-primary)]/85">
+                {item.sourceBadgeLabel}
+              </span>
+              <span aria-hidden="true">·</span>
               <span className="truncate">{item.subtitle}</span>
               {item.progressText && (
-                <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                  · {item.progressText}
-                </span>
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-semibold text-[var(--income-color)]">
+                    {item.progressText}
+                  </span>
+                </>
               )}
             </div>
           </div>
         </div>
 
-        {/* Bloque Derecho: Monto en USD + Equivalente en Bs + Botón de Acción Directa */}
-        <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-[var(--border-hairline)] shrink-0">
+        {/* Derecha: Monto + Equivalente Bs + Acción */}
+        <div className="flex items-center justify-between sm:justify-end gap-3.5 pt-2.5 sm:pt-0 border-t sm:border-t-0 border-[var(--border-divider)] shrink-0">
           <div className="text-left sm:text-right">
-            <div className="text-base font-extrabold font-mono-tabular text-[var(--text-primary)]">
+            <div className="text-sm sm:text-base font-bold font-mono-tabular text-[var(--text-primary)]">
               {displayMonto(item.amountUsd, 'USD', locale)}
             </div>
-            <div className="text-[11px] font-mono-tabular font-semibold text-[var(--text-secondary)]">
+            <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
               ≈ {displayMonto(vesEquiv, 'VES', locale)}
             </div>
           </div>
 
-          {/* Botones de Acción Directa según el origen */}
           {item.sourceType === 'installment' &&
             item.creditPurchase &&
             item.creditInstallment && (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setPayingInstallmentTarget({
-                      purchase: item.creditPurchase!,
-                      installment: item.creditInstallment!,
-                    });
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[var(--pink-primary)] text-white hover:opacity-95 shadow-xs cursor-pointer transition whitespace-nowrap shrink-0"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  Pagar / Abonar
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPayingInstallmentTarget({
+                    purchase: item.creditPurchase!,
+                    installment: item.creditInstallment!,
+                  });
+                }}
+                className={actionButtonClass}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Pagar Cuota</span>
+              </button>
             )}
 
           {item.sourceType === 'app_credit' &&
             item.appCredit &&
             item.appCreditInstallment && (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setPayingAppCreditTarget({
-                      credit: item.appCredit!,
-                      installment: item.appCreditInstallment!,
-                    });
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-500 shadow-xs cursor-pointer transition whitespace-nowrap shrink-0"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  Pagar / Abonar
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPayingAppCreditTarget({
+                    credit: item.appCredit!,
+                    installment: item.appCreditInstallment!,
+                  });
+                }}
+                className={actionButtonClass}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Pagar Cuota</span>
+              </button>
             )}
 
           {item.sourceType === 'subscription' && item.subscription && (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setPayingSubscriptionTarget(item.subscription!);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-500 shadow-xs cursor-pointer transition whitespace-nowrap shrink-0"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                Pagar / Abonar
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setPayingSubscriptionTarget(item.subscription!);
+              }}
+              className={actionButtonClass}
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Pagar / Abonar</span>
+            </button>
           )}
 
           {item.sourceType === 'pending_expense' && item.pendingTransaction && (
-            <div className="flex items-center gap-1.5">
-              {item.linkedMarketList ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onNavigate('market');
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-600 text-white hover:bg-amber-500 shadow-xs cursor-pointer transition whitespace-nowrap shrink-0"
-                >
-                  <ShoppingBag className="w-3.5 h-3.5" />
-                  Cerrar Mercado
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onPayPendingTransaction(item.pendingTransaction!);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[var(--pink-primary)] text-white hover:opacity-95 shadow-xs cursor-pointer transition whitespace-nowrap shrink-0"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  Pagar Gasto
-                </button>
-              )}
-            </div>
+            item.linkedMarketList ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onNavigate('market');
+                }}
+                className={actionButtonClass}
+              >
+                <ShoppingBag className="w-3.5 h-3.5" />
+                <span>Cerrar Mercado</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPayPendingTransaction(item.pendingTransaction!);
+                }}
+                className={actionButtonClass}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Pagar Gasto</span>
+              </button>
+            )
           )}
 
           {item.sourceType === 'credit_card' && item.creditCardEntry && (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setPayingCreditCardEntry(item.creditCardEntry!);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-600 text-white hover:bg-amber-500 shadow-xs cursor-pointer transition whitespace-nowrap shrink-0"
-              >
-                <CreditCard className="w-3.5 h-3.5" />
-                Pagar Tarjeta
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setPayingCreditCardEntry(item.creditCardEntry!);
+              }}
+              className={actionButtonClass}
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              <span>Pagar Tarjeta</span>
+            </button>
           )}
 
           {item.sourceType === 'debt_payable' && (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onNavigate(item.p2pPayableItem ? 'p2p' : 'debts');
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-cyan-600 text-white hover:bg-cyan-500 shadow-xs cursor-pointer transition whitespace-nowrap shrink-0"
-              >
-                <ArrowRight className="w-3.5 h-3.5" />
-                Gestionar Pago
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigate(item.p2pPayableItem ? 'p2p' : 'debts');
+              }}
+              className={actionButtonClass}
+            >
+              <ArrowRight className="w-3.5 h-3.5" />
+              <span>Gestionar</span>
+            </button>
           )}
         </div>
       </div>
@@ -1261,210 +1212,448 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
   const saldoRealDisponibleUsd = walletSummaries.totalSaldoActualUsd;
   const saldoCubiertoNext7 =
     saldoRealDisponibleUsd >= summaryStats.next7DaysUsd;
+  const coverageBarPctPayable =
+    saldoRealDisponibleUsd > 0
+      ? Math.min(
+          100,
+          Math.round((summaryStats.next7DaysUsd / saldoRealDisponibleUsd) * 100)
+        )
+      : summaryStats.next7DaysUsd > 0
+        ? 100
+        : 0;
+  const coverageBarPctFree = Math.max(0, 100 - coverageBarPctPayable);
+
+  // Desglose para la tarjeta Hero derecha (Cashea/Apps/Tarjetas vs Gastos/Subs/Deudas)
+  const heroSplitTotals = useMemo(() => {
+    let creditsAndInstallmentsUsd = 0;
+    let expensesAndDebtsUsd = 0;
+    for (const item of allUnifiedItems) {
+      if (
+        item.sourceType === 'installment' ||
+        item.sourceType === 'app_credit' ||
+        item.sourceType === 'credit_card'
+      ) {
+        creditsAndInstallmentsUsd += item.amountUsd;
+      } else {
+        expensesAndDebtsUsd += item.amountUsd;
+      }
+    }
+    return { creditsAndInstallmentsUsd, expensesAndDebtsUsd };
+  }, [allUnifiedItems]);
+
+  const filteredTotalUsd = useMemo(
+    () => filteredItems.reduce((acc, i) => acc + i.amountUsd, 0),
+    [filteredItems]
+  );
+
+  // Datos del Mini-Calendario interactivo (lateral derecho)
+  const miniCalendarData = useMemo(() => {
+    const [baseYear, baseMonth] = todayStr.split('-').map(Number);
+    const refDate = new Date(
+      baseYear || 2026,
+      (baseMonth || 1) - 1 + miniCalMonthOffset,
+      1
+    );
+    const year = refDate.getFullYear();
+    const monthIndex = refDate.getMonth();
+    const monthNames = [
+      'Enero',
+      'Febrero',
+      'Marzo',
+      'Abril',
+      'Mayo',
+      'Junio',
+      'Julio',
+      'Agosto',
+      'Septiembre',
+      'Octubre',
+      'Noviembre',
+      'Diciembre',
+    ];
+    const monthLabel = `${monthNames[monthIndex]} ${year}`;
+    const monthKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+
+    const firstWeekdayMondayZero = (new Date(year, monthIndex, 1).getDay() + 6) % 7;
+    const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+
+    const byDate = new Map<
+      string,
+      { count: number; totalUsd: number; hasUrgent: boolean; hasSoon: boolean }
+    >();
+    for (const item of calendarItems) {
+      if (!item.dueDate.startsWith(monthKey)) continue;
+      const cur = byDate.get(item.dueDate) || {
+        count: 0,
+        totalUsd: 0,
+        hasUrgent: false,
+        hasSoon: false,
+      };
+      cur.count += 1;
+      cur.totalUsd += item.amountUsd;
+      if (item.daysUntilDue <= 0) cur.hasUrgent = true;
+      else if (item.daysUntilDue <= 7) cur.hasSoon = true;
+      byDate.set(item.dueDate, cur);
+    }
+
+    const cells: {
+      iso: string | null;
+      dayNum: number | null;
+      isToday: boolean;
+      info: {
+        count: number;
+        totalUsd: number;
+        hasUrgent: boolean;
+        hasSoon: boolean;
+      } | null;
+    }[] = [];
+
+    for (let i = 0; i < firstWeekdayMondayZero; i++) {
+      cells.push({ iso: null, dayNum: null, isToday: false, info: null });
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${monthKey}-${String(d).padStart(2, '0')}`;
+      cells.push({
+        iso,
+        dayNum: d,
+        isToday: iso === todayStr,
+        info: byDate.get(iso) || null,
+      });
+    }
+
+    return {
+      monthLabel,
+      keyDatesCount: byDate.size,
+      cells,
+    };
+  }, [todayStr, miniCalMonthOffset, calendarItems]);
 
   return (
-    <div className="space-y-5">
-      {/* Encabezado Principal */}
-      <div className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1.5">
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[var(--pink-light)] text-[var(--pink-primary)] text-xs font-bold">
-            <CalendarClock className="w-4 h-4" />
-            Centro Unificado de Vencimientos
-          </div>
-          <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)]">
-            Agenda de Pagos y Próximos Compromisos
+    <div className="space-y-6">
+      {/* Cabecera Editorial */}
+      <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <span className="text-xs font-semibold text-[var(--pink-primary)]">
+            Centro unificado de vencimientos
+          </span>
+          <h1 className="text-2xl sm:text-[28px] font-bold text-[var(--text-primary)] tracking-tight leading-tight text-balance">
+            Agenda de Pagos y Compromisos
           </h1>
-          <p className="text-xs sm:text-sm text-[var(--text-secondary)] max-w-3xl">
-            Todos tus gastos pendientes, cuotas de{' '}
-            <strong className="text-[var(--text-primary)]">Cashea</strong>,{' '}
-            <strong className="text-[var(--text-primary)]">Créditos de Apps (Ubii / Avila)</strong>,{' '}
-            <strong className="text-[var(--text-primary)]">Suscripciones</strong> y{' '}
-            <strong className="text-[var(--text-primary)]">Deudas</strong> juntos en una sola lista
-            ordenada por fecha para que veas qué toca pagar pronto y lo proceses sin saltar de
-            sección en sección.
+          <p className="text-xs sm:text-sm text-[var(--text-secondary)] max-w-2xl">
+            Gastos pendientes, cuotas de Cashea, créditos de apps, suscripciones y deudas en una sola línea de tiempo.
           </p>
         </div>
 
-        {/* Tarjeta comparativa rápida: Saldo Real vs. Próximos 7 días */}
-        <div className="p-4 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] min-w-[260px] space-y-1.5 shrink-0">
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            <span className="font-semibold flex items-center gap-1.5">
-              <Wallet className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-              Tu Saldo Real Disponible:
-            </span>
-            <span className="font-mono-tabular font-bold text-[var(--text-primary)]">
-              {displayMonto(saldoRealDisponibleUsd, 'USD', locale)}
-            </span>
-          </div>
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            <span>Por pagar en 7 días:</span>
-            <span className="font-mono-tabular font-bold text-amber-700 dark:text-amber-400">
-              {displayMonto(summaryStats.next7DaysUsd, 'USD', locale)}
-            </span>
-          </div>
-          <div className="pt-1.5 border-t border-[var(--border-hairline)] flex items-center justify-between text-[11px]">
-            <span className="font-semibold text-[var(--text-secondary)]">
-              Cobertura 7 días:
-            </span>
-            <span
-              className={`font-bold ${
-                saldoCubiertoNext7
-                  ? 'text-emerald-700 dark:text-emerald-400'
-                  : 'text-rose-700 dark:text-rose-400'
+        <div className="flex flex-wrap items-center gap-2">
+          {viewLayout !== 'calendar' && (
+            <button
+              type="button"
+              onClick={handleToggleSelectionMode}
+              title="Activa la selección manual para elegir qué pagos quieres hacer y sumar cuánto necesitas en total"
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                selectionMode
+                  ? 'bg-[var(--pink-light)] text-[var(--pink-primary)] border-[var(--pink-primary)]/45'
+                  : 'bg-[var(--surface)] text-[var(--text-primary)] border-[var(--border-hairline)] hover:bg-[var(--surface-hover)]'
               }`}
             >
-              {saldoCubiertoNext7
-                ? `Cubierto (+${displayMonto(
-                    saldoRealDisponibleUsd - summaryStats.next7DaysUsd,
-                    'USD',
-                    locale
-                  )} libre)`
-                : `Faltan ${displayMonto(
-                    summaryStats.next7DaysUsd - saldoRealDisponibleUsd,
+              <CheckSquare className="w-3.5 h-3.5" />
+              <span>
+                {selectionMode
+                  ? selectedSummary.count > 0
+                    ? `Elegidos (${selectedSummary.count})`
+                    : 'Eligiendo pagos'
+                  : 'Elegir pagos'}
+              </span>
+            </button>
+          )}
+
+          {onNewCommitment && (
+            <button
+              type="button"
+              onClick={onNewCommitment}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Nuevo compromiso</span>
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* ===================================================================== */}
+      {/* SECCIÓN 1: EDITORIAL HERO BENTO (7 cols Cobertura / 5 cols Totales)   */}
+      {/* ===================================================================== */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* Izquierda (7 cols): Cobertura 7 días & 4 Horizontes Clickables */}
+        <article className="lg:col-span-7 bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">
+                Cobertura próximos 7 días
+              </span>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <p
+                  className={`text-2xl sm:text-3xl font-bold font-mono-tabular tracking-tight ${
+                    saldoCubiertoNext7
+                      ? 'text-[var(--income-color)]'
+                      : 'text-[var(--expense-color)]'
+                  }`}
+                >
+                  {saldoCubiertoNext7
+                    ? `+${displayMonto(
+                        saldoRealDisponibleUsd - summaryStats.next7DaysUsd,
+                        'USD',
+                        locale
+                      )} libre`
+                    : `Faltan ${displayMonto(
+                        summaryStats.next7DaysUsd - saldoRealDisponibleUsd,
+                        'USD',
+                        locale
+                      )}`}
+                </p>
+                <span
+                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                    saldoCubiertoNext7
+                      ? 'bg-[var(--income-bg)] text-[var(--income-color)]'
+                      : 'bg-[var(--expense-bg)] text-[var(--expense-color)]'
+                  }`}
+                >
+                  {saldoCubiertoNext7 ? 'Cubierto' : 'Requiere fondeo'}
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-xl px-4 py-2.5 flex flex-col items-end min-w-[185px]">
+              <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                Saldo real disponible
+              </span>
+              <span className="text-base font-bold font-mono-tabular text-[var(--text-primary)]">
+                {displayMonto(saldoRealDisponibleUsd, 'USD', locale)}
+              </span>
+              <span className="text-[11px] font-mono-tabular font-semibold text-amber-600 dark:text-amber-400">
+                Por pagar (7d): {displayMonto(summaryStats.next7DaysUsd, 'USD', locale)}
+              </span>
+            </div>
+          </div>
+
+          {/* Barra de Cobertura + 4 Horizontes en Línea */}
+          <div className="space-y-3.5">
+            <div className="w-full h-3 rounded-full bg-[var(--surface-subtle)] overflow-hidden flex gap-0.5">
+              {coverageBarPctPayable > 0 && (
+                <div
+                  className={`h-full transition-all duration-300 ${
+                    saldoCubiertoNext7
+                      ? 'bg-amber-500'
+                      : 'bg-[var(--expense-color)]'
+                  }`}
+                  style={{ width: `${coverageBarPctPayable}%` }}
+                  title={`Por pagar en 7 días: ${displayMonto(
+                    summaryStats.next7DaysUsd,
                     'USD',
                     locale
                   )}`}
-            </span>
-          </div>
-        </div>
-      </div>
+                />
+              )}
+              {coverageBarPctFree > 0 && (
+                <div
+                  className="h-full bg-[var(--income-color)] transition-all duration-300"
+                  style={{ width: `${coverageBarPctFree}%` }}
+                  title={`Margen libre estimado: ${displayMonto(
+                    Math.max(0, saldoRealDisponibleUsd - summaryStats.next7DaysUsd),
+                    'USD',
+                    locale
+                  )}`}
+                />
+              )}
+            </div>
 
-      {/* KPIs por Horizonte de Tiempo (Clickables para filtrar al instante) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <button
-          type="button"
-          onClick={() =>
-            setHorizonFilter((prev) =>
-              prev === 'overdue_today' ? 'all' : 'overdue_today'
-            )
-          }
-          className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
-            horizonFilter === 'overdue_today'
-              ? 'bg-rose-500/15 border-rose-500 shadow-sm'
-              : 'bg-[var(--surface)] border-[var(--border-hairline)] hover:border-rose-500/50'
-          }`}
-        >
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
-              Vencidos / Para Hoy
-            </span>
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-rose-500/15 dark:bg-rose-500/20 text-rose-800 dark:text-rose-300">
-              {summaryStats.overdueOrTodayCount} pagos
-            </span>
-          </div>
-          <div className="text-xl font-extrabold font-mono-tabular text-[var(--text-primary)]">
-            {displayMonto(summaryStats.overdueOrTodayUsd, 'USD', locale)}
-          </div>
-          <div className="text-xs font-mono-tabular text-[var(--text-secondary)] mt-0.5">
-            ≈ {displayMonto(summaryStats.overdueOrTodayUsd * activeRate, 'VES', locale)}
-          </div>
-        </button>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCalendarDate(null);
+                  setHorizonFilter((prev) =>
+                    prev === 'overdue_today' ? 'all' : 'overdue_today'
+                  );
+                }}
+                className={`text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                  horizonFilter === 'overdue_today' && !selectedCalendarDate
+                    ? 'bg-[var(--expense-bg)] border-[var(--expense-color)]'
+                    : summaryStats.overdueOrTodayCount > 0
+                      ? 'bg-[var(--expense-bg)]/45 border-[var(--expense-color)]/35 hover:border-[var(--expense-color)]/60'
+                      : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)] hover:bg-[var(--surface-hover)]'
+                }`}
+              >
+                <span className="text-[11px] font-semibold text-[var(--expense-color)] block truncate">
+                  Vencidos / Hoy
+                </span>
+                <span className="text-sm sm:text-base font-bold font-mono-tabular text-[var(--text-primary)] block mt-0.5">
+                  {displayMonto(summaryStats.overdueOrTodayUsd, 'USD', locale)}
+                </span>
+                <span className="text-[11px] text-[var(--text-secondary)] block">
+                  {summaryStats.overdueOrTodayCount}{' '}
+                  {summaryStats.overdueOrTodayCount === 1 ? 'pago' : 'pagos'}
+                </span>
+              </button>
 
-        <button
-          type="button"
-          onClick={() =>
-            setHorizonFilter((prev) => (prev === 'next_7' ? 'all' : 'next_7'))
-          }
-          className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
-            horizonFilter === 'next_7'
-              ? 'bg-amber-500/15 border-amber-500 shadow-sm'
-              : 'bg-[var(--surface)] border-[var(--border-hairline)] hover:border-amber-500/50'
-          }`}
-        >
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-400">
-              Próximos 7 Días
-            </span>
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-500/15 dark:bg-amber-500/20 text-amber-900 dark:text-amber-300">
-              {summaryStats.next7DaysCount} pagos
-            </span>
-          </div>
-          <div className="text-xl font-extrabold font-mono-tabular text-[var(--text-primary)]">
-            {displayMonto(summaryStats.next7DaysUsd, 'USD', locale)}
-          </div>
-          <div className="text-xs font-mono-tabular text-[var(--text-secondary)] mt-0.5">
-            ≈ {displayMonto(summaryStats.next7DaysUsd * activeRate, 'VES', locale)}
-          </div>
-        </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCalendarDate(null);
+                  setHorizonFilter((prev) => (prev === 'next_7' ? 'all' : 'next_7'));
+                }}
+                className={`text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                  horizonFilter === 'next_7' && !selectedCalendarDate
+                    ? 'bg-amber-500/15 border-amber-500'
+                    : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)] hover:bg-[var(--surface-hover)]'
+                }`}
+              >
+                <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 block truncate">
+                  Próximos 7 días
+                </span>
+                <span className="text-sm sm:text-base font-bold font-mono-tabular text-[var(--text-primary)] block mt-0.5">
+                  {displayMonto(summaryStats.next7DaysUsd, 'USD', locale)}
+                </span>
+                <span className="text-[11px] text-[var(--text-secondary)] block">
+                  {summaryStats.next7DaysCount}{' '}
+                  {summaryStats.next7DaysCount === 1 ? 'pago' : 'pagos'}
+                </span>
+              </button>
 
-        <button
-          type="button"
-          onClick={() =>
-            setHorizonFilter((prev) => (prev === 'next_15' ? 'all' : 'next_15'))
-          }
-          className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
-            horizonFilter === 'next_15'
-              ? 'bg-sky-500/15 border-sky-500 shadow-sm'
-              : 'bg-[var(--surface)] border-[var(--border-hairline)] hover:border-sky-500/50'
-          }`}
-        >
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-xs font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400">
-              Próximos 15 Días
-            </span>
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-sky-500/15 dark:bg-sky-500/20 text-sky-800 dark:text-sky-300">
-              {summaryStats.next15DaysCount} pagos
-            </span>
-          </div>
-          <div className="text-xl font-extrabold font-mono-tabular text-[var(--text-primary)]">
-            {displayMonto(summaryStats.next15DaysUsd, 'USD', locale)}
-          </div>
-          <div className="text-xs font-mono-tabular text-[var(--text-secondary)] mt-0.5">
-            ≈ {displayMonto(summaryStats.next15DaysUsd * activeRate, 'VES', locale)}
-          </div>
-        </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCalendarDate(null);
+                  setHorizonFilter((prev) =>
+                    prev === 'next_15' ? 'all' : 'next_15'
+                  );
+                }}
+                className={`text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                  horizonFilter === 'next_15' && !selectedCalendarDate
+                    ? 'bg-[var(--pink-light)] border-[var(--pink-primary)]'
+                    : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)] hover:bg-[var(--surface-hover)]'
+                }`}
+              >
+                <span className="text-[11px] font-semibold text-[var(--lavender-accent)] block truncate">
+                  Próximos 15 días
+                </span>
+                <span className="text-sm sm:text-base font-bold font-mono-tabular text-[var(--text-primary)] block mt-0.5">
+                  {displayMonto(summaryStats.next15DaysUsd, 'USD', locale)}
+                </span>
+                <span className="text-[11px] text-[var(--text-secondary)] block">
+                  {summaryStats.next15DaysCount}{' '}
+                  {summaryStats.next15DaysCount === 1 ? 'pago' : 'pagos'}
+                </span>
+              </button>
 
-        <button
-          type="button"
-          onClick={() =>
-            setHorizonFilter((prev) =>
-              prev === 'this_month' ? 'all' : 'this_month'
-            )
-          }
-          className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
-            horizonFilter === 'this_month'
-              ? 'bg-[var(--pink-light)] border-[var(--pink-primary)] shadow-sm'
-              : 'bg-[var(--surface)] border-[var(--border-hairline)] hover:border-[var(--pink-primary)]/50'
-          }`}
-        >
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-xs font-bold uppercase tracking-wider text-[var(--pink-primary)]">
-              Total Este Mes
-            </span>
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-[var(--pink-light)] text-[var(--pink-primary)]">
-              {summaryStats.thisMonthCount} pagos
-            </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCalendarDate(null);
+                  setHorizonFilter((prev) =>
+                    prev === 'this_month' ? 'all' : 'this_month'
+                  );
+                }}
+                className={`text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                  horizonFilter === 'this_month' && !selectedCalendarDate
+                    ? 'bg-[var(--pink-light)] border-[var(--pink-primary)]'
+                    : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)] hover:bg-[var(--surface-hover)]'
+                }`}
+              >
+                <span className="text-[11px] font-semibold text-[var(--text-secondary)] block truncate">
+                  Total este mes
+                </span>
+                <span className="text-sm sm:text-base font-bold font-mono-tabular text-[var(--text-primary)] block mt-0.5">
+                  {displayMonto(summaryStats.thisMonthUsd, 'USD', locale)}
+                </span>
+                <span className="text-[11px] text-[var(--text-secondary)] block">
+                  {summaryStats.thisMonthCount}{' '}
+                  {summaryStats.thisMonthCount === 1 ? 'pago' : 'pagos'}
+                </span>
+              </button>
+            </div>
           </div>
-          <div className="text-xl font-extrabold font-mono-tabular text-[var(--text-primary)]">
-            {displayMonto(summaryStats.thisMonthUsd, 'USD', locale)}
-          </div>
-          <div className="text-xs font-mono-tabular text-[var(--text-secondary)] mt-0.5">
-            ≈ {displayMonto(summaryStats.thisMonthUsd * activeRate, 'VES', locale)}
-          </div>
-        </button>
-      </div>
+        </article>
 
-      {/* Barra de Filtros Rápidos y Buscador */}
-      <div className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-3">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          {/* Filtro por Tipo de Compromiso */}
-          <div className="flex flex-wrap items-center gap-1.5">
+        {/* Derecha (5 cols): Total Compromisos Activos & Distribución */}
+        <article className="lg:col-span-5 bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                Total compromisos activos
+              </h2>
+              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                {summaryStats.totalAllCount}{' '}
+                {summaryStats.totalAllCount === 1
+                  ? 'compromiso registrado'
+                  : 'compromisos registrados'}
+              </p>
+            </div>
+            <div className="w-10 h-10 rounded-xl bg-[var(--pink-light)] text-[var(--pink-primary)] flex items-center justify-center shrink-0">
+              <CalendarClock className="w-5 h-5" />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <p className="text-2xl sm:text-3xl font-bold font-mono-tabular text-[var(--text-primary)] tracking-tight">
+              {displayMonto(summaryStats.totalAllUsd, 'USD', locale)}
+            </p>
+            <span className="text-xs sm:text-sm font-mono-tabular text-[var(--text-secondary)]">
+              ≈ {displayMonto(summaryStats.totalAllUsd * activeRate, 'VES', locale)}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4 pt-4 border-t border-[var(--border-divider)]">
+            <div className="flex flex-col">
+              <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                Cashea, Apps y Tarjetas
+              </span>
+              <span className="text-sm sm:text-base font-bold font-mono-tabular text-[var(--pink-primary)] mt-0.5">
+                {displayMonto(
+                  heroSplitTotals.creditsAndInstallmentsUsd,
+                  'USD',
+                  locale
+                )}
+              </span>
+            </div>
+            <div className="flex flex-col">
+              <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                Gastos, Subs y Deudas
+              </span>
+              <span className="text-sm sm:text-base font-bold font-mono-tabular text-[var(--text-primary)] mt-0.5">
+                {displayMonto(heroSplitTotals.expensesAndDebtsUsd, 'USD', locale)}
+              </span>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      {/* ===================================================================== */}
+      {/* SECCIÓN 2: DOCK UNIFICADO DE FILTROS, BÚSQUEDA Y MODO DE VISTA        */}
+      {/* ===================================================================== */}
+      <section className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-3.5 space-y-3">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          {/* Filtro por Origen */}
+          <div
+            role="group"
+            aria-label="Filtrar por origen del pago"
+            className="flex flex-wrap items-center gap-1.5"
+          >
             {(
               [
                 { id: 'all', label: `Todos (${allUnifiedItems.length})` },
                 { id: 'credit_card', label: 'Tarjetas Crédito' },
-                { id: 'installment', label: '🛍️ Cashea / Cuotas' },
-                { id: 'app_credit', label: '📱 Créditos Apps' },
-                { id: 'subscription', label: '🔄 Suscripciones' },
-                { id: 'pending_expense', label: '🧾 Gastos / Mercado' },
-                { id: 'debt_payable', label: '🤝 Deudas / P2P' },
+                { id: 'installment', label: 'Cashea / Cuotas' },
+                { id: 'app_credit', label: 'Créditos Apps' },
+                { id: 'subscription', label: 'Suscripciones' },
+                { id: 'pending_expense', label: 'Gastos / Mercado' },
+                { id: 'debt_payable', label: 'Deudas / P2P' },
               ] as const
             ).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setSourceFilter(tab.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer border ${
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer border whitespace-nowrap ${
                   sourceFilter === tab.id
                     ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
                     : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:text-[var(--text-primary)]'
@@ -1475,26 +1664,40 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
             ))}
           </div>
 
-          {/* Buscador + Selector de Vista (Cronológica continua vs. Agrupada + Elegir pagos) */}
+          {/* Buscador + Selector de Modo de Vista */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[180px] sm:w-52">
-              <Search className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2" />
+            <div className="relative flex-1 min-w-[190px] sm:w-56">
+              <Search className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Buscar pago, cuota, app..."
-                className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
+                className="w-full pl-9 pr-8 py-1.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-[var(--pink-primary)]"
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  title="Limpiar búsqueda"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
-            <div className="inline-flex rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] p-0.5 shrink-0">
+            <div
+              role="group"
+              aria-label="Modo de vista"
+              className="inline-flex items-center p-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] shrink-0"
+            >
               <button
                 type="button"
                 onClick={() => setViewLayout('chronological')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   viewLayout === 'chronological'
-                    ? 'bg-[var(--pink-primary)] text-white'
+                    ? 'bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-hairline)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -1503,9 +1706,9 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setViewLayout('grouped')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   viewLayout === 'grouped'
-                    ? 'bg-[var(--pink-primary)] text-white'
+                    ? 'bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-hairline)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -1514,9 +1717,9 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setViewLayout('calendar')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   viewLayout === 'calendar'
-                    ? 'bg-[var(--pink-primary)] text-white'
+                    ? 'bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-hairline)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -1524,84 +1727,70 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
                 <span>Calendario</span>
               </button>
             </div>
-
-            {/* Botón opcional: Elegir manualmente qué movimientos pagar y sumar su total */}
-            {viewLayout !== 'calendar' && (
-              <button
-                type="button"
-                onClick={handleToggleSelectionMode}
-                title="Activa la selección manual para elegir qué pagos quieres hacer y sumar cuánto necesitas en total"
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer whitespace-nowrap shrink-0 ${
-                  selectionMode
-                    ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)] shadow-xs'
-                    : 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border-[var(--border-input)] hover:border-[var(--pink-primary)]'
-                }`}
-              >
-                <CheckSquare className="w-3.5 h-3.5" />
-                <span>
-                  {selectionMode
-                    ? selectedSummary.count > 0
-                      ? `Eligiendo (${selectedSummary.count})`
-                      : 'Eligiendo pagos'
-                    : 'Elegir pagos'}
-                </span>
-              </button>
-            )}
           </div>
         </div>
 
-        {/* Píldoras de horizonte de tiempo (en lista) o nota de flujo (en calendario) */}
+        {/* Franja secundaria compacta: Horizonte activo o resumen de filtro */}
         {viewLayout !== 'calendar' ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)] text-xs">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-semibold text-[var(--text-secondary)] mr-1">
-                Horizonte:
-              </span>
-              {(
-                [
-                  { id: 'all', label: 'Todas las fechas' },
-                  { id: 'overdue_today', label: 'Vencidos / Hoy' },
-                  { id: 'next_7', label: 'Próximos 7 días' },
-                  { id: 'next_15', label: 'Próximos 15 días' },
-                  { id: 'this_month', label: 'Este mes' },
-                ] as const
-              ).map((h) => (
-                <button
-                  key={h.id}
-                  type="button"
-                  onClick={() => setHorizonFilter(h.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
-                    horizonFilter === h.id
-                      ? 'bg-[var(--text-primary)] text-[var(--surface)] font-bold'
-                      : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {h.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-              Mostrando <strong className="text-[var(--text-primary)]">{filteredItems.length}</strong>{' '}
-              compromisos · Total filtrado:{' '}
-              <strong className="text-[var(--pink-primary)]">
-                {displayMonto(
-                  filteredItems.reduce((acc, i) => acc + i.amountUsd, 0),
-                  'USD',
-                  locale
+          (horizonFilter !== 'all' || selectedCalendarDate || searchQuery || sourceFilter !== 'all') && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[var(--border-divider)] text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-[var(--text-secondary)]">
+                <span>Filtros activos:</span>
+                {selectedCalendarDate && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCalendarDate(null)}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--pink-light)] text-[var(--pink-primary)] text-[11px] font-semibold cursor-pointer"
+                  >
+                    <span>Día {selectedCalendarDate}</span>
+                    <X className="w-3 h-3" />
+                  </button>
                 )}
-              </strong>{' '}
-              (≈{' '}
-              {displayMonto(
-                filteredItems.reduce((acc, i) => acc + i.amountUsd, 0) * activeRate,
-                'VES',
-                locale
-              )}
-              )
+                {!selectedCalendarDate && horizonFilter !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => setHorizonFilter('all')}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-[11px] font-semibold cursor-pointer"
+                  >
+                    <span>
+                      {horizonFilter === 'overdue_today'
+                        ? 'Vencidos / Hoy'
+                        : horizonFilter === 'next_7'
+                          ? 'Próximos 7 días'
+                          : horizonFilter === 'next_15'
+                            ? 'Próximos 15 días'
+                            : 'Este mes'}
+                    </span>
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+                {(sourceFilter !== 'all' || searchQuery) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSourceFilter('all');
+                      setSearchQuery('');
+                      setHorizonFilter('all');
+                      setSelectedCalendarDate(null);
+                    }}
+                    className="text-[11px] font-semibold text-[var(--pink-primary)] hover:underline cursor-pointer"
+                  >
+                    Restablecer todo
+                  </button>
+                )}
+              </div>
+
+              <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                Mostrando <strong className="text-[var(--text-primary)]">{filteredItems.length}</strong> ·{' '}
+                <strong className="text-[var(--pink-primary)]">
+                  {displayMonto(filteredTotalUsd, 'USD', locale)}
+                </strong>{' '}
+                (≈ {displayMonto(filteredTotalUsd * activeRate, 'VES', locale)})
+              </div>
             </div>
-          </div>
+          )
         ) : (
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[var(--border-divider)] text-[11px] text-[var(--text-secondary)]">
             <span>
               Proyección diaria iniciando con tu Saldo Real disponible (
               <strong className="font-mono-tabular text-[var(--text-primary)]">
@@ -1614,9 +1803,9 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
             </span>
           </div>
         )}
-      </div>
+      </section>
 
-      {/* Panel de Resumen de Selección Manual (solo visible cuando el usuario activa "Elegir pagos") */}
+      {/* Panel de Resumen de Selección Manual (cuando "Elegir pagos" está activo) */}
       {selectionMode &&
         viewLayout !== 'calendar' &&
         (() => {
@@ -1629,7 +1818,7 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-[var(--pink-light)] text-[var(--pink-primary)]">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[11px] font-bold bg-[var(--pink-light)] text-[var(--pink-primary)]">
                       <ListChecks className="w-3.5 h-3.5" />
                       Calculadora de Pagos Elegidos
                     </span>
@@ -1645,24 +1834,23 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
                   </p>
                 </div>
 
-                {/* Totales en USD, Bs y comparativa vs Saldo Real */}
                 <div className="flex flex-wrap items-center gap-4 sm:gap-6">
                   <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)] block">
+                    <span className="text-[11px] font-medium text-[var(--text-secondary)] block">
                       Total que necesitas
                     </span>
-                    <div className="text-2xl font-extrabold font-mono-tabular text-[var(--pink-primary)]">
+                    <div className="text-2xl font-bold font-mono-tabular text-[var(--pink-primary)]">
                       {displayMonto(selectedSummary.totalUsd, 'USD', locale)}
                     </div>
-                    <div className="text-xs font-mono-tabular font-semibold text-[var(--text-secondary)]">
+                    <div className="text-xs font-mono-tabular text-[var(--text-secondary)]">
                       ≈ {displayMonto(selectedSummary.totalVes, 'VES', locale)}
                     </div>
                   </div>
 
-                  <div className="h-10 w-px bg-[var(--border-hairline)] hidden sm:block" />
+                  <div className="h-10 w-px bg-[var(--border-divider)] hidden sm:block" />
 
                   <div className="min-w-[170px]">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)] block">
+                    <span className="text-[11px] font-medium text-[var(--text-secondary)] block">
                       Vs. Saldo Real ({displayMonto(saldoRealDisponibleUsd, 'USD', locale)})
                     </span>
                     {selectedSummary.count === 0 ? (
@@ -1671,7 +1859,7 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
                       </span>
                     ) : coversSelection ? (
                       <>
-                        <div className="text-sm font-extrabold text-[var(--income-color)]">
+                        <div className="text-sm font-bold text-[var(--income-color)]">
                           Te alcanza perfecto
                         </div>
                         <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
@@ -1680,7 +1868,7 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
                       </>
                     ) : (
                       <>
-                        <div className="text-sm font-extrabold font-mono-tabular text-[var(--expense-color)]">
+                        <div className="text-sm font-bold font-mono-tabular text-[var(--expense-color)]">
                           Faltan {displayMonto(Math.abs(diffBalanceUsd), 'USD', locale)}
                         </div>
                         <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
@@ -1692,14 +1880,13 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
                 </div>
               </div>
 
-              {/* Acciones rápidas de selección */}
-              <div className="pt-2.5 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
+              <div className="pt-2.5 border-t border-[var(--border-divider)] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={handleSelectAllFiltered}
                     disabled={filteredItems.length === 0}
-                    className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+                    className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Seleccionar visibles ({filteredItems.length})
                   </button>
@@ -1707,7 +1894,7 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
                     type="button"
                     onClick={handleClearSelection}
                     disabled={selectedSummary.count === 0}
-                    className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+                    className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Limpiar selección
                   </button>
@@ -1715,14 +1902,14 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowOnlySelected((prev) => !prev)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors whitespace-nowrap shrink-0 ${
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         showOnlySelected
                           ? 'bg-[var(--text-primary)] text-[var(--surface)] border-[var(--text-primary)]'
                           : 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border-[var(--border-hairline)] hover:border-[var(--pink-primary)]'
                       }`}
                     >
                       {showOnlySelected
-                        ? `Mostrando solo elegidos (${selectedSummary.count})`
+                        ? `Solo elegidos (${selectedSummary.count})`
                         : `Ver solo elegidos (${selectedSummary.count})`}
                     </button>
                   )}
@@ -1733,7 +1920,7 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
                     type="button"
                     onClick={handleExportSelectedPdf}
                     disabled={selectedSummary.count === 0}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] disabled:opacity-40 shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <FileDown className="w-3.5 h-3.5" />
                     <span>Exportar PDF</span>
@@ -1742,10 +1929,10 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
                   <button
                     type="button"
                     onClick={handleToggleSelectionMode}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface-subtle)] border border-[var(--border-hairline)] transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface-subtle)] border border-[var(--border-hairline)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
-                    <span>Cerrar selección</span>
+                    <span>Cerrar</span>
                   </button>
                 </div>
               </div>
@@ -1753,7 +1940,9 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
           );
         })()}
 
-      {/* Vista Calendario de Flujo por Quincena o Lista Unificada de Pagos */}
+      {/* ===================================================================== */}
+      {/* SECCIÓN 3: CALENDARIO COMPLETO O WORKSPACE ASIMÉTRICO 8 / 4           */}
+      {/* ===================================================================== */}
       {viewLayout === 'calendar' ? (
         <CashflowCalendarPanel
           todayStr={todayStr}
@@ -1764,65 +1953,228 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
           pendingIncomes={pendingIncomes}
           onTriggerPayItem={handleTriggerPayItem}
         />
-      ) : filteredItems.length === 0 ? (
-        <div className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-10 text-center space-y-2">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center mx-auto">
-            <CheckCircle2 className="w-6 h-6" />
-          </div>
-          <h3 className="text-base font-bold text-[var(--text-primary)]">
-            ¡No tienes pagos pendientes en este filtro!
-          </h3>
-          <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
-            Todos tus compromisos de cuotas, créditos de apps, suscripciones y gastos pendientes
-            están al día para el criterio seleccionado.
-          </p>
-        </div>
-      ) : viewLayout === 'chronological' ? (
-        <div className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-4 sm:p-5 space-y-2.5">
-          <div className="flex items-center justify-between pb-2 border-b border-[var(--border-hairline)]">
-            <span className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-              Orden Cronológico (Del más próximo al más lejano)
-            </span>
-            <span className="text-[11px] text-[var(--text-secondary)]">
-              Tasa activa: {formatearTasa(activeRate, locale)} Bs/$
-            </span>
-          </div>
-          <div className="space-y-2.5">
-            {filteredItems.map((item) => renderPaymentRow(item))}
-          </div>
-        </div>
       ) : (
-        <div className="space-y-4">
-          {groupedSections.map((group) => (
-            <div
-              key={group.key}
-              className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-4 sm:p-5 space-y-3"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-hairline)]">
-                <div>
-                  <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                    {group.title}
-                  </h3>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    {group.subtitle}
-                  </p>
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Izquierda (8 cols): Línea de Tiempo Cronológica o Agrupada por Urgencia */}
+          <div className="lg:col-span-8 space-y-4">
+            {filteredItems.length === 0 ? (
+              <div className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-10 text-center space-y-3">
+                <div className="w-12 h-12 rounded-2xl bg-[var(--income-bg)] text-[var(--income-color)] flex items-center justify-center mx-auto">
+                  <CheckCircle2 className="w-6 h-6" />
                 </div>
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${group.badgeClass}`}
+                <h3 className="text-base font-bold text-[var(--text-primary)]">
+                  No tienes pagos pendientes en este filtro
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
+                  Todos tus compromisos de cuotas, créditos de apps, suscripciones y gastos pendientes están al día para el criterio seleccionado.
+                </p>
+                {(horizonFilter !== 'all' ||
+                  sourceFilter !== 'all' ||
+                  searchQuery ||
+                  selectedCalendarDate) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHorizonFilter('all');
+                      setSourceFilter('all');
+                      setSearchQuery('');
+                      setSelectedCalendarDate(null);
+                    }}
+                    className="px-4 py-1.5 rounded-full text-xs font-semibold bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)] cursor-pointer"
                   >
-                    {group.items.length} pagos ·{' '}
-                    {displayMonto(group.totalUsd, 'USD', locale)}
+                    Ver todos los compromisos
+                  </button>
+                )}
+              </div>
+            ) : viewLayout === 'chronological' ? (
+              <article className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-5 sm:p-6 space-y-3.5">
+                <header className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-divider)]">
+                  <span className="text-sm font-semibold text-[var(--text-primary)]">
+                    {selectedCalendarDate
+                      ? `Compromisos del ${selectedCalendarDate}`
+                      : 'Orden cronológico (más próximo primero)'}
                   </span>
+                  <span className="text-xs font-mono-tabular text-[var(--text-secondary)]">
+                    Tasa activa: {formatearTasa(activeRate, locale)} Bs/$
+                  </span>
+                </header>
+                <div className="space-y-2.5">
+                  {filteredItems.map((item) => renderPaymentRow(item))}
                 </div>
+              </article>
+            ) : (
+              <div className="space-y-4">
+                {groupedSections.map((group) => (
+                  <article
+                    key={group.key}
+                    className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-5 sm:p-6 space-y-3.5"
+                  >
+                    <header className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-divider)]">
+                      <div>
+                        <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                          {group.title}
+                        </h3>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          {group.subtitle}
+                        </p>
+                      </div>
+                      <span
+                        className={`px-3 py-1 rounded-full text-xs font-semibold font-mono-tabular border ${group.badgeClass}`}
+                      >
+                        {group.items.length} pagos ·{' '}
+                        {displayMonto(group.totalUsd, 'USD', locale)}
+                      </span>
+                    </header>
+
+                    <div className="space-y-2.5">
+                      {group.items.map((item) => renderPaymentRow(item))}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Derecha (4 cols): Mini-Calendario Interactivo del Mes */}
+          <aside className="lg:col-span-4 space-y-4">
+            <article className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-5 sm:p-6 space-y-4">
+              <header className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setMiniCalMonthOffset((m) => m - 1)}
+                    aria-label="Mes anterior"
+                    className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <span className="text-sm font-semibold text-[var(--text-primary)]">
+                    {miniCalendarData.monthLabel}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMiniCalMonthOffset((m) => m + 1)}
+                    aria-label="Mes siguiente"
+                    className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <span className="text-xs font-semibold text-[var(--pink-primary)]">
+                  {miniCalendarData.keyDatesCount}{' '}
+                  {miniCalendarData.keyDatesCount === 1
+                    ? 'fecha clave'
+                    : 'fechas clave'}
+                </span>
+              </header>
+
+              <div className="grid grid-cols-7 gap-1 text-center">
+                {['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((d, idx) => (
+                  <span
+                    key={`${d}_${idx}`}
+                    className="text-[11px] font-semibold text-[var(--text-secondary)] py-1"
+                  >
+                    {d}
+                  </span>
+                ))}
+
+                {miniCalendarData.cells.map((cell, idx) => {
+                  if (!cell.iso || cell.dayNum === null) {
+                    return <span key={`empty_${idx}`} className="h-8" />;
+                  }
+
+                  const isDaySelected = selectedCalendarDate === cell.iso;
+                  const hasItems = Boolean(cell.info);
+                  let dayClass =
+                    'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]';
+
+                  if (isDaySelected) {
+                    dayClass =
+                      'bg-[var(--text-primary)] text-[var(--surface)] font-bold ring-2 ring-[var(--pink-primary)]';
+                  } else if (cell.info?.hasUrgent) {
+                    dayClass =
+                      'bg-[var(--expense-bg)] text-[var(--expense-color)] font-bold hover:opacity-85';
+                  } else if (cell.info?.hasSoon) {
+                    dayClass =
+                      'bg-[var(--pink-primary)] text-white font-bold hover:opacity-90';
+                  } else if (hasItems) {
+                    dayClass =
+                      'bg-[var(--pink-light)] text-[var(--pink-primary)] font-semibold hover:opacity-85';
+                  } else if (cell.isToday) {
+                    dayClass =
+                      'border border-[var(--pink-primary)] text-[var(--text-primary)] font-bold';
+                  }
+
+                  return (
+                    <button
+                      key={cell.iso}
+                      type="button"
+                      disabled={!hasItems && !isDaySelected}
+                      onClick={() =>
+                        setSelectedCalendarDate((prev) =>
+                          prev === cell.iso ? null : cell.iso
+                        )
+                      }
+                      title={
+                        cell.info
+                          ? `${cell.iso}: ${cell.info.count} compromiso(s) · ${displayMonto(
+                              cell.info.totalUsd,
+                              'USD',
+                              locale
+                            )}`
+                          : cell.iso
+                      }
+                      className={`h-8 w-8 mx-auto rounded-full text-xs font-mono-tabular flex items-center justify-center transition-colors ${
+                        hasItems || isDaySelected
+                          ? 'cursor-pointer'
+                          : 'cursor-default'
+                      } ${dayClass}`}
+                    >
+                      {cell.dayNum}
+                    </button>
+                  );
+                })}
               </div>
 
-              <div className="space-y-2.5">
-                {group.items.map((item) => renderPaymentRow(item))}
+              {/* Leyenda compacta */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-[11px] text-[var(--text-secondary)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[var(--expense-color)]" />
+                  <span>Vencido / Hoy</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[var(--pink-primary)]" />
+                  <span>Próx. 7d</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[var(--pink-light)] border border-[var(--pink-primary)]/40" />
+                  <span>Programado</span>
+                </span>
               </div>
-            </div>
-          ))}
-        </div>
+
+              <div className="pt-3.5 border-t border-[var(--border-divider)] space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[var(--text-secondary)]">
+                    Mostrando {filteredItems.length} compromisos
+                  </span>
+                  <span className="font-mono-tabular font-bold text-[var(--text-primary)]">
+                    {displayMonto(filteredTotalUsd, 'USD', locale)}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setViewLayout('calendar')}
+                  className="w-full py-2 px-3 rounded-full bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Calendar className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
+                  <span>Abrir proyección diaria de flujo</span>
+                </button>
+              </div>
+            </article>
+          </aside>
+        </section>
       )}
 
       {/* Modal Directo 1: Pagar / Abonar Cuota de Cashea / Compra a Cuotas */}

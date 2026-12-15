@@ -5616,6 +5616,7 @@ export function App() {
                 setTxnModalInitialType('expense');
                 setTxnModalOpen(true);
               }}
+              onNewCommitment={() => setQuickCreateModalOpen(true)}
             />
           )}
 
