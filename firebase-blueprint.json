@@ -1,0 +1,110 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile for authenticated cloud synchronization ownership and account metadata.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the authenticated user.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Optional display name from Google account.",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional avatar URL from Google account.",
+          "maxLength": 512
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Application schema version synchronized by this account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "schemaVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VaultSlice": {
+      "title": "VaultSlice",
+      "description": "Domain-sharded financial data slice stored as native Firestore Maps and Lists (settings, wallets, categories, transaction chunks, goals, etc.).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this financial slice.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sliceKey": {
+          "type": "string",
+          "description": "Identifier of the domain slice (e.g., settings, wallets, txns_2026).",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "payload": {
+          "type": "object",
+          "description": "Native Firestore map wrapping the slice data under { data: ... }."
+        },
+        "itemCount": {
+          "type": "integer",
+          "description": "Optional count of items inside array-based slices for quick diagnostics."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest slice write."
+        }
+      },
+      "required": [
+        "ownerId",
+        "sliceKey",
+        "payload",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private user account profile containing PII isolated strictly to the authenticated owner."
+    },
+    "/users/{userId}/vault/{sliceId}": {
+      "schema": {
+        "$ref": "#/entities/VaultSlice"
+      },
+      "description": "Private domain-sharded financial vault slices owned exclusively by {userId}."
+    }
+  }
+}

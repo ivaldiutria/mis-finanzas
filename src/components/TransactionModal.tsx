@@ -1,14 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   AlertCircle,
   CheckCircle2,
   Clock,
+  History,
   Landmark,
-  ArrowRightLeft,
   Percent,
   ShoppingBag,
   Plus,
+  Minus,
   Trash2,
   ArrowUpRight,
   ArrowDownRight,
@@ -17,12 +18,18 @@ import {
   Tag,
   FileText,
   Repeat,
+  RotateCcw,
+  ChevronDown,
+  ChevronUp,
+  Sparkles,
+  Info,
 } from 'lucide-react';
 import {
   Category,
   CurrencyCode,
   ExchangeRateSource,
   ExpenseKind,
+  MarketList,
   Transaction,
   TransactionPurchasedItem,
   TransactionStatus,
@@ -37,6 +44,10 @@ import {
 } from '../utils/calculations';
 import { formatearMonto, formatearTasa } from '../services/bcvApi';
 import { obtenerTasaPorFecha } from '../utils/historicalRatesImporter';
+import {
+  buscarUltimoPrecioProducto,
+  normalizarClaveProducto,
+} from '../utils/priceTracker';
 import { UsdToVesHelper } from './UsdToVesHelper';
 
 export interface PresetTransactionValues {
@@ -51,6 +62,7 @@ export interface PresetTransactionValues {
   interbankFeeType?: 'pago_movil' | 'transferencia';
   paymentMethod?: string;
   forceCompletedStatus?: boolean;
+  alreadyPaidExternally?: boolean;
   enableItemizedMode?: boolean;
   storeName?: string;
   purchasedItems?: TransactionPurchasedItem[];
@@ -69,10 +81,55 @@ interface TransactionModalProps {
   preferManualByDefault: boolean;
   rateHistory?: RateHistoryEntry[];
   existingTransactions?: Transaction[];
+  marketLists?: MarketList[];
   locale: 'es-VE' | 'en-US';
   onClose: () => void;
   onSave: (txn: Transaction, feeTxn?: Transaction) => void;
 }
+
+type ExecutionMode = 'today' | 'before' | 'pending';
+
+function getLocalTimeHHMM(d: Date = new Date()): string {
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function extractTimeHHMMFromTxn(txn: Transaction): string {
+  const candidates = [txn.processedAt, txn.createdAt].filter(Boolean) as string[];
+  for (const raw of candidates) {
+    if (raw.includes('T') || raw.includes(':')) {
+      const parsed = new Date(raw);
+      if (!Number.isNaN(parsed.getTime())) {
+        return getLocalTimeHHMM(parsed);
+      }
+    }
+  }
+  const idCandidates = [txn.id, txn.parentTransactionId].filter(Boolean) as string[];
+  for (const c of idCandidates) {
+    const m = c.match(/(\d{13})/);
+    if (m) {
+      const ms = Number(m[1]);
+      if (Number.isFinite(ms) && ms >= 1577836800000 && ms <= 4102444800000) {
+        return getLocalTimeHHMM(new Date(ms));
+      }
+    }
+  }
+  return '12:00';
+}
+
+function buildIsoForDateAndTime(
+  dateIso: string,
+  timeHHMM: string,
+  seconds: number = 0,
+  millis: number = 0
+): string {
+  const [yyyy, mm, dd] = dateIso.split('-').map(Number);
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(timeHHMM);
+  const hh = match ? Number(match[1]) : 12;
+  const min = match ? Number(match[2]) : 0;
+  return new Date(yyyy || 2026, (mm || 1) - 1, dd || 1, hh, min, seconds, millis).toISOString();
+}
+
+const QUICK_STORES = ['Farmatodo', 'Locatel', 'Supermercado', 'Makro', 'Ferretería'];
 
 export const TransactionModal: React.FC<TransactionModalProps> = ({
   isOpen,
@@ -87,17 +144,23 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   preferManualByDefault,
   rateHistory = [],
   existingTransactions = [],
+  marketLists = [],
   locale,
   onClose,
   onSave,
 }) => {
   const [type, setType] = useState<TransactionType>(initialType);
   const [status, setStatus] = useState<TransactionStatus>('completed');
+  const [alreadyPaidExternally, setAlreadyPaidExternally] = useState<boolean>(false);
   const [walletId, setWalletId] = useState<string>('');
   const [date, setDate] = useState<string>(() => obtenerFechaLocalIso());
+  const [timeStr, setTimeStr] = useState<string>(() => getLocalTimeHHMM());
+  const [initialTimeStr, setInitialTimeStr] = useState<string>(() => getLocalTimeHHMM());
   const [description, setDescription] = useState<string>('');
   const [categoryId, setCategoryId] = useState<string>('');
   const [amountStr, setAmountStr] = useState<string>('');
+  const [useQuantityMultiplier, setUseQuantityMultiplier] = useState<boolean>(false);
+  const [quantityStr, setQuantityStr] = useState<string>('1');
   const [currency, setCurrency] = useState<CurrencyCode>('USD');
   const [rateSource, setRateSource] = useState<ExchangeRateSource>('bcv');
   const [lockedOfficialRate, setLockedOfficialRate] = useState<number | null>(null);
@@ -109,6 +172,44 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [isRecurring, setIsRecurring] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
+
+  // Estados para automatización de comisiones bancarias (Pago Móvil / Transferencia a otro banco)
+  const [isOtherBank, setIsOtherBank] = useState<boolean>(false);
+  const [interbankType, setInterbankType] = useState<'pago_movil' | 'transferencia'>('pago_movil');
+  const [transferFeeMode, setTransferFeeMode] = useState<'fixed_ves' | 'percent'>('fixed_ves');
+  const [feePercentStr, setFeePercentStr] = useState<string>('0.3');
+
+  // Estados para Compra con Desglose de Artículos ("Tipo Compras Farmatodo")
+  const [isItemizedPurchase, setIsItemizedPurchase] = useState<boolean>(false);
+  const [storeName, setStoreName] = useState<string>('');
+  const [purchasedItems, setPurchasedItems] = useState<TransactionPurchasedItem[]>([]);
+  const [newItemName, setNewItemName] = useState<string>('');
+  const [newItemQtyStr, setNewItemQtyStr] = useState<string>('1');
+  const [newItemPriceStr, setNewItemPriceStr] = useState<string>('');
+
+  // Auto-sugerencia inteligente desde historial (solo en registros nuevos)
+  const userEditedCategoryRef = useRef<boolean>(false);
+  const userEditedWalletRef = useRef<boolean>(false);
+  const userEditedExpenseTypeRef = useRef<boolean>(false);
+  const amountInputRef = useRef<HTMLInputElement | null>(null);
+  const quantityInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [autoSuggestionInfo, setAutoSuggestionInfo] = useState<{
+    matchedLabel: string;
+    summaryText: string;
+    prevCategoryId: string;
+    prevWalletId: string;
+    prevExpenseType: ExpenseKind;
+  } | null>(null);
+
+  const activeWallets = wallets.filter(
+    (w) =>
+      (w.active && !w.isThirdPartyExpenseAccount) ||
+      w.id === walletId ||
+      w.id === editingTransaction?.walletId ||
+      w.id === presetValues?.walletId
+  );
 
   const applyRateForSelectedDate = (targetDateIso: string) => {
     setDate(targetDateIso);
@@ -132,32 +233,14 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     }
   };
 
-  // Estados para automatización de comisiones bancarias (Pago Móvil / Transferencia a otro banco)
-  const [isOtherBank, setIsOtherBank] = useState<boolean>(false);
-  const [interbankType, setInterbankType] = useState<'pago_movil' | 'transferencia'>('pago_movil');
-  const [transferFeeMode, setTransferFeeMode] = useState<'fixed_ves' | 'percent'>('fixed_ves');
-  const [feePercentStr, setFeePercentStr] = useState<string>('0.3');
-
-  // Estados para Compra con Desglose de Artículos ("Tipo Compras Farmatodo")
-  const [isItemizedPurchase, setIsItemizedPurchase] = useState<boolean>(false);
-  const [storeName, setStoreName] = useState<string>('');
-  const [purchasedItems, setPurchasedItems] = useState<TransactionPurchasedItem[]>([]);
-  const [newItemName, setNewItemName] = useState<string>('');
-  const [newItemQtyStr, setNewItemQtyStr] = useState<string>('1');
-  const [newItemPriceStr, setNewItemPriceStr] = useState<string>('');
-
-  const activeWallets = wallets.filter(
-    (w) =>
-      (w.active && !w.isThirdPartyExpenseAccount) ||
-      w.id === walletId ||
-      w.id === editingTransaction?.walletId ||
-      w.id === presetValues?.walletId
-  );
-
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg(null);
     setDateRateHint(null);
+    setAutoSuggestionInfo(null);
+    userEditedCategoryRef.current = Boolean(editingTransaction || presetValues?.categoryId);
+    userEditedWalletRef.current = Boolean(editingTransaction || presetValues?.walletId);
+    userEditedExpenseTypeRef.current = Boolean(editingTransaction || presetValues?.expenseType);
     const defaultWallet =
       wallets.find((w) => w.active && !w.isThirdPartyExpenseAccount)?.id ||
       wallets.find((w) => !w.isThirdPartyExpenseAccount)?.id ||
@@ -165,11 +248,17 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       '';
 
     if (editingTransaction) {
+      const isPrior = Boolean(editingTransaction.alreadyPaidExternally);
       setType(editingTransaction.type);
       setStatus(
         presetValues?.forceCompletedStatus
           ? 'completed'
-          : editingTransaction.status || 'completed'
+          : isPrior
+            ? 'completed'
+            : editingTransaction.status || 'completed'
+      );
+      setAlreadyPaidExternally(
+        presetValues?.forceCompletedStatus ? false : isPrior
       );
       setWalletId(editingTransaction.walletId || defaultWallet);
       setDate(
@@ -177,9 +266,28 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           ? obtenerFechaLocalIso()
           : editingTransaction.date
       );
+      const nextTime = presetValues?.forceCompletedStatus
+        ? getLocalTimeHHMM()
+        : extractTimeHHMMFromTxn(editingTransaction);
+      setTimeStr(nextTime);
+      setInitialTimeStr(nextTime);
       setDescription(editingTransaction.description);
       setCategoryId(editingTransaction.categoryId);
-      setAmountStr(String(editingTransaction.amount));
+      const hasSavedMultiplier =
+        editingTransaction.type === 'expense' &&
+        typeof editingTransaction.quantity === 'number' &&
+        Number.isFinite(editingTransaction.quantity) &&
+        editingTransaction.quantity > 0 &&
+        typeof editingTransaction.unitAmount === 'number' &&
+        Number.isFinite(editingTransaction.unitAmount) &&
+        editingTransaction.unitAmount > 0;
+      setUseQuantityMultiplier(hasSavedMultiplier);
+      setQuantityStr(hasSavedMultiplier ? String(editingTransaction.quantity) : '1');
+      setAmountStr(
+        hasSavedMultiplier
+          ? String(editingTransaction.unitAmount)
+          : String(editingTransaction.amount)
+      );
       setCurrency(editingTransaction.currency);
       setSource(editingTransaction.source || '');
       setPaymentMethod(editingTransaction.paymentMethod || '');
@@ -187,8 +295,17 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setIsRecurring(Boolean(editingTransaction.isRecurring));
       setNotes(editingTransaction.notes || '');
 
-      if (editingTransaction.currency === 'VES') {
-        const rawSavedRate = editingTransaction.exchangeRate || officialRate || defaultManualRate || 0;
+      const hasSavedRate =
+        typeof editingTransaction.exchangeRate === 'number' &&
+        Number.isFinite(editingTransaction.exchangeRate) &&
+        editingTransaction.exchangeRate > 0;
+
+      if (editingTransaction.currency === 'VES' || hasSavedRate) {
+        const rawSavedRate =
+          (hasSavedRate ? editingTransaction.exchangeRate : null) ||
+          officialRate ||
+          defaultManualRate ||
+          0;
         const savedRate = rawSavedRate > 0 ? Number(rawSavedRate.toFixed(2)) : 0;
         setLockedOfficialRate(
           editingTransaction.exchangeRateSource === 'bcv'
@@ -203,9 +320,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         setManualRateStr(savedRate > 0 ? String(savedRate) : '');
       } else {
         setLockedOfficialRate(officialRate ? Number(officialRate.toFixed(2)) : null);
-        setRateSource(officialRate ? 'bcv' : 'manual');
+        const useManual =
+          preferManualByDefault || (!officialRate && Boolean(defaultManualRate));
+        setRateSource(useManual ? 'manual' : 'bcv');
         setManualRateStr(
-          defaultManualRate ? String(Number(defaultManualRate.toFixed(2))) : ''
+          defaultManualRate
+            ? String(Number(defaultManualRate.toFixed(2)))
+            : officialRate
+              ? String(Number(officialRate.toFixed(2)))
+              : ''
         );
       }
 
@@ -220,7 +343,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setNewItemPriceStr('');
 
       const initInterbankType = editingTransaction.interbankFeeType || 'pago_movil';
-      setIsOtherBank(Boolean(editingTransaction.isInterbankTransfer));
+      const initOtherBank = !isPrior && Boolean(editingTransaction.isInterbankTransfer);
+      setIsOtherBank(initOtherBank);
       setInterbankType(initInterbankType);
       const editWallet = wallets.find((w) => w.id === (editingTransaction.walletId || defaultWallet));
       const editTrMode =
@@ -260,12 +384,26 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           setFeePercentStr(String(defPmPct));
         }
       }
+
+      const hasExtraData = Boolean(
+        initOtherBank ||
+          (editingTransaction.notes && editingTransaction.notes.trim()) ||
+          (editingTransaction.paymentMethod &&
+            editingTransaction.paymentMethod.trim() &&
+            editingTransaction.paymentMethod.trim() !== editWallet?.name)
+      );
+      setShowAdvanced(hasExtraData);
     } else {
+      const presetPrior = Boolean(presetValues?.alreadyPaidExternally);
       setType(initialType);
       setStatus('completed');
+      setAlreadyPaidExternally(presetPrior);
       const pickedWalletId = presetValues?.walletId || defaultWallet;
       setWalletId(pickedWalletId);
       setDate(obtenerFechaLocalIso());
+      const nowTime = getLocalTimeHHMM();
+      setTimeStr(nowTime);
+      setInitialTimeStr(nowTime);
       setDescription(presetValues?.description || '');
       const availableCats = categories.filter(
         (c) => c.type === initialType && c.active
@@ -276,6 +414,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           ? presetValues.categoryId
           : availableCats[0]?.id || '';
       setCategoryId(matchedCat);
+      setUseQuantityMultiplier(false);
+      setQuantityStr('1');
       setAmountStr(
         presetValues?.amount != null && presetValues.amount > 0
           ? String(presetValues.amount)
@@ -309,7 +449,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setNewItemName('');
       setNewItemQtyStr('1');
       setNewItemPriceStr('');
-      const isOther = Boolean(presetValues?.isInterbankTransfer);
+      const isOther = !presetPrior && Boolean(presetValues?.isInterbankTransfer);
       setIsOtherBank(isOther);
       const chosenType = presetValues?.interbankFeeType || 'pago_movil';
       setInterbankType(chosenType);
@@ -339,8 +479,26 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               : 0;
         setFeePercentStr(String(defPmPct));
       }
+
+      setShowAdvanced(Boolean(isOther || presetValues?.notes || presetValues?.paymentMethod));
+
+      // Focus amount field on fresh modal open (desktop/tablet)
+      window.setTimeout(() => {
+        if (!presetValues?.amount) {
+          amountInputRef.current?.focus();
+        }
+      }, 60);
     }
-  }, [isOpen, editingTransaction, initialType, presetValues, wallets, officialRate, defaultManualRate, preferManualByDefault]);
+  }, [
+    isOpen,
+    editingTransaction,
+    initialType,
+    presetValues,
+    wallets,
+    officialRate,
+    defaultManualRate,
+    preferManualByDefault,
+  ]);
 
   // Actualizar tasa de comisión predeterminada cuando el usuario cambia de billetera o tipo de operación
   useEffect(() => {
@@ -390,9 +548,160 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     }
   }, [type, categories, isOpen, categoryId]);
 
-  if (!isOpen) return null;
+  // Auto-sugerir categoría, cuenta y clasificación según historial al escribir >= 3 letras
+  useEffect(() => {
+    if (!isOpen || editingTransaction) return;
+    const query = normalizarClaveProducto(description);
+    if (query.length < 3) {
+      return;
+    }
 
-  const parsedAmount = Number(amountStr.replace(',', '.'));
+    const activeCatSet = new Set(
+      categories.filter((c) => c.type === type && c.active).map((c) => c.id)
+    );
+    const activeWalletSet = new Set(
+      wallets
+        .filter((w) => w.active && !w.isThirdPartyExpenseAccount)
+        .map((w) => w.id)
+    );
+
+    const bucketMap = new Map<
+      string,
+      {
+        categoryId: string;
+        walletId: string;
+        expenseType: ExpenseKind;
+        matchedLabel: string;
+        score: number;
+        latestDate: string;
+      }
+    >();
+
+    for (const t of existingTransactions) {
+      if (t.type !== type || t.parentTransactionId) continue;
+      const rawDesc = (t.description || '').trim();
+      const normDesc = normalizarClaveProducto(rawDesc);
+      if (!normDesc) continue;
+
+      let matchScore = 0;
+      if (normDesc === query) matchScore = 100;
+      else if (normDesc.startsWith(query) || query.startsWith(normDesc))
+        matchScore = 60;
+      else if (normDesc.includes(query)) matchScore = 30;
+      if (matchScore === 0) continue;
+
+      const catOk = activeCatSet.has(t.categoryId) ? t.categoryId : '';
+      const walOk =
+        t.walletId && activeWalletSet.has(t.walletId) ? t.walletId : '';
+      const expOk: ExpenseKind =
+        t.expenseType === 'fixed' ? 'fixed' : 'variable';
+      if (!catOk && !walOk) continue;
+
+      const bucketKey = `${catOk}|${walOk}|${expOk}`;
+      const prevBucket = bucketMap.get(bucketKey);
+      if (prevBucket) {
+        prevBucket.score += matchScore;
+        if (t.date > prevBucket.latestDate) {
+          prevBucket.latestDate = t.date;
+          prevBucket.matchedLabel = rawDesc;
+        }
+      } else {
+        bucketMap.set(bucketKey, {
+          categoryId: catOk,
+          walletId: walOk,
+          expenseType: expOk,
+          matchedLabel: rawDesc,
+          score: matchScore,
+          latestDate: t.date || '',
+        });
+      }
+    }
+
+    const best = Array.from(bucketMap.values()).sort(
+      (a, b) =>
+        b.score - a.score || b.latestDate.localeCompare(a.latestDate)
+    )[0];
+
+    if (!best) return;
+
+    const prevSnapshot = {
+      prevCategoryId: categoryId,
+      prevWalletId: walletId,
+      prevExpenseType: expenseType,
+    };
+
+    const appliedParts: string[] = [];
+
+    if (!userEditedCategoryRef.current && best.categoryId) {
+      if (best.categoryId !== categoryId) {
+        setCategoryId(best.categoryId);
+      }
+      const catObj = categories.find((c) => c.id === best.categoryId);
+      if (catObj) appliedParts.push(catObj.name);
+    }
+
+    if (!alreadyPaidExternally && !userEditedWalletRef.current && best.walletId) {
+      if (best.walletId !== walletId) {
+        setWalletId(best.walletId);
+      }
+      const walObj = wallets.find((w) => w.id === best.walletId);
+      if (walObj) appliedParts.push(walObj.name);
+    }
+
+    if (
+      type === 'expense' &&
+      !userEditedExpenseTypeRef.current &&
+      best.expenseType
+    ) {
+      if (best.expenseType !== expenseType) {
+        setExpenseType(best.expenseType);
+      }
+      appliedParts.push(best.expenseType === 'fixed' ? 'Fijo' : 'Variable');
+    }
+
+    if (appliedParts.length > 0) {
+      setAutoSuggestionInfo((prev) => ({
+        matchedLabel: best.matchedLabel,
+        summaryText: appliedParts.join(' · '),
+        prevCategoryId: prev ? prev.prevCategoryId : prevSnapshot.prevCategoryId,
+        prevWalletId: prev ? prev.prevWalletId : prevSnapshot.prevWalletId,
+        prevExpenseType: prev
+          ? prev.prevExpenseType
+          : prevSnapshot.prevExpenseType,
+      }));
+    }
+  }, [
+    isOpen,
+    editingTransaction,
+    description,
+    type,
+    alreadyPaidExternally,
+    existingTransactions,
+    categories,
+    wallets,
+  ]);
+
+  // Cerrar con tecla Escape
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
+  const parsedUnitAmount = Number(amountStr.replace(',', '.'));
+  const isQuantityActive = type === 'expense' && useQuantityMultiplier;
+  const parsedQuantity = Number(quantityStr.replace(',', '.'));
+  const hasValidQuantity = Number.isFinite(parsedQuantity) && parsedQuantity > 0;
+  const parsedAmount = isQuantityActive
+    ? Number.isFinite(parsedUnitAmount) && parsedUnitAmount > 0 && hasValidQuantity
+      ? Number((parsedUnitAmount * parsedQuantity).toFixed(2))
+      : NaN
+    : parsedUnitAmount;
   const selectedRateValue =
     rateSource === 'bcv'
       ? lockedOfficialRate
@@ -406,6 +715,96 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       : null;
 
   const activeExchangeRate = currency === 'USD' ? null : validSelectedRate;
+  const referenceExchangeRate =
+    validSelectedRate || officialRate || defaultManualRate || null;
+
+  const quickPriceMatch = useMemo(() => {
+    if (
+      !isOpen ||
+      type !== 'expense' ||
+      !isItemizedPurchase ||
+      newItemName.trim().length < 3
+    ) {
+      return null;
+    }
+    return buscarUltimoPrecioProducto(
+      existingTransactions,
+      marketLists,
+      newItemName,
+      referenceExchangeRate
+    );
+  }, [
+    isOpen,
+    type,
+    isItemizedPurchase,
+    newItemName,
+    existingTransactions,
+    marketLists,
+    referenceExchangeRate,
+  ]);
+
+  const suggestedPriceInModalCurrency = useMemo(() => {
+    if (!quickPriceMatch) return null;
+    if (quickPriceMatch.currency === currency) {
+      return quickPriceMatch.unitPriceOriginal;
+    }
+    if (currency === 'USD') {
+      if (quickPriceMatch.unitPriceUsd != null && quickPriceMatch.unitPriceUsd > 0) {
+        return quickPriceMatch.unitPriceUsd;
+      }
+      if (referenceExchangeRate && referenceExchangeRate > 0) {
+        return Number(
+          (quickPriceMatch.unitPriceOriginal / referenceExchangeRate).toFixed(2)
+        );
+      }
+      return null;
+    }
+    if (quickPriceMatch.unitPriceVes != null && quickPriceMatch.unitPriceVes > 0) {
+      return quickPriceMatch.unitPriceVes;
+    }
+    if (referenceExchangeRate && referenceExchangeRate > 0) {
+      return Number(
+        (quickPriceMatch.unitPriceOriginal * referenceExchangeRate).toFixed(2)
+      );
+    }
+    return null;
+  }, [quickPriceMatch, currency, referenceExchangeRate]);
+
+  if (!isOpen) return null;
+
+  const executionMode: ExecutionMode =
+    status === 'pending'
+      ? 'pending'
+      : alreadyPaidExternally
+        ? 'before'
+        : 'today';
+
+  const handleSelectExecutionMode = (mode: ExecutionMode) => {
+    if (mode === 'today') {
+      setStatus('completed');
+      setAlreadyPaidExternally(false);
+    } else if (mode === 'before') {
+      setStatus('completed');
+      setAlreadyPaidExternally(true);
+      setIsOtherBank(false);
+    } else {
+      setStatus('pending');
+      setAlreadyPaidExternally(false);
+    }
+  };
+
+  const handleUndoAutoSuggestion = () => {
+    if (!autoSuggestionInfo) return;
+    userEditedCategoryRef.current = true;
+    userEditedWalletRef.current = true;
+    userEditedExpenseTypeRef.current = true;
+    if (autoSuggestionInfo.prevCategoryId) {
+      setCategoryId(autoSuggestionInfo.prevCategoryId);
+    }
+    setWalletId(autoSuggestionInfo.prevWalletId);
+    setExpenseType(autoSuggestionInfo.prevExpenseType);
+    setAutoSuggestionInfo(null);
+  };
 
   const handleAddPurchasedItem = () => {
     const cleanName = newItemName.trim();
@@ -468,22 +867,24 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       ? parsedAmount * validSelectedRate
       : 0;
 
-  // Cálculos de comisión bancaria interbancaria en tiempo real
+  // Cálculos de comisión bancaria interbancaria en tiempo real (deshabilitado en modo "Pagado antes" y en tarjetas de crédito)
   const selectedWalletObj = wallets.find((w) => w.id === walletId);
+  const isSelectedCreditCard = Boolean(
+    selectedWalletObj?.isCreditCard || selectedWalletObj?.type === 'credit_card'
+  );
   const parsedFeePct = Math.max(0, Number(feePercentStr.replace(',', '.')) || 0);
+  const canApplyBankFee =
+    type === 'expense' && !alreadyPaidExternally && !isSelectedCreditCard;
 
   const rawFeeAmount =
-    type === 'expense' && isOtherBank && Number.isFinite(parsedAmount) && parsedAmount > 0
+    canApplyBankFee && isOtherBank && Number.isFinite(parsedAmount) && parsedAmount > 0
       ? (parsedAmount * parsedFeePct) / 100
       : 0;
 
   let calculatedFeeAmount = rawFeeAmount;
   let isMinimumFeeApplied = false;
 
-  // Reglas bancarias en Bolívares (VES):
-  // - Pago móvil: SIEMPRE cobra comisión sin importar si es del mismo banco (0.30% con piso mínimo de 14 Bs).
-  // - Transferencias a otros bancos: puede ser un % (ej. Todoticket) o un monto fijo en Bs (ej. 54 Bs).
-  if (type === 'expense' && isOtherBank && Number.isFinite(parsedAmount) && parsedAmount > 0) {
+  if (canApplyBankFee && isOtherBank && Number.isFinite(parsedAmount) && parsedAmount > 0) {
     if (interbankType === 'pago_movil') {
       if (currency === 'VES' || selectedWalletObj?.currency === 'VES') {
         const pct = parsedFeePct > 0 ? parsedFeePct : 0.3;
@@ -501,7 +902,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         calculatedFeeAmount = (parsedAmount * parsedFeePct) / 100;
         isMinimumFeeApplied = false;
       } else {
-        calculatedFeeAmount = parsedFeePct; // Monto fijo en Bs (ej. 54 Bs)
+        calculatedFeeAmount = parsedFeePct;
         isMinimumFeeApplied = true;
       }
     }
@@ -525,19 +926,27 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setErrorMsg(null);
 
     if (!description.trim()) {
-      setErrorMsg('Por favor ingresa una descripción clara para el movimiento.');
+      setErrorMsg('Ingresa una descripción clara para el movimiento.');
       return;
     }
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      setErrorMsg('Por favor selecciona una fecha válida.');
+      setErrorMsg('Selecciona una fecha válida.');
       return;
     }
     if (!categoryId) {
-      setErrorMsg('Por favor selecciona una categoría.');
+      setErrorMsg('Selecciona una categoría.');
+      return;
+    }
+    if (!Number.isFinite(parsedUnitAmount) || parsedUnitAmount <= 0) {
+      setErrorMsg('El monto debe ser un número positivo mayor que cero.');
+      return;
+    }
+    if (isQuantityActive && !hasValidQuantity) {
+      setErrorMsg('Ingresa una cantidad válida mayor que cero.');
       return;
     }
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      setErrorMsg('El importe debe ser un número positivo mayor que cero.');
+      setErrorMsg('El monto total debe ser un número positivo mayor que cero.');
       return;
     }
 
@@ -551,11 +960,18 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         activeExchangeRate <= 0
       ) {
         setErrorMsg(
-          'Para registrar un movimiento en bolívares (VES) debes contar con una tasa de cambio válida mayor que cero.'
+          'Para registrar un movimiento en bolívares (VES) necesitas una tasa de cambio válida mayor que cero.'
         );
         return;
       }
       finalRate = Number(activeExchangeRate.toFixed(2));
+      finalRateSource = rateSource === 'bcv' ? 'bcv' : 'manual';
+    } else if (
+      validSelectedRate &&
+      Number.isFinite(validSelectedRate) &&
+      validSelectedRate > 0
+    ) {
+      finalRate = Number(validSelectedRate.toFixed(2));
       finalRateSource = rateSource === 'bcv' ? 'bcv' : 'manual';
     }
 
@@ -564,9 +980,22 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         ? parsedAmount
         : calcularEquivalenteUsd(parsedAmount, 'VES', finalRate);
 
-    const nowIso = new Date().toISOString();
+    const now = new Date();
+    const cleanTime = /^([01]\d|2[0-3]):([0-5]\d)$/.test(timeStr)
+      ? timeStr
+      : getLocalTimeHHMM(now);
+    const userChangedDateOrTime = editingTransaction
+      ? cleanTime !== initialTimeStr || date !== editingTransaction.date
+      : cleanTime !== initialTimeStr;
 
-    // Si el usuario escribió un artículo en la cajita pero olvidó darle "+ Agregar", lo incluimos automáticamente
+    const targetTimestampIso =
+      editingTransaction && !userChangedDateOrTime && editingTransaction.processedAt
+        ? editingTransaction.processedAt
+        : !editingTransaction && cleanTime === initialTimeStr
+          ? buildIsoForDateAndTime(date, cleanTime, now.getSeconds(), now.getMilliseconds())
+          : buildIsoForDateAndTime(date, cleanTime, 0, 0);
+
+    // Si el usuario escribió un artículo en la cajita pero olvidó darle "Agregar", lo incluimos automáticamente
     let finalPurchasedItems = [...purchasedItems];
     if (type === 'expense' && isItemizedPurchase && newItemName.trim()) {
       const rawQty = Number(newItemQtyStr.replace(',', '.'));
@@ -590,12 +1019,18 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         ? storeName.trim()
         : undefined;
 
+    const isPriorRecord = alreadyPaidExternally && status === 'completed';
+    const effectiveOtherBank = type === 'expense' && !isPriorRecord && isOtherBank;
+
     const newTxn: Transaction = {
-      id: editingTransaction ? editingTransaction.id : `txn_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      id: editingTransaction
+        ? editingTransaction.id
+        : `txn_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       date,
       type,
-      status,
-      walletId: walletId || undefined,
+      status: isPriorRecord ? 'completed' : status,
+      walletId: isPriorRecord ? undefined : walletId || undefined,
+      alreadyPaidExternally: isPriorRecord ? true : undefined,
       description: description.trim(),
       categoryId,
       amount: parsedAmount,
@@ -606,22 +1041,24 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       source: type === 'income' ? source.trim() : undefined,
       paymentMethod:
         paymentMethod.trim() ||
-        (selectedWalletObj ? selectedWalletObj.name : undefined),
+        (!isPriorRecord && selectedWalletObj ? selectedWalletObj.name : undefined),
       expenseType: type === 'expense' ? expenseType : undefined,
       isRecurring: type === 'expense' ? isRecurring : undefined,
       notes: notes.trim(),
       isDemo: editingTransaction?.isDemo ?? false,
-      createdAt: editingTransaction?.createdAt || nowIso,
+      createdAt: !editingTransaction
+        ? targetTimestampIso
+        : userChangedDateOrTime
+          ? targetTimestampIso
+          : editingTransaction.createdAt || targetTimestampIso,
       processedAt:
-        status === 'completed'
-          ? editingTransaction?.status === 'completed' && editingTransaction?.processedAt
-            ? editingTransaction.processedAt
-            : nowIso
+        status === 'completed' || isPriorRecord
+          ? targetTimestampIso
           : editingTransaction?.processedAt,
-      isInterbankTransfer: type === 'expense' ? isOtherBank : false,
-      interbankFeeType: type === 'expense' && isOtherBank ? interbankType : undefined,
+      isInterbankTransfer: effectiveOtherBank,
+      interbankFeeType: effectiveOtherBank ? interbankType : undefined,
       interbankFeeAmount:
-        type === 'expense' && isOtherBank && calculatedFeeAmount > 0
+        effectiveOtherBank && calculatedFeeAmount > 0
           ? Number(calculatedFeeAmount.toFixed(4))
           : undefined,
       storeName: cleanStoreName,
@@ -629,12 +1066,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         type === 'expense' && isItemizedPurchase && finalPurchasedItems.length > 0
           ? finalPurchasedItems
           : undefined,
+      quantity: isQuantityActive ? Number(parsedQuantity.toFixed(4)) : undefined,
+      unitAmount: isQuantityActive ? Number(parsedUnitAmount.toFixed(2)) : undefined,
     };
 
     let feeTxn: Transaction | undefined = undefined;
-    if (type === 'expense' && isOtherBank && calculatedFeeAmount > 0) {
+    if (effectiveOtherBank && calculatedFeeAmount > 0) {
       const bankFeesCatId = obtenerIdCategoriaComisionBancaria(categories);
-
       const feeTxnId = `txn_${Date.now()}_fee_${Math.random().toString(36).slice(2, 7)}`;
       newTxn.interbankFeeTxnId = feeTxnId;
 
@@ -642,7 +1080,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         id: feeTxnId,
         date,
         type: 'expense',
-        status, // 'completed' afecta inmediatamente el saldo real de la wallet
+        status,
         walletId: walletId || undefined,
         description: `Comisión bancaria (${interbankType === 'pago_movil' ? 'Pago Móvil' : 'Transferencia'}) - ${description.trim()}`,
         categoryId: bankFeesCatId,
@@ -655,8 +1093,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           ? `Comisión bancaria de ${formatearMonto(calculatedFeeAmount, currency, locale)} por ${interbankType === 'pago_movil' ? 'Pago Móvil (piso mínimo 14 Bs)' : 'transferencia a otro banco (tarifa fija 54 Bs)'} aplicada al gasto "${description.trim()}".`
           : `Comisión de ${parsedFeePct}% por ${interbankType === 'pago_movil' ? 'Pago Móvil' : 'transferencia a otro banco'} aplicada al gasto "${description.trim()}".`,
         isDemo: editingTransaction?.isDemo ?? false,
-        createdAt: nowIso,
-        processedAt: status === 'completed' ? nowIso : undefined,
+        createdAt: targetTimestampIso,
+        processedAt: status === 'completed' ? targetTimestampIso : undefined,
         parentTransactionId: newTxn.id,
       };
     }
@@ -669,178 +1107,627 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     (c) => c.type === type && (c.active || c.id === categoryId)
   );
 
+  const isIncome = type === 'income';
+  const hasValidAmount = Number.isFinite(parsedAmount) && parsedAmount > 0;
+  const advancedActiveSummary = [
+    canApplyBankFee && isOtherBank
+      ? interbankType === 'pago_movil'
+        ? 'Comisión Pago Móvil'
+        : 'Comisión Transferencia'
+      : null,
+    paymentMethod.trim() ? paymentMethod.trim() : null,
+    notes.trim() ? 'Con nota' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const submitLabel = editingTransaction
+    ? 'Guardar cambios'
+    : executionMode === 'before'
+      ? isIncome
+        ? 'Registrar ingreso anterior'
+        : 'Registrar pago anterior'
+      : executionMode === 'pending'
+        ? isIncome
+          ? 'Programar ingreso'
+          : 'Programar gasto'
+        : isIncome
+          ? 'Registrar ingreso'
+          : 'Registrar gasto';
+
   return (
-    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/65 backdrop-blur-xs p-2 sm:p-4 overflow-y-auto">
-      <div className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden my-auto max-h-[92vh] flex flex-col">
-        {/* Cabecera amigable con icono contextual */}
-        <div className="flex items-center justify-between px-5 sm:px-6 py-4 bg-[var(--surface-subtle)] border-b border-[var(--border-hairline)] shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 border ${
-                type === 'income'
-                  ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
-                  : isItemizedPurchase
-                    ? 'bg-[var(--pink-primary)]/15 text-[var(--pink-primary)] border-[var(--pink-primary)]/30'
-                    : 'bg-rose-500/15 text-rose-500 border-rose-500/30'
-              }`}
-            >
-              {type === 'income' ? (
-                <ArrowUpRight className="w-5 h-5" />
-              ) : isItemizedPurchase ? (
-                <ShoppingBag className="w-5 h-5" />
-              ) : (
-                <ArrowDownRight className="w-5 h-5" />
-              )}
-            </div>
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs sm:p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="transaction-modal-title"
+        className="w-full sm:max-w-[580px] max-h-[94dvh] sm:max-h-[90vh] flex flex-col bg-[var(--surface)] sm:rounded-2xl rounded-t-2xl border border-[var(--border-hairline)] shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+      >
+        {/* Header limpio y estructurado */}
+        <div className="shrink-0 px-5 sm:px-6 pt-5 pb-4 border-b border-[var(--border-hairline)] space-y-3.5">
+          <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-bold text-[var(--text-primary)] truncate">
+              <h2
+                id="transaction-modal-title"
+                className="text-lg font-bold tracking-tight text-[var(--text-primary)] leading-snug"
+              >
                 {editingTransaction
-                  ? isItemizedPurchase
-                    ? 'Editar compra detallada'
-                    : 'Editar movimiento'
-                  : type === 'income'
-                    ? 'Nuevo ingreso'
-                    : isItemizedPurchase
-                      ? 'Compra detallada (Tipo Farmatodo)'
-                      : 'Nuevo gasto o pago'}
+                  ? 'Editar movimiento'
+                  : isItemizedPurchase && !isIncome
+                    ? 'Compra detallada'
+                    : 'Registrar movimiento'}
               </h2>
-              <p className="text-xs text-[var(--text-secondary)] truncate">
-                {type === 'income'
-                  ? 'Registra una entrada de dinero en tus cuentas'
-                  : isItemizedPurchase
-                    ? 'Anota los artículos comprados y descuenta el monto total'
-                    : 'Registra un pago o salida de dinero de forma rápida'}
+              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                {executionMode === 'before'
+                  ? 'Historial sin modificar el saldo de tus billeteras'
+                  : executionMode === 'pending'
+                    ? 'Movimiento programado para tu saldo proyectado'
+                    : 'Actualiza tus estadísticas y saldo al instante'}
               </p>
             </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 -mr-1.5 -mt-1 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition-colors"
+              aria-label="Cerrar ventana"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)] rounded-xl transition-colors shrink-0"
-            aria-label="Cerrar modal"
-          >
-            <X className="w-5 h-5" />
-          </button>
+
+          {/* Selector de naturaleza (Gasto / Ingreso) + acceso rápido a Desglose */}
+          <div className="flex items-center gap-2">
+            <div className="flex-1 grid grid-cols-2 p-1 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
+              <button
+                type="button"
+                onClick={() => setType('expense')}
+                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-semibold transition-all ${
+                  !isIncome
+                    ? 'bg-[var(--surface)] text-[var(--expense-color)] shadow-xs border border-[var(--border-hairline)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
+                }`}
+              >
+                <ArrowDownRight className="w-3.5 h-3.5" />
+                <span>Gasto</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setType('income');
+                  setIsItemizedPurchase(false);
+                  setUseQuantityMultiplier(false);
+                  setQuantityStr('1');
+                }}
+                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-semibold transition-all ${
+                  isIncome
+                    ? 'bg-[var(--surface)] text-[var(--income-color)] shadow-xs border border-[var(--border-hairline)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
+                }`}
+              >
+                <ArrowUpRight className="w-3.5 h-3.5" />
+                <span>Ingreso</span>
+              </button>
+            </div>
+
+            {!isIncome && (
+              <button
+                type="button"
+                onClick={() => setIsItemizedPurchase((v) => !v)}
+                className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold border transition-colors ${
+                  isItemizedPurchase
+                    ? 'bg-[var(--pink-light)] text-[var(--pink-primary)] border-[var(--pink-primary)]/40'
+                    : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]'
+                }`}
+                title="Añadir lista de productos y tienda"
+              >
+                <ShoppingBag className="w-3.5 h-3.5" />
+                <span>Desglose</span>
+                {purchasedItems.length > 0 && (
+                  <span className="font-mono-tabular text-[10px] opacity-90">
+                    ({purchasedItems.length})
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1">
+        {/* Cuerpo scrollable del formulario */}
+        <form
+          id="transaction-modal-form"
+          onSubmit={handleSubmit}
+          className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-5"
+        >
           {errorMsg && (
-            <div className="flex items-start gap-2.5 p-3 rounded-2xl bg-[var(--expense-bg)] border border-[var(--expense-border)] text-xs text-[var(--expense-text-dark)]">
+            <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-[var(--expense-bg)] border border-[var(--expense-color)]/30 text-[var(--expense-color)] text-xs font-medium">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{errorMsg}</span>
             </div>
           )}
 
-          {/* Barra superior compacta: Tipo (Ingreso / Gasto) y Estado (Completado / Pendiente) */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
-            {!isItemizedPurchase ? (
-              <div className="grid grid-cols-2 p-1 bg-[var(--surface-subtle)] rounded-xl border border-[var(--border-hairline)]">
+          {/* 1. BLOQUE PRINCIPAL DE MONTO Y MONEDA */}
+          <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="txn-amount-input"
+                className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]"
+              >
+                {isIncome
+                  ? 'Monto recibido'
+                  : isQuantityActive
+                    ? 'Precio unitario'
+                    : 'Monto del gasto'}
+              </label>
+
+              <div className="inline-flex p-0.5 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)]">
                 <button
                   type="button"
-                  onClick={() => setType('expense')}
-                  className={`py-1.5 px-3 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
-                    type === 'expense'
-                      ? 'bg-rose-600 text-white shadow-xs'
+                  onClick={() => setCurrency('USD')}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                    currency === 'USD'
+                      ? 'bg-[var(--pink-primary)] text-white'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  <ArrowDownRight className="w-3.5 h-3.5" />
-                  <span>Gasto</span>
+                  USD
                 </button>
                 <button
                   type="button"
-                  onClick={() => setType('income')}
-                  className={`py-1.5 px-3 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
-                    type === 'income'
-                      ? 'bg-emerald-600 text-white shadow-xs'
+                  onClick={() => setCurrency('VES')}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                    currency === 'VES'
+                      ? 'bg-[var(--pink-primary)] text-white'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                  <span>Ingreso</span>
+                  Bs (VES)
                 </button>
               </div>
-            ) : (
-              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--pink-primary)]/10 border border-[var(--pink-primary)]/25 text-xs font-bold text-[var(--pink-primary)]">
-                <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
-                <span>Modo compra detallada ({purchasedItems.length} art.)</span>
+            </div>
+
+            <div className="flex items-baseline gap-2">
+              <span
+                className={`text-2xl sm:text-3xl font-bold select-none ${
+                  isIncome ? 'text-[var(--income-color)]' : 'text-[var(--text-primary)]'
+                }`}
+              >
+                {currency === 'USD' ? '$' : 'Bs'}
+              </span>
+              <input
+                ref={amountInputRef}
+                id="txn-amount-input"
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0"
+                required
+                value={amountStr}
+                onChange={(e) => setAmountStr(e.target.value)}
+                placeholder="0.00"
+                className="w-full bg-transparent text-3xl sm:text-4xl font-bold font-mono-tabular tracking-tight text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/35 focus:outline-none"
+              />
+            </div>
+
+            {/* Opción para ingresar cantidad y multiplicar por el monto (solo gastos: hoy, antes o programado) */}
+            {!isIncome && (
+              <div className="pt-2.5 border-t border-[var(--border-divider)] space-y-2.5">
+                <label
+                  htmlFor="txn-use-quantity"
+                  className="inline-flex items-center gap-2 cursor-pointer select-none"
+                >
+                  <input
+                    id="txn-use-quantity"
+                    type="checkbox"
+                    checked={useQuantityMultiplier}
+                    onChange={(e) => {
+                      const nextChecked = e.target.checked;
+                      setUseQuantityMultiplier(nextChecked);
+                      if (nextChecked) {
+                        const currentQty = Number(quantityStr.replace(',', '.'));
+                        if (!Number.isFinite(currentQty) || currentQty <= 0) {
+                          setQuantityStr('1');
+                        }
+                        window.setTimeout(() => {
+                          quantityInputRef.current?.focus();
+                          quantityInputRef.current?.select();
+                        }, 30);
+                      }
+                    }}
+                    className="w-4 h-4 rounded border-[var(--border-hairline)] accent-[var(--pink-primary)] cursor-pointer"
+                  />
+                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                    ¿Ingresar cantidad?
+                  </span>
+                  <span className="text-[11px] text-[var(--text-secondary)]">
+                    (multiplica por el monto)
+                  </span>
+                </label>
+
+                {useQuantityMultiplier && (
+                  <div className="rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] px-3 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <label
+                        htmlFor="txn-quantity-input"
+                        className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]"
+                      >
+                        Cantidad
+                      </label>
+                      <div className="inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const cur = Number(quantityStr.replace(',', '.'));
+                            const nextVal =
+                              Number.isFinite(cur) && cur > 1
+                                ? Number(Math.max(1, cur - 1).toFixed(2))
+                                : 1;
+                            setQuantityStr(String(nextVal));
+                          }}
+                          className="px-2 py-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)] transition-colors"
+                          aria-label="Disminuir cantidad"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <input
+                          ref={quantityInputRef}
+                          id="txn-quantity-input"
+                          type="number"
+                          inputMode="decimal"
+                          step="any"
+                          min="0.01"
+                          value={quantityStr}
+                          onChange={(e) => setQuantityStr(e.target.value)}
+                          placeholder="1"
+                          className="w-16 px-1.5 py-1 bg-transparent text-center text-sm font-bold font-mono-tabular text-[var(--text-primary)] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const cur = Number(quantityStr.replace(',', '.'));
+                            const nextVal =
+                              Number.isFinite(cur) && cur > 0
+                                ? Number((cur + 1).toFixed(2))
+                                : 1;
+                            setQuantityStr(String(nextVal));
+                          }}
+                          className="px-2 py-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)] transition-colors"
+                          aria-label="Aumentar cantidad"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="text-right font-mono-tabular">
+                      <div className="text-[11px] text-[var(--text-secondary)]">
+                        {Number.isFinite(parsedUnitAmount) &&
+                        parsedUnitAmount > 0 &&
+                        hasValidQuantity
+                          ? `${parsedQuantity} × ${formatearMonto(parsedUnitAmount, currency, locale)}`
+                          : 'Total a registrar'}
+                      </div>
+                      <div className="text-sm font-bold text-[var(--expense-color)]">
+                        Total:{' '}
+                        {hasValidAmount
+                          ? formatearMonto(parsedAmount, currency, locale)
+                          : '—'}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
-            <div className="grid grid-cols-2 p-1 bg-[var(--surface-subtle)] rounded-xl border border-[var(--border-hairline)]">
+            {/* Conversión y tasa de cambio inline */}
+            {currency === 'USD' ? (
+              <div className="pt-3 border-t border-[var(--border-divider)] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex p-0.5 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)]">
+                    <button
+                      type="button"
+                      onClick={() => setRateSource('bcv')}
+                      disabled={!lockedOfficialRate}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                        rateSource === 'bcv'
+                          ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)] shadow-xs'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      } ${!lockedOfficialRate ? 'opacity-45 cursor-not-allowed' : ''}`}
+                    >
+                      BCV {lockedOfficialRate ? formatearTasa(lockedOfficialRate, locale) : 'N/D'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRateSource('manual')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                        rateSource === 'manual'
+                          ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)] shadow-xs'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      Tasa manual
+                    </button>
+                  </div>
+
+                  <div className="text-xs font-mono-tabular">
+                    <span className="text-[var(--text-secondary)] mr-1.5">Equivale a</span>
+                    <span className="font-bold text-[var(--text-primary)]">
+                      {previewVesFromUsd > 0
+                        ? formatearMonto(previewVesFromUsd, 'VES', locale)
+                        : '—'}
+                    </span>
+                  </div>
+                </div>
+
+                {rateSource === 'manual' && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label
+                      htmlFor="txn-manual-rate-usd"
+                      className="text-[11px] font-medium text-[var(--text-secondary)] shrink-0"
+                    >
+                      Tasa (Bs/USD):
+                    </label>
+                    <input
+                      id="txn-manual-rate-usd"
+                      type="number"
+                      inputMode="decimal"
+                      step="0.01"
+                      min="0.01"
+                      value={manualRateStr}
+                      onChange={(e) => setManualRateStr(e.target.value)}
+                      placeholder="Ej. 600.00"
+                      className="w-32 px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
+                    />
+                    {officialRateDate && lockedOfficialRate && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setManualRateStr(String(lockedOfficialRate));
+                        }}
+                        className="text-[11px] font-medium text-[var(--pink-primary)] hover:underline"
+                      >
+                        Usar BCV
+                      </button>
+                    )}
+                    <span className="text-[10px] text-[var(--text-secondary)]">
+                      Referencia para el registro en Bs
+                    </span>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="pt-3 border-t border-[var(--border-divider)] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex p-0.5 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)]">
+                    <button
+                      type="button"
+                      onClick={() => setRateSource('bcv')}
+                      disabled={!lockedOfficialRate}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                        rateSource === 'bcv'
+                          ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)] shadow-xs'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      } ${!lockedOfficialRate ? 'opacity-45 cursor-not-allowed' : ''}`}
+                    >
+                      BCV {lockedOfficialRate ? formatearTasa(lockedOfficialRate, locale) : 'N/D'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRateSource('manual')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                        rateSource === 'manual'
+                          ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)] shadow-xs'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      Tasa manual
+                    </button>
+                  </div>
+
+                  <div className="text-xs font-mono-tabular">
+                    <span className="text-[var(--text-secondary)] mr-1.5">Equivale a</span>
+                    <span className="font-bold text-[var(--text-primary)]">
+                      {previewUsd > 0 ? formatearMonto(previewUsd, 'USD', locale) : '$0.00'}
+                    </span>
+                  </div>
+                </div>
+
+                {rateSource === 'manual' && (
+                  <div className="flex items-center gap-2">
+                    <label
+                      htmlFor="txn-manual-rate"
+                      className="text-[11px] font-medium text-[var(--text-secondary)] shrink-0"
+                    >
+                      Tasa (Bs/USD):
+                    </label>
+                    <input
+                      id="txn-manual-rate"
+                      type="number"
+                      inputMode="decimal"
+                      step="0.01"
+                      min="0.01"
+                      value={manualRateStr}
+                      onChange={(e) => setManualRateStr(e.target.value)}
+                      placeholder="Ej. 385.50"
+                      className="w-32 px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
+                    />
+                    {officialRateDate && lockedOfficialRate && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setManualRateStr(String(lockedOfficialRate));
+                        }}
+                        className="text-[11px] font-medium text-[var(--pink-primary)] hover:underline"
+                      >
+                        Usar BCV
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <UsdToVesHelper
+                  officialRate={lockedOfficialRate}
+                  defaultManualRate={defaultManualRate}
+                  currentRate={validSelectedRate}
+                  rateSource={rateSource === 'bcv' ? 'bcv' : 'manual'}
+                  locale={locale}
+                  compact
+                  onApplyVesAmount={(vesAmountStr, usedRate, src) => {
+                    setAmountStr(vesAmountStr);
+                    setRateSource(src);
+                    if (src === 'manual') {
+                      setManualRateStr(String(usedRate));
+                    }
+                  }}
+                  onRateChange={(usedRate, src) => {
+                    setRateSource(src);
+                    if (src === 'manual') {
+                      setManualRateStr(String(usedRate));
+                    }
+                  }}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* 2. MODO DE REGISTRO / IMPACTO EN BILLETERAS (3 OPCIONES CLARAS) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                Estado e impacto en billeteras
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
               <button
                 type="button"
-                onClick={() => {
-                  const todayIso = obtenerFechaLocalIso();
-                  if (status === 'pending' && date > todayIso) {
-                    if (!notes.includes('Vencimiento original')) {
-                      setNotes((prev) =>
-                        [prev.trim(), `(Vencimiento original: ${date})`]
-                          .filter(Boolean)
-                          .join(' · ')
-                      );
-                    }
-                    setDate(todayIso);
-                  }
-                  setStatus('completed');
-                }}
-                className={`py-1.5 px-2.5 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1 ${
-                  status === 'completed'
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                onClick={() => handleSelectExecutionMode('today')}
+                className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-semibold transition-all ${
+                  executionMode === 'today'
+                    ? 'bg-[var(--surface)] text-[var(--income-color)] shadow-xs border border-[var(--border-hairline)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
                 }`}
-                title="Afecta tu Saldo Actual real inmediatamente"
               >
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                <span>Pagado hoy</span>
+                <span className="truncate">{isIncome ? 'Recibido hoy' : 'Pagado hoy'}</span>
               </button>
+
               <button
                 type="button"
-                onClick={() => setStatus('pending')}
-                className={`py-1.5 px-2.5 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1 ${
-                  status === 'pending'
-                    ? 'bg-amber-600 text-white shadow-xs'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                onClick={() => handleSelectExecutionMode('before')}
+                className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-semibold transition-all ${
+                  executionMode === 'before'
+                    ? 'bg-[var(--surface)] text-[var(--pink-primary)] shadow-xs border border-[var(--pink-primary)]/35'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
                 }`}
-                title="No descuenta de tu Saldo Actual hasta que lo marques como completado"
+              >
+                <History className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{isIncome ? 'Recibido antes' : 'Pagado antes'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSelectExecutionMode('pending')}
+                className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-semibold transition-all ${
+                  executionMode === 'pending'
+                    ? 'bg-[var(--surface)] text-[var(--lavender-accent)] shadow-xs border border-[var(--border-hairline)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
+                }`}
               >
                 <Clock className="w-3.5 h-3.5 shrink-0" />
-                <span>Pendiente</span>
+                <span className="truncate">Pendiente</span>
               </button>
+            </div>
+
+            <div className="flex items-start gap-2 px-1 text-[11px] text-[var(--text-secondary)] leading-relaxed">
+              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[var(--text-secondary)]/80" />
+              <span>
+                {executionMode === 'before'
+                  ? 'Solo registro histórico: se guarda en tus movimientos y estadísticas sin descontar ni sumar saldo a ninguna billetera.'
+                  : executionMode === 'pending'
+                    ? 'Se guarda como programado: solo afecta tu saldo proyectado hasta que lo marques como completado.'
+                    : isSelectedCreditCard
+                      ? isIncome
+                        ? 'Se registrará como reembolso o nota de crédito en tu tarjeta, reduciendo el saldo utilizado.'
+                        : 'Se cargará al cupo utilizado de tu tarjeta de crédito (aumenta el monto por pagar).'
+                      : isIncome
+                        ? 'Se sumará de inmediato al saldo disponible de la billetera seleccionada.'
+                        : 'Se descontará de inmediato del saldo disponible de la billetera seleccionada.'}
+              </span>
             </div>
           </div>
 
-          {/* 1. Selección de Fecha y Categoría (Antes del monto para ajustar tasa del día automáticamente) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] mb-1.5">
-                <Calendar className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-                <span>Fecha del movimiento *</span>
-              </label>
-              <input
-                type="date"
-                value={date}
-                onChange={(e) => applyRateForSelectedDate(e.target.value)}
-                required
-                className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
-              />
-              {dateRateHint && (
-                <p className="mt-1 text-[10px] font-semibold text-emerald-500">
-                  ✓ {dateRateHint}
-                </p>
-              )}
-            </div>
+          {/* 3. CONCEPTO / DESCRIPCIÓN */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="txn-description-input"
+              className="text-xs font-semibold text-[var(--text-primary)]"
+            >
+              Descripción
+            </label>
+            <input
+              id="txn-description-input"
+              type="text"
+              required
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder={
+                isIncome
+                  ? 'Ej. Pago de quincena, proyecto freelance, reembolso...'
+                  : isItemizedPurchase
+                    ? 'Ej. Compra en Farmatodo, mercado semanal...'
+                    : 'Ej. Almuerzo, supermercado, internet, farmacia...'
+              }
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
+            />
 
-            <div>
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] mb-1.5">
+            {autoSuggestionInfo && (
+              <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[11px]">
+                <div className="flex items-center gap-1.5 text-[var(--text-secondary)] min-w-0 truncate">
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--pink-primary)] shrink-0" />
+                  <span className="truncate">
+                    Auto-completado por historial:{' '}
+                    <strong className="font-semibold text-[var(--text-primary)]">
+                      {autoSuggestionInfo.summaryText}
+                    </strong>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleUndoAutoSuggestion}
+                  className="shrink-0 inline-flex items-center gap-1 font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Deshacer</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 4. CUADRÍCULA PRINCIPAL: CATEGORÍA + BILLETERA / FECHA + HORA */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            {/* Categoría */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="txn-category-select"
+                className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]"
+              >
                 <Tag className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-                <span>Categoría *</span>
+                <span>Categoría</span>
               </label>
               <select
+                id="txn-category-select"
                 value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
+                onChange={(e) => {
+                  userEditedCategoryRef.current = true;
+                  setCategoryId(e.target.value);
+                }}
                 required
-                className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
               >
                 {filteredCategories.map((cat) => (
                   <option key={cat.id} value={cat.id}>
@@ -849,734 +1736,620 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 ))}
               </select>
             </div>
-          </div>
 
-          {/* 2. Cuenta / Billetera y Clasificación / Origen */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] mb-1.5">
-                <Wallet className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-                <span>
-                  {type === 'income' ? 'Cuenta donde ingresa *' : 'Cuenta de pago *'}
-                </span>
-              </label>
-              <select
-                value={walletId}
-                onChange={(e) => setWalletId(e.target.value)}
-                className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
+            {/* Billetera / Cuenta */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="txn-wallet-select"
+                className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]"
               >
-                {activeWallets.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name} ({w.currency})
-                  </option>
-                ))}
-                <option value="">General (Sin billetera)</option>
-              </select>
+                <Wallet className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                <span>Billetera / Cuenta</span>
+              </label>
+
+              {executionMode === 'before' ? (
+                <div className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface-subtle)] border border-dashed border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] flex items-center gap-2 min-h-[42px]">
+                  <History className="w-3.5 h-3.5 text-[var(--pink-primary)] shrink-0" />
+                  <span className="truncate">Sin afectar ninguna billetera</span>
+                </div>
+              ) : (
+                <select
+                  id="txn-wallet-select"
+                  value={walletId}
+                  onChange={(e) => {
+                    userEditedWalletRef.current = true;
+                    setWalletId(e.target.value);
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
+                >
+                  <option value="">Sin billetera asignada</option>
+                  {activeWallets.map((w) => {
+                    const isCard = Boolean(w.isCreditCard || w.type === 'credit_card');
+                    return (
+                      <option key={w.id} value={w.id}>
+                        {w.name} ({isCard ? `Crédito · ${w.currency}` : w.currency})
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
             </div>
 
-            {type === 'income' ? (
-              <div>
-                <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1.5">
-                  Origen / Fuente (opcional)
-                </label>
+            {/* Fecha */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="txn-date-input"
+                className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]"
+              >
+                <Calendar className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                <span>Fecha</span>
+              </label>
+              <input
+                id="txn-date-input"
+                type="date"
+                required
+                value={date}
+                onChange={(e) => applyRateForSelectedDate(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-sm font-mono-tabular text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
+              />
+              {dateRateHint && (
+                <p className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                  Tasa aplicada: {dateRateHint}
+                </p>
+              )}
+            </div>
+
+            {/* Hora */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="txn-time-input"
+                className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]"
+              >
+                <Clock className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                <span>Hora</span>
+              </label>
+              <input
+                id="txn-time-input"
+                type="time"
+                value={timeStr}
+                onChange={(e) => setTimeStr(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-sm font-mono-tabular text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
+              />
+            </div>
+          </div>
+
+          {/* 5. CLASIFICACIÓN (GASTO) O FUENTE (INGRESO) */}
+          {!isIncome ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                  Clasificación
+                </span>
+                <div className="inline-flex p-0.5 rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      userEditedExpenseTypeRef.current = true;
+                      setExpenseType('variable');
+                    }}
+                    className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                      expenseType === 'variable'
+                        ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Variable
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      userEditedExpenseTypeRef.current = true;
+                      setExpenseType('fixed');
+                    }}
+                    className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                      expenseType === 'fixed'
+                        ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Fijo
+                  </button>
+                </div>
+              </div>
+
+              <label className="inline-flex items-center gap-2 cursor-pointer select-none text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                <input
+                  type="checkbox"
+                  checked={isRecurring}
+                  onChange={(e) => setIsRecurring(e.target.checked)}
+                  className="w-4 h-4 rounded accent-[var(--pink-primary)]"
+                />
+                <Repeat className="w-3.5 h-3.5" />
+                <span>Gasto recurrente</span>
+              </label>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <label
+                htmlFor="txn-source-input"
+                className="text-xs font-semibold text-[var(--text-primary)]"
+              >
+                Origen / Fuente <span className="font-normal text-[var(--text-secondary)]">(opcional)</span>
+              </label>
+              <input
+                id="txn-source-input"
+                type="text"
+                value={source}
+                onChange={(e) => setSource(e.target.value)}
+                placeholder="Ej. Empresa, cliente, venta, bono..."
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
+              />
+            </div>
+          )}
+
+          {/* 6. PANEL DE COMPRA DETALLADA (Solo si el usuario activó Desglose) */}
+          {!isIncome && isItemizedPurchase && (
+            <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] p-4 space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShoppingBag className="w-4 h-4 text-[var(--pink-primary)]" />
+                  <span className="text-xs font-bold text-[var(--text-primary)]">
+                    Desglose de artículos comprados
+                  </span>
+                </div>
+                {itemizedSubtotalWithPrices > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUseQuantityMultiplier(false);
+                      setQuantityStr('1');
+                      setAmountStr(String(Number(itemizedSubtotalWithPrices.toFixed(2))));
+                    }}
+                    className="text-[11px] font-semibold text-[var(--pink-primary)] hover:underline font-mono-tabular"
+                  >
+                    Usar suma ({formatearMonto(itemizedSubtotalWithPrices, currency, locale)})
+                  </button>
+                )}
+              </div>
+
+              {/* Comercio / Tienda */}
+              <div className="space-y-2">
                 <input
                   type="text"
-                  value={source}
-                  onChange={(e) => setSource(e.target.value)}
-                  placeholder="Ej. Cliente, Trabajo, Negocio..."
-                  className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
+                  value={storeName}
+                  onChange={(e) => setStoreName(e.target.value)}
+                  placeholder="Comercio o tienda (ej. Farmatodo, Locatel...)"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)]"
                 />
-              </div>
-            ) : (
-              <div>
-                <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1.5">
-                  Clasificación del gasto
-                </label>
-                <select
-                  value={expenseType}
-                  onChange={(e) => setExpenseType(e.target.value as ExpenseKind)}
-                  className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
-                >
-                  <option value="variable">Variable (consumo del día a día)</option>
-                  <option value="fixed">Fijo (compromiso mensual)</option>
-                </select>
-              </div>
-            )}
-          </div>
-
-          {/* 3. Concepto / Descripción */}
-          <div>
-            <label className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] mb-1.5">
-              <FileText className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-              <span>
-                {type === 'income'
-                  ? '¿De qué es este ingreso? *'
-                  : isItemizedPurchase
-                    ? 'Título de la compra *'
-                    : '¿En qué gastaste o qué pagaste? *'}
-              </span>
-            </label>
-            <input
-              type="text"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder={
-                type === 'income'
-                  ? 'Ej. Pago de cliente, Quincena, Venta...'
-                  : isItemizedPurchase
-                    ? 'Ej. Compra en Farmatodo, Compra en Locatel...'
-                    : 'Ej. Almuerzo, Supermercado, Uber, Internet...'
-              }
-              required
-              className="w-full px-3.5 py-2.5 text-sm bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
-            />
-          </div>
-
-          {/* SOLO SE MUESTRA SI EL USUARIO ENTRÓ AL MODO COMPRA DETALLADA (TIPO FARMATODO) */}
-          {type === 'expense' && isItemizedPurchase && (
-            <div className="p-4 rounded-2xl border-2 bg-[var(--surface-subtle)] border-[var(--pink-primary)] shadow-xs space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-[var(--text-primary)]">
-                  <ShoppingBag className="w-4 h-4 text-[var(--pink-primary)] shrink-0" />
-                  <span>🛍️ Desglose de Artículos (Tipo Farmatodo)</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_STORES.map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => {
+                        setStoreName(st);
+                        if (!description.trim()) {
+                          setDescription(`Compra en ${st}`);
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                        storeName.toLowerCase() === st.toLowerCase()
+                          ? 'bg-[var(--pink-light)] text-[var(--pink-primary)] border-[var(--pink-primary)]/40'
+                          : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
                 </div>
-                <span className="px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-[var(--pink-primary)] text-white">
-                  {purchasedItems.length} artículo(s)
-                </span>
               </div>
 
-              <div className="space-y-3 pt-2 border-t border-[var(--border-hairline)]">
-                <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-                  Anota los productos que compraste y luego indica abajo el <strong>Importe Total</strong> pagado:
-                </p>
-
-                {/* Selector rápido de comercio (Farmatodo, Locatel, etc.) */}
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <label className="text-[11px] font-semibold text-[var(--text-primary)]">
-                      Comercio o tienda:
-                    </label>
-                    <div className="flex flex-wrap items-center gap-1">
-                      {[
-                        'Farmatodo',
-                        'Locatel',
-                        'Supermercado',
-                        'Bodegón',
-                        'Farmacia',
-                        'Tienda',
-                      ].map((presetStore) => (
-                        <button
-                          key={presetStore}
-                          type="button"
-                          onClick={() => {
-                            setStoreName(presetStore);
-                            if (
-                              !description.trim() ||
-                              description.startsWith('Compra en ')
-                            ) {
-                              setDescription(`Compra en ${presetStore}`);
-                            }
-                          }}
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors ${
-                            storeName.toLowerCase() ===
-                            presetStore.toLowerCase()
-                              ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
-                              : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {presetStore}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+              {/* Agregar producto */}
+              <div className="space-y-2">
+                <div className="grid grid-cols-12 gap-2">
                   <input
                     type="text"
-                    value={storeName}
-                    onChange={(e) => setStoreName(e.target.value)}
-                    placeholder="Ej. Farmatodo, Locatel, Automercado..."
-                    className="w-full px-3 py-1.5 text-xs bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
+                    value={newItemName}
+                    onChange={(e) => setNewItemName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddPurchasedItem();
+                      }
+                    }}
+                    placeholder="Nombre del producto..."
+                    className="col-span-6 px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)]"
                   />
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step="1"
+                    min="0.1"
+                    value={newItemQtyStr}
+                    onChange={(e) => setNewItemQtyStr(e.target.value)}
+                    placeholder="Cant."
+                    title="Cantidad"
+                    className="col-span-2 px-2 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular text-center text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
+                  />
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step="0.01"
+                    min="0"
+                    value={newItemPriceStr}
+                    onChange={(e) => setNewItemPriceStr(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddPurchasedItem();
+                      }
+                    }}
+                    placeholder={currency === 'USD' ? '$ unit.' : 'Bs unit.'}
+                    title="Precio unitario (opcional)"
+                    className="col-span-3 px-2.5 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddPurchasedItem}
+                    disabled={!newItemName.trim()}
+                    className="col-span-1 flex items-center justify-center rounded-xl bg-[var(--pink-primary)] text-white hover:bg-[var(--pink-hover)] disabled:opacity-40 transition-colors"
+                    aria-label="Agregar producto"
+                    title="Agregar producto"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
                 </div>
 
-                {/* Formulario rápido para añadir cada cosa comprada */}
-                <div className="p-3 rounded-xl bg-[var(--surface)] border border-[var(--border-input)] space-y-2">
-                  <label className="block text-[11px] font-bold text-[var(--text-primary)]">
-                    Agregar artículo a la bolsa:
-                  </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                    <div className="sm:col-span-6">
-                      <input
-                        type="text"
-                        value={newItemName}
-                        onChange={(e) => setNewItemName(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleAddPurchasedItem();
-                          }
-                        }}
-                        placeholder="Ej. Shampoo, Protector solar..."
-                        className="w-full px-3 py-1.5 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-lg focus:outline-none focus:border-[var(--pink-primary)]"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <input
-                        type="number"
-                        step="1"
-                        min="1"
-                        value={newItemQtyStr}
-                        onChange={(e) => setNewItemQtyStr(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleAddPurchasedItem();
-                          }
-                        }}
-                        placeholder="Cant."
-                        title="Cantidad"
-                        className="w-full px-2.5 py-1.5 text-xs font-mono-tabular text-center bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-lg focus:outline-none focus:border-[var(--pink-primary)]"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={newItemPriceStr}
-                        onChange={(e) => setNewItemPriceStr(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleAddPurchasedItem();
-                          }
-                        }}
-                        placeholder={`Precio (${currency === 'VES' ? 'Bs' : '$'})`}
-                        title="Precio unitario referencial (opcional)"
-                        className="w-full px-2.5 py-1.5 text-xs font-mono-tabular bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-lg focus:outline-none focus:border-[var(--pink-primary)]"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
+                {quickPriceMatch && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] text-[11px]">
+                    <span className="text-[var(--text-secondary)]">
+                      Último precio registrado:{' '}
+                      <strong className="font-mono-tabular text-[var(--text-primary)]">
+                        {formatearMonto(
+                          quickPriceMatch.unitPriceOriginal,
+                          quickPriceMatch.currency,
+                          locale
+                        )}
+                      </strong>
+                      {quickPriceMatch.storeName ? ` en ${quickPriceMatch.storeName}` : ''}
+                    </span>
+                    {suggestedPriceInModalCurrency != null && (
                       <button
                         type="button"
-                        onClick={handleAddPurchasedItem}
-                        className="w-full py-1.5 px-2.5 text-xs font-bold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] rounded-lg transition-colors flex items-center justify-center gap-1"
+                        onClick={() =>
+                          setNewItemPriceStr(String(suggestedPriceInModalCurrency))
+                        }
+                        className="font-semibold text-[var(--pink-primary)] hover:underline"
                       >
-                        <Plus className="w-3.5 h-3.5 shrink-0" />
-                        <span>Agregar</span>
+                        Usar {formatearMonto(suggestedPriceInModalCurrency, currency, locale)}
                       </button>
-                    </div>
+                    )}
                   </div>
-                </div>
+                )}
+              </div>
 
-                {/* Lista de cosas compradas agregadas */}
-                {purchasedItems.length > 0 ? (
-                  <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface)] overflow-hidden">
-                    <div className="px-3 py-2 bg-[var(--surface-subtle)] border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <span className="font-bold text-[var(--text-primary)]">
-                        🧾 Artículos ({purchasedItems.length}):
-                      </span>
-                      {itemizedSubtotalWithPrices > 0 && (
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono-tabular text-[var(--text-secondary)]">
-                            Suma:{' '}
-                            <strong className="text-[var(--text-primary)]">
-                              {formatearMonto(
-                                itemizedSubtotalWithPrices,
-                                currency,
-                                locale
-                              )}
-                            </strong>
+              {/* Lista de productos agregados */}
+              {purchasedItems.length > 0 && (
+                <div className="divide-y divide-[var(--border-divider)] rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] overflow-hidden">
+                  {purchasedItems.map((it) => (
+                    <div
+                      key={it.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="inline-flex items-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-subtle)]">
+                          <button
+                            type="button"
+                            onClick={() => handleUpdatePurchasedItemQuantity(it.id, -1)}
+                            className="px-1.5 py-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            aria-label="Disminuir cantidad"
+                          >
+                            -
+                          </button>
+                          <span className="px-1.5 font-mono-tabular font-semibold text-[var(--text-primary)]">
+                            {it.quantity}
                           </span>
                           <button
                             type="button"
-                            onClick={() =>
-                              setAmountStr(
-                                String(
-                                  Number(
-                                    itemizedSubtotalWithPrices.toFixed(2)
-                                  )
-                                )
-                              )
-                            }
-                            className="px-2 py-0.5 rounded bg-[var(--pink-light)] text-[var(--pink-primary)] font-bold hover:underline"
+                            onClick={() => handleUpdatePurchasedItemQuantity(it.id, 1)}
+                            className="px-1.5 py-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            aria-label="Aumentar cantidad"
                           >
-                            Usar como Total
+                            +
                           </button>
                         </div>
-                      )}
-                    </div>
-                    <div className="divide-y divide-[var(--border-divider)] max-h-44 overflow-y-auto">
-                      {purchasedItems.map((it, idx) => (
-                        <div
-                          key={it.id}
-                          className="px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-[var(--surface-subtle)]/50"
+                        <span className="truncate font-medium text-[var(--text-primary)]">
+                          {it.name}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {it.unitPrice != null && it.unitPrice > 0 && (
+                          <span className="font-mono-tabular text-[11px] text-[var(--text-secondary)]">
+                            {formatearMonto(it.unitPrice * it.quantity, currency, locale)}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePurchasedItem(it.id)}
+                          className="p-1 text-[var(--text-secondary)] hover:text-[var(--expense-color)] rounded-md transition-colors"
+                          aria-label="Eliminar producto"
                         >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="w-5 h-5 rounded-full bg-[var(--pink-light)] text-[var(--pink-primary)] font-mono-tabular text-[10px] font-bold flex items-center justify-center shrink-0">
-                              {idx + 1}
-                            </span>
-                            <span className="font-medium text-[var(--text-primary)] truncate">
-                              {it.name}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            <div className="inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)]">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleUpdatePurchasedItemQuantity(it.id, -1)
-                                }
-                                className="px-1.5 py-0.5 text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                              >
-                                -
-                              </button>
-                              <span className="px-1.5 text-[11px] font-mono-tabular font-bold text-[var(--text-primary)]">
-                                x{it.quantity}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleUpdatePurchasedItemQuantity(it.id, 1)
-                                }
-                                className="px-1.5 py-0.5 text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                              >
-                                +
-                              </button>
-                            </div>
-
-                            {it.unitPrice != null && it.unitPrice > 0 && (
-                              <span className="font-mono-tabular text-[11px] font-semibold text-[var(--text-secondary)]">
-                                {formatearMonto(
-                                  it.unitPrice * it.quantity,
-                                  currency,
-                                  locale
-                                )}
-                              </span>
-                            )}
-
-                            <button
-                              type="button"
-                              onClick={() => handleRemovePurchasedItem(it.id)}
-                              className="p-1 text-[var(--text-secondary)] hover:text-[var(--expense-color)] rounded"
-                              title="Quitar artículo"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ) : (
-                  <div className="text-center py-2.5 px-3 rounded-xl bg-[var(--surface)]/70 border border-dashed border-[var(--border-input)] text-[11px] text-[var(--text-secondary)]">
-                    Escribe arriba cada producto que compraste y presiona Enter o «+ Agregar».
-                  </div>
-                )}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
-          {/* 4. Tarjeta Principal de Monto, Moneda y Conversión en Tiempo Real */}
-          <div
-            className={`p-4 rounded-2xl border transition-colors space-y-3 ${
-              type === 'income'
-                ? 'bg-emerald-500/[0.04] border-emerald-500/25'
-                : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)]'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-bold text-[var(--text-secondary)] uppercase tracking-wider">
-                {type === 'income'
-                  ? 'Monto a recibir *'
-                  : isItemizedPurchase
-                    ? 'Importe total de la factura *'
-                    : 'Monto del pago *'}
-              </label>
-
-              {/* Selector compacto USD / Bs */}
-              <div className="inline-flex p-0.5 bg-[var(--surface)] border border-[var(--border-input)] rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setCurrency('USD')}
-                  className={`px-3 py-1 text-xs font-bold rounded-lg transition-all ${
-                    currency === 'USD'
-                      ? 'bg-[var(--pink-primary)] text-white shadow-xs'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  USD ($)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCurrency('VES')}
-                  className={`px-3 py-1 text-xs font-bold rounded-lg transition-all ${
-                    currency === 'VES'
-                      ? 'bg-[var(--pink-primary)] text-white shadow-xs'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  Bolívares (Bs)
-                </button>
-              </div>
-            </div>
-
-            {/* Input grande y amigable para el monto */}
-            <div className="relative flex items-center">
-              <span
-                className={`absolute left-3.5 text-xl sm:text-2xl font-bold font-mono-tabular select-none ${
-                  type === 'income' ? 'text-emerald-500' : 'text-[var(--text-secondary)]'
-                }`}
-              >
-                {currency === 'USD' ? '$' : 'Bs'}
-              </span>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                value={amountStr}
-                onChange={(e) => setAmountStr(e.target.value)}
-                placeholder="0.00"
-                required
-                className="w-full pl-12 pr-4 py-3 text-xl sm:text-2xl font-bold font-mono-tabular bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-2xl focus:outline-none focus:border-[var(--pink-primary)] transition-colors"
-              />
-            </div>
-
-            {currency === 'VES' && (
-              <UsdToVesHelper
-                officialRate={lockedOfficialRate || officialRate}
-                defaultManualRate={defaultManualRate}
-                currentRate={validSelectedRate}
-                rateSource={rateSource === 'manual' ? 'manual' : 'bcv'}
-                locale={locale}
-                onApplyVesAmount={(vesStr, usedRate, src) => {
-                  setAmountStr(vesStr);
-                  setRateSource(src);
-                  if (src === 'manual') {
-                    setManualRateStr(String(usedRate));
-                  }
-                }}
-              />
-            )}
-
-            {/* Barra de Tasa y Equivalente en vivo */}
-            <div className="pt-2.5 border-t border-[var(--border-hairline)] flex flex-col gap-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-1.5 text-[var(--text-secondary)]">
-                  <span>Tasa ({date}):</span>
-                  <div className="inline-flex items-center gap-1 bg-[var(--surface)] p-0.5 rounded-lg border border-[var(--border-input)]">
-                    <button
-                      type="button"
-                      onClick={() => setRateSource('bcv')}
-                      disabled={!lockedOfficialRate}
-                      className={`px-2 py-0.5 text-[11px] font-semibold rounded-md transition-colors ${
-                        rateSource === 'bcv'
-                          ? 'bg-[var(--pink-primary)] text-white'
-                          : 'text-[var(--text-secondary)] disabled:opacity-40'
-                      }`}
-                    >
-                      BCV ({formatearTasa(lockedOfficialRate, locale)})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRateSource('manual')}
-                      className={`px-2 py-0.5 text-[11px] font-semibold rounded-md transition-colors ${
-                        rateSource === 'manual'
-                          ? 'bg-[var(--lavender-accent)] text-white'
-                          : 'text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      Manual
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5 font-mono-tabular">
-                  <span className="text-[11px] text-[var(--text-secondary)]">
-                    {currency === 'VES' ? 'Equivale a:' : 'En Bs:'}
-                  </span>
-                  <span className="text-xs sm:text-sm font-bold text-[var(--text-primary)] bg-[var(--surface)] px-2.5 py-0.5 rounded-lg border border-[var(--border-hairline)]">
-                    {currency === 'VES'
-                      ? formatearMonto(previewUsd, 'USD', locale)
-                      : validSelectedRate
-                        ? formatearMonto(previewVesFromUsd, 'VES', locale)
-                        : '—'}
-                  </span>
-                </div>
-              </div>
-
-              {rateSource === 'manual' && (
-                <div className="flex items-center gap-2 pt-1">
-                  <label className="text-[11px] font-medium text-[var(--text-secondary)] shrink-0">
-                    Tasa manual (Bs/$):
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    value={manualRateStr}
-                    onChange={(e) => setManualRateStr(e.target.value)}
-                    placeholder="Ej. 881.88"
-                    className="w-full px-2.5 py-1 text-xs font-mono-tabular bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-lg focus:outline-none focus:border-[var(--pink-primary)]"
-                  />
-                </div>
-              )}
-
-              {rateSource === 'bcv' &&
-                officialRate &&
-                lockedOfficialRate &&
-                officialRate !== lockedOfficialRate && (
-                  <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                    <span>
-                      Tasa aplicada: {formatearTasa(lockedOfficialRate, locale)} Bs
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setLockedOfficialRate(officialRate)}
-                      className="text-[var(--pink-primary)] font-semibold hover:underline"
-                    >
-                      Usar tasa BCV de hoy ({formatearTasa(officialRate, locale)})
-                    </button>
-                  </div>
-                )}
-            </div>
-          </div>
-
-          {/* Comisión Bancaria Rápida (Solo para gastos: selector limpio de 3 botones) */}
-          {type === 'expense' && (
-            <div className="p-3.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-                  <Landmark className="w-3.5 h-3.5 text-[var(--pink-primary)] shrink-0" />
-                  <span>¿Aplica comisión bancaria?</span>
+          {/* 7. DETALLES OPCIONALES (Comisión bancaria, método y notas) */}
+          <div className="border-t border-[var(--border-divider)] pt-3">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              className="w-full flex items-center justify-between gap-2 py-1 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {canApplyBankFee
+                    ? 'Comisión bancaria, método de pago y notas'
+                    : 'Método de pago y notas'}
                 </span>
-                <div className="grid grid-cols-3 gap-1 p-0.5 bg-[var(--surface)] rounded-xl border border-[var(--border-input)]">
-                  <button
-                    type="button"
-                    onClick={() => setIsOtherBank(false)}
-                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg transition-all ${
-                      !isOtherBank
-                        ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)] shadow-xs font-bold'
-                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    Sin comisión
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsOtherBank(true);
-                      setInterbankType('pago_movil');
-                    }}
-                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg transition-all ${
-                      isOtherBank && interbankType === 'pago_movil'
-                        ? 'bg-[var(--pink-primary)] text-white shadow-xs font-bold'
-                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    📲 Pago Móvil
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsOtherBank(true);
-                      setInterbankType('transferencia');
-                    }}
-                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg transition-all ${
-                      isOtherBank && interbankType === 'transferencia'
-                        ? 'bg-[var(--pink-primary)] text-white shadow-xs font-bold'
-                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    🏦 Transferencia
-                  </button>
-                </div>
+                {!showAdvanced && advancedActiveSummary && (
+                  <span className="text-[11px] font-normal text-[var(--pink-primary)] truncate">
+                    · {advancedActiveSummary}
+                  </span>
+                )}
               </div>
+              {showAdvanced ? (
+                <ChevronUp className="w-4 h-4 shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 shrink-0" />
+              )}
+            </button>
 
-              {isOtherBank && (
-                <div className="space-y-2.5 pt-2.5 border-t border-[var(--border-hairline)]">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-center">
-                    <div className="text-xs bg-[var(--surface)] px-3 py-2 rounded-xl border border-[var(--border-hairline)]">
-                      <span className="block text-[10px] uppercase font-bold text-[var(--text-secondary)]">
-                        Cuenta origen
-                      </span>
-                      <span className="font-semibold text-[var(--text-primary)] truncate block">
-                        {selectedWalletObj?.banco || selectedWalletObj?.name || 'Billetera seleccionada'}
+            {showAdvanced && (
+              <div className="mt-3.5 space-y-4">
+                {/* Comisión bancaria interbancaria (solo gasto con billetera) */}
+                {canApplyBankFee && (
+                  <div className="rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] p-3.5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                        <Landmark className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                        <span>Comisión bancaria</span>
                       </span>
                     </div>
 
-                    {interbankType === 'pago_movil' ? (
-                      <div>
-                        <label className="block text-[10px] font-medium text-[var(--text-secondary)] mb-1">
-                          % Comisión Pago Móvil (Mín. 14 Bs)
-                        </label>
-                        <div className="relative">
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            value={feePercentStr}
-                            onChange={(e) => setFeePercentStr(e.target.value)}
-                            className="w-full px-3 py-1.5 pr-8 text-xs font-mono-tabular bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
-                            placeholder="0.3"
-                          />
-                          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--text-secondary)]">
-                            %
-                          </span>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between">
-                          <label className="block text-[10px] font-medium text-[var(--text-secondary)]">
-                            Comisión transferencia
+                    <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)]">
+                      <button
+                        type="button"
+                        onClick={() => setIsOtherBank(false)}
+                        className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-colors ${
+                          !isOtherBank
+                            ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)] shadow-xs'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        Sin comisión
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsOtherBank(true);
+                          setInterbankType('pago_movil');
+                        }}
+                        className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-colors ${
+                          isOtherBank && interbankType === 'pago_movil'
+                            ? 'bg-[var(--pink-light)] text-[var(--pink-primary)]'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        Pago Móvil
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsOtherBank(true);
+                          setInterbankType('transferencia');
+                        }}
+                        className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-colors ${
+                          isOtherBank && interbankType === 'transferencia'
+                            ? 'bg-[var(--pink-light)] text-[var(--pink-primary)]'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        Transferencia
+                      </button>
+                    </div>
+
+                    {isOtherBank && (
+                      <div className="space-y-2.5 pt-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label
+                            htmlFor="txn-fee-input"
+                            className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]"
+                          >
+                            <Percent className="w-3 h-3" />
+                            <span>
+                              {interbankType === 'transferencia' && transferFeeMode === 'fixed_ves'
+                                ? 'Monto fijo de comisión (Bs)'
+                                : 'Porcentaje de comisión (%)'}
+                            </span>
                           </label>
-                          <div className="inline-flex rounded-md bg-[var(--surface)] p-0.5 border border-[var(--border-input)] text-[10px]">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setTransferFeeMode('percent');
-                                if (Number(feePercentStr) >= 10) setFeePercentStr('1.5');
-                              }}
-                              className={`px-1.5 py-0.5 rounded font-semibold ${
-                                transferFeeMode === 'percent'
-                                  ? 'bg-[var(--pink-primary)] text-white'
-                                  : 'text-[var(--text-secondary)]'
-                              }`}
-                            >
-                              %
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setTransferFeeMode('fixed_ves');
-                                if (Number(feePercentStr) < 5) setFeePercentStr('54');
-                              }}
-                              className={`px-1.5 py-0.5 rounded font-semibold ${
-                                transferFeeMode === 'fixed_ves'
-                                  ? 'bg-[var(--pink-primary)] text-white'
-                                  : 'text-[var(--text-secondary)]'
-                              }`}
-                            >
-                              Bs Fijos
-                            </button>
+                          <div className="flex items-center gap-2">
+                            {interbankType === 'transferencia' && (
+                              <div className="inline-flex p-0.5 rounded-md bg-[var(--surface)] border border-[var(--border-hairline)] text-[10px] font-semibold">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTransferFeeMode('fixed_ves');
+                                    setFeePercentStr('54');
+                                  }}
+                                  className={`px-2 py-0.5 rounded ${
+                                    transferFeeMode === 'fixed_ves'
+                                      ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)]'
+                                      : 'text-[var(--text-secondary)]'
+                                  }`}
+                                >
+                                  Bs fijo
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTransferFeeMode('percent');
+                                    setFeePercentStr('1.5');
+                                  }}
+                                  className={`px-2 py-0.5 rounded ${
+                                    transferFeeMode === 'percent'
+                                      ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)]'
+                                      : 'text-[var(--text-secondary)]'
+                                  }`}
+                                >
+                                  %
+                                </button>
+                              </div>
+                            )}
+                            <input
+                              id="txn-fee-input"
+                              type="number"
+                              inputMode="decimal"
+                              step="0.01"
+                              min="0"
+                              value={feePercentStr}
+                              onChange={(e) => setFeePercentStr(e.target.value)}
+                              className="w-24 px-2.5 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular font-semibold text-right text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
+                            />
                           </div>
                         </div>
-                        <div className="relative">
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            value={feePercentStr}
-                            onChange={(e) => setFeePercentStr(e.target.value)}
-                            className="w-full px-3 py-1.5 pr-9 text-xs font-mono-tabular bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
-                            placeholder={transferFeeMode === 'percent' ? 'Ej. 1.5' : '54'}
-                          />
-                          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--text-secondary)]">
-                            {transferFeeMode === 'percent' ? '%' : 'Bs'}
-                          </span>
-                        </div>
+
+                        {calculatedFeeAmount > 0 && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-divider)] text-[11px] font-mono-tabular">
+                            <span className="text-[var(--text-secondary)]">
+                              Comisión:{' '}
+                              <strong className="text-[var(--text-primary)]">
+                                {formatearMonto(calculatedFeeAmount, currency, locale)}
+                              </strong>
+                              {isMinimumFeeApplied && interbankType === 'pago_movil'
+                                ? ' (mín. 14 Bs)'
+                                : ''}
+                            </span>
+                            <span className="font-semibold text-[var(--expense-color)]">
+                              Total débito: {formatearMonto(totalDebitedFromWallet, currency, locale)}
+                              {currency === 'VES' && totalDebitedUsd > 0
+                                ? ` (${formatearMonto(totalDebitedUsd, 'USD', locale)})`
+                                : ''}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
+                )}
 
-                  {/* Resumen compacto de comisión */}
-                  <div className="px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="text-rose-500 font-medium flex items-center gap-1">
-                      <Percent className="w-3.5 h-3.5" />
-                      Comisión: +{formatearMonto(calculatedFeeAmount, currency, locale)}
-                      {isMinimumFeeApplied && interbankType === 'pago_movil' && (
-                        <span className="text-[10px] text-amber-500">(Piso 14 Bs)</span>
-                      )}
-                    </span>
-                    <span className="font-mono-tabular font-bold text-[var(--text-primary)]">
-                      Total a descontar:{' '}
-                      <strong className="text-[var(--pink-primary)]">
-                        {formatearMonto(totalDebitedFromWallet, currency, locale)}
-                      </strong>
-                    </span>
+                {/* Método de pago + Notas */}
+                <div className="grid grid-cols-1 gap-3">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="txn-payment-method"
+                      className="text-xs font-semibold text-[var(--text-primary)]"
+                    >
+                      Método de pago <span className="font-normal text-[var(--text-secondary)]">(opcional)</span>
+                    </label>
+                    <input
+                      id="txn-payment-method"
+                      type="text"
+                      value={paymentMethod}
+                      onChange={(e) => setPaymentMethod(e.target.value)}
+                      placeholder="Ej. Pago Móvil, Zelle, Efectivo, Tarjeta..."
+                      className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)]"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="txn-notes-input"
+                      className="text-xs font-semibold text-[var(--text-primary)]"
+                    >
+                      Notas adicionales <span className="font-normal text-[var(--text-secondary)]">(opcional)</span>
+                    </label>
+                    <textarea
+                      id="txn-notes-input"
+                      rows={2}
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      placeholder="Detalles útiles, referencia o recordatorio..."
+                      className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none focus:border-[var(--pink-primary)] resize-none"
+                    />
                   </div>
                 </div>
-              )}
-            </div>
-          )}
+              </div>
+            )}
+          </div>
+        </form>
 
-          {/* Detalles adicionales compactos (Método, Notas y Recurrente) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                {type === 'income' ? 'Método de recepción (opcional)' : 'Método de pago (opcional)'}
-              </label>
-              <input
-                type="text"
-                value={paymentMethod}
-                onChange={(e) => setPaymentMethod(e.target.value)}
-                placeholder={
-                  type === 'income'
-                    ? 'Ej. Zelle, Pago Móvil, Efectivo...'
-                    : 'Ej. Punto de venta, Pago Móvil, Zelle...'
-                }
-                className="w-full px-3 py-2 text-xs sm:text-sm bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                Nota rápida (opcional)
-              </label>
-              <input
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Detalle o recordatorio..."
-                className="w-full px-3 py-2 text-xs sm:text-sm bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
-              />
-            </div>
+        {/* Footer fijo con resumen neto y botón de confirmación */}
+        <div className="shrink-0 px-5 sm:px-6 py-3.5 border-t border-[var(--border-hairline)] bg-[var(--surface-subtle)]/65 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0 text-xs">
+            {hasValidAmount ? (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span
+                  className={`font-mono-tabular font-bold ${
+                    executionMode === 'pending'
+                      ? 'text-[var(--lavender-accent)]'
+                      : isIncome
+                        ? 'text-[var(--income-color)]'
+                        : 'text-[var(--expense-color)]'
+                  }`}
+                >
+                  {isIncome ? '+' : '-'}
+                  {formatearMonto(
+                    canApplyBankFee && isOtherBank ? totalDebitedFromWallet : parsedAmount,
+                    currency,
+                    locale
+                  )}
+                </span>
+                <span className="text-[var(--text-secondary)] truncate">
+                  {executionMode === 'before'
+                    ? '· Sin afectar billetera'
+                    : executionMode === 'pending'
+                      ? '· Saldo proyectado'
+                      : selectedWalletObj
+                        ? `· ${selectedWalletObj.name}`
+                        : '· Sin billetera'}
+                </span>
+              </div>
+            ) : (
+              <span className="text-[var(--text-secondary)]">
+                Completa monto y descripción para guardar
+              </span>
+            )}
           </div>
 
-          {type === 'expense' && (
-            <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={isRecurring}
-                onChange={(e) => setIsRecurring(e.target.checked)}
-                className="rounded border-[var(--border-input)] text-[var(--pink-primary)] focus:ring-[var(--pink-primary)]"
-              />
-              <Repeat className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-              <span>Marcar como gasto mensual recurrente</span>
-            </label>
-          )}
-
-          {/* Botones de acción */}
-          <div className="sticky bottom-0 bg-[var(--surface)] flex items-center justify-end gap-2.5 pt-3 pb-1 border-t border-[var(--border-hairline)] z-10">
+          <div className="flex items-center justify-end gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-xl border border-[var(--border-input)] transition-colors"
+              className="px-4 py-2.5 rounded-xl text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)] border border-transparent hover:border-[var(--border-hairline)] transition-colors"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className={`px-5 py-2.5 text-xs font-bold text-white rounded-xl transition-all shadow-sm flex items-center gap-1.5 ${
-                type === 'income'
-                  ? 'bg-emerald-600 hover:bg-emerald-500'
-                  : 'bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)]'
+              form="transaction-modal-form"
+              className={`px-5 py-2.5 rounded-xl text-xs font-semibold text-white shadow-xs transition-all active:scale-[0.99] ${
+                isIncome
+                  ? 'bg-[var(--income-color)] hover:opacity-90'
+                  : 'bg-[var(--pink-primary)] hover:bg-[var(--pink-hover)]'
               }`}
             >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>
-                {editingTransaction
-                  ? 'Guardar cambios'
-                  : type === 'income'
-                    ? 'Registrar ingreso'
-                    : isItemizedPurchase
-                      ? 'Guardar compra detallada'
-                      : 'Registrar gasto'}
-              </span>
+              {submitLabel}
             </button>
           </div>
-        </form>
+        </div>
       </div>
     </div>
   );

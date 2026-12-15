@@ -28,6 +28,7 @@ import {
   AppDataSchema,
   Category,
   CreditInstallment,
+  CreditLineLimit,
   CreditPurchase,
   CurrencyCode,
   ExchangeRateSource,
@@ -38,6 +39,7 @@ import {
   WalletAccount,
 } from '../types/finance';
 import { formatearMonto, formatearTasa } from '../services/bcvApi';
+import { usePrivacyMode } from '../contexts/PrivacyContext';
 import { obtenerFechaLocalIso } from '../utils/calculations';
 import { obtenerTasaPorFecha } from '../utils/historicalRatesImporter';
 import {
@@ -52,6 +54,13 @@ import {
   revertirPagoCuotaEnAppData,
   UpcomingInstallmentItem,
 } from '../utils/installmentsController';
+import {
+  buildScopedLineStats,
+  CreditLimitPanel,
+  findMatchingCreditLimit,
+  getLimitDisplayName,
+  normalizePlatformKey,
+} from './CreditLimitPanel';
 
 interface PayInstallmentModalProps {
   isOpen: boolean;
@@ -130,6 +139,8 @@ export const PayInstallmentModal: React.FC<PayInstallmentModalProps> = ({
     'fixed_ves'
   );
   const [feeValueStr, setFeeValueStr] = useState<string>('0.3');
+  const [manualVesStr, setManualVesStr] = useState<string>('');
+  const [isManualVes, setIsManualVes] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   const selectedWalletObj = useMemo(
@@ -170,6 +181,8 @@ export const PayInstallmentModal: React.FC<PayInstallmentModalProps> = ({
       setAbonoAmountStr('');
       setAlreadyPaidExternally(false);
       setInterbankFeeType('none');
+      setManualVesStr('');
+      setIsManualVes(false);
       setNotes('');
       setError(null);
       const preferredW =
@@ -348,15 +361,26 @@ export const PayInstallmentModal: React.FC<PayInstallmentModalProps> = ({
     return rows;
   })();
 
-  const amountVesPreview =
+  const autoVesPreview =
     currency === 'VES' && effectiveRate && effectiveRate > 0 && effectivePayUsd > 0
-      ? customInputCurrency === 'VES' &&
-        paymentMode === 'custom_amount' &&
+      ? Number((effectivePayUsd * effectiveRate).toFixed(2))
+      : 0;
+
+  const parsedManualVes = Number(manualVesStr.replace(',', '.'));
+
+  const amountVesPreview =
+    currency === 'VES' && !alreadyPaidExternally
+      ? paymentMode === 'custom_amount' &&
+        customInputCurrency === 'VES' &&
         Number.isFinite(parsedCustomInput) &&
         parsedCustomInput > 0 &&
-        parsedAbonoUsd <= totalPurchaseRemainingUsd
+        parsedAbonoUsd <= totalPurchaseRemainingUsd + 0.05
         ? Number(parsedCustomInput.toFixed(2))
-        : Number((effectivePayUsd * effectiveRate).toFixed(2))
+        : isManualVes
+          ? Number.isFinite(parsedManualVes) && parsedManualVes > 0
+            ? Number(parsedManualVes.toFixed(2))
+            : 0
+          : autoVesPreview
       : 0;
 
   const basePaymentNominal =
@@ -395,6 +419,8 @@ export const PayInstallmentModal: React.FC<PayInstallmentModalProps> = ({
       if (selectedW.currency === 'USD') {
         setInterbankFeeType('none');
         setCustomInputCurrency('USD');
+        setIsManualVes(false);
+        setManualVesStr('');
       }
     }
   };
@@ -432,6 +458,16 @@ export const PayInstallmentModal: React.FC<PayInstallmentModalProps> = ({
         );
         return;
       }
+
+      if (
+        currency === 'VES' &&
+        isManualVes &&
+        !(paymentMode === 'custom_amount' && customInputCurrency === 'VES') &&
+        (!Number.isFinite(parsedManualVes) || parsedManualVes <= 0)
+      ) {
+        setError('Ingresa un monto válido en Bolívares mayor a 0.');
+        return;
+      }
     }
 
     const isPartialSingle =
@@ -447,6 +483,10 @@ export const PayInstallmentModal: React.FC<PayInstallmentModalProps> = ({
         !alreadyPaidExternally && currency === 'VES' ? effectiveRate : null,
       exchangeRateSource:
         !alreadyPaidExternally && currency === 'VES' ? rateSource : 'none',
+      nominalAmountOverride:
+        !alreadyPaidExternally && currency === 'VES' && amountVesPreview > 0
+          ? amountVesPreview
+          : undefined,
       interbankFeeType: !alreadyPaidExternally ? interbankFeeType : 'none',
       interbankFeeAmount:
         !alreadyPaidExternally &&
@@ -535,7 +575,11 @@ export const PayInstallmentModal: React.FC<PayInstallmentModalProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               <button
                 type="button"
-                onClick={() => setPaymentMode('1_cuota')}
+                onClick={() => {
+                  setPaymentMode('1_cuota');
+                  setIsManualVes(false);
+                  setManualVesStr('');
+                }}
                 className={`p-2.5 rounded-xl border text-left transition-all ${
                   paymentMode === '1_cuota'
                     ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)] shadow-xs'
@@ -553,7 +597,11 @@ export const PayInstallmentModal: React.FC<PayInstallmentModalProps> = ({
               {pendingCount >= 2 && (
                 <button
                   type="button"
-                  onClick={() => setPaymentMode('2_cuotas')}
+                  onClick={() => {
+                    setPaymentMode('2_cuotas');
+                    setIsManualVes(false);
+                    setManualVesStr('');
+                  }}
                   className={`p-2.5 rounded-xl border text-left transition-all ${
                     paymentMode === '2_cuotas'
                       ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)] shadow-xs'
@@ -570,7 +618,11 @@ export const PayInstallmentModal: React.FC<PayInstallmentModalProps> = ({
               {pendingCount > 2 && (
                 <button
                   type="button"
-                  onClick={() => setPaymentMode('all_cuotas')}
+                  onClick={() => {
+                    setPaymentMode('all_cuotas');
+                    setIsManualVes(false);
+                    setManualVesStr('');
+                  }}
                   className={`p-2.5 rounded-xl border text-left transition-all ${
                     paymentMode === 'all_cuotas'
                       ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)] shadow-xs'
@@ -590,6 +642,8 @@ export const PayInstallmentModal: React.FC<PayInstallmentModalProps> = ({
                 type="button"
                 onClick={() => {
                   setPaymentMode('custom_amount');
+                  setIsManualVes(false);
+                  setManualVesStr('');
                   if (!abonoAmountStr) {
                     setCustomInputCurrency('USD');
                     setAbonoAmountStr(remainingUsd.toFixed(2));
@@ -695,6 +749,8 @@ export const PayInstallmentModal: React.FC<PayInstallmentModalProps> = ({
                       setCurrency('USD');
                       setCustomInputCurrency('USD');
                       setInterbankFeeType('none');
+                      setIsManualVes(false);
+                      setManualVesStr('');
                     }}
                     className={`px-3 py-1 text-xs font-bold rounded-lg transition-all ${
                       currency === 'USD'
@@ -908,6 +964,54 @@ export const PayInstallmentModal: React.FC<PayInstallmentModalProps> = ({
                       placeholder="Ej: 65.50"
                       className="w-full px-2.5 py-1 text-xs font-mono-tabular rounded-lg bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
                     />
+                  </div>
+                )}
+
+                {!(paymentMode === 'custom_amount' && customInputCurrency === 'VES') && (
+                  <div className="pt-1 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        Monto exacto a pagar en Bs (editable dígito a dígito):
+                      </label>
+                      {isManualVes && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsManualVes(false);
+                            setManualVesStr('');
+                          }}
+                          className="text-[10px] font-semibold text-[var(--pink-primary)] hover:underline"
+                        >
+                          Recalcular automático
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold font-mono-tabular text-[var(--text-secondary)] pointer-events-none">
+                        Bs
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={
+                          isManualVes
+                            ? manualVesStr
+                            : autoVesPreview > 0
+                              ? autoVesPreview.toFixed(2)
+                              : ''
+                        }
+                        onChange={(e) => {
+                          setIsManualVes(true);
+                          setManualVesStr(e.target.value);
+                        }}
+                        placeholder="0.00"
+                        className={`w-full pl-9 pr-3 py-1.5 text-sm font-mono-tabular font-bold rounded-xl bg-[var(--surface)] border text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] ${
+                          isManualVes
+                            ? 'border-[var(--pink-primary)]'
+                            : 'border-[var(--border-input)]'
+                        }`}
+                      />
+                    </div>
                   </div>
                 )}
               </div>
@@ -1157,8 +1261,10 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
       setShowCreateForm(true);
     }
   }, [autoOpenTrigger]);
+
   const [concept, setConcept] = useState<string>('');
   const [storeOrPlatform, setStoreOrPlatform] = useState<string>('Cashea');
+  const [selectedCreditLineId, setSelectedCreditLineId] = useState<string>('');
   const [categoryId, setCategoryId] = useState<string>(
     () => expenseCategories[0]?.id || 'cat-exp-shopping'
   );
@@ -1170,6 +1276,10 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
     40
   );
   const [initialPaymentStr, setInitialPaymentStr] = useState<string>('');
+  const [initialNominalManualStr, setInitialNominalManualStr] =
+    useState<string>('');
+  const [isInitialNominalManual, setIsInitialNominalManual] =
+    useState<boolean>(false);
   const [initialWalletId, setInitialWalletId] = useState<string>(
     () => activeWallets[0]?.id || 'wallet-usd-digital'
   );
@@ -1183,13 +1293,24 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
         ? String(officialRate)
         : ''
   );
-  const [purchaseDateMatchedRate, setPurchaseDateMatchedRate] = useState<number | null>(null);
-  const [purchaseDateRateHint, setPurchaseDateRateHint] = useState<string | null>(null);
+  const [purchaseDateMatchedRate, setPurchaseDateMatchedRate] = useState<
+    number | null
+  >(null);
+  const [purchaseDateRateHint, setPurchaseDateRateHint] = useState<
+    string | null
+  >(null);
   const [frequency, setFrequency] = useState<InstallmentFrequency>('biweekly');
   const [installmentsCount, setInstallmentsCount] = useState<number>(3);
   const [customDatesOverride, setCustomDatesOverride] = useState<
     Record<number, string>
   >({});
+  const [customAmountsOverride, setCustomAmountsOverride] = useState<
+    Record<number, string>
+  >({});
+  const [lastEditedQuota, setLastEditedQuota] = useState<{
+    number: number;
+    valueStr: string;
+  } | null>(null);
   const [initialAlreadyPaidExternally, setInitialAlreadyPaidExternally] =
     useState<boolean>(false);
   const [initialFeeType, setInitialFeeType] = useState<
@@ -1203,7 +1324,10 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
     Record<number, boolean>
   >({});
   const [notes, setNotes] = useState<string>('');
-  const [filterStatus, setFilterStatus] = useState<'all' | 'active' | 'completed'>('all');
+  const [filterStatus, setFilterStatus] = useState<
+    'all' | 'active' | 'completed'
+  >('all');
+  const [showAllUpcoming, setShowAllUpcoming] = useState<boolean>(false);
 
   const selectedInitialWalletObj = useMemo(
     () => activeWallets.find((w) => w.id === initialWalletId),
@@ -1246,6 +1370,7 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
   }, [initialFeeType, selectedInitialWalletObj]);
 
   // Estado para el modal de pago de cuota
+  const { displayMonto } = usePrivacyMode();
   const [payingTarget, setPayingTarget] = useState<{
     purchase: CreditPurchase;
     installment: CreditInstallment;
@@ -1263,38 +1388,82 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
     }
     const val = Number(initialPaymentStr.replace(',', '.'));
     return Number.isFinite(val) && val >= 0
-      ? Math.min(parsedTotalUsd, Number(val.toFixed(2)))
+      ? Math.min(parsedTotalUsd > 0 ? parsedTotalUsd : val, Number(val.toFixed(2)))
       : 0;
   }, [initialPctPreset, initialPaymentStr, parsedTotalUsd]);
 
-  const financedAmountUsd = useMemo(
-    () => Number(Math.max(0, parsedTotalUsd - parsedInitialUsd).toFixed(2)),
-    [parsedTotalUsd, parsedInitialUsd]
+  const baseAutoSchedule = useMemo(
+    () =>
+      generarCronogramaCuotas(
+        parsedTotalUsd,
+        parsedInitialUsd,
+        purchaseDate,
+        frequency,
+        installmentsCount
+      ),
+    [parsedTotalUsd, parsedInitialUsd, purchaseDate, frequency, installmentsCount]
   );
 
-  // Cronograma autogenerado en tiempo real según frecuencia (quincenal/mensual)
+  // Cronograma editable: permite ajustar fecha, monto exacto USD y estado "ya pagada" de cada cuota
   const previewSchedule = useMemo(() => {
-    const base = generarCronogramaCuotas(
-      parsedTotalUsd,
-      parsedInitialUsd,
-      purchaseDate,
-      frequency,
-      installmentsCount
-    );
-    return base.map((item) => ({
-      ...item,
-      dueDate: customDatesOverride[item.number] || item.dueDate,
-      alreadyPaidExternally: Boolean(prePaidInstallmentsMap[item.number]),
-    }));
+    return baseAutoSchedule.map((item) => {
+      const overrideStr = customAmountsOverride[item.number];
+      const parsedOverride =
+        overrideStr !== undefined
+          ? Number(overrideStr.replace(',', '.'))
+          : NaN;
+      const effectiveAmountUsd =
+        overrideStr !== undefined &&
+        overrideStr.trim() !== '' &&
+        Number.isFinite(parsedOverride) &&
+        parsedOverride >= 0
+          ? Number(parsedOverride.toFixed(2))
+          : item.amountUsd;
+
+      return {
+        ...item,
+        autoAmountUsd: item.amountUsd,
+        amountUsd: effectiveAmountUsd,
+        isAmountEdited:
+          overrideStr !== undefined &&
+          overrideStr.trim() !== '' &&
+          Number.isFinite(parsedOverride) &&
+          Math.abs(effectiveAmountUsd - item.amountUsd) >= 0.005,
+        dueDate: customDatesOverride[item.number] || item.dueDate,
+        alreadyPaidExternally: Boolean(prePaidInstallmentsMap[item.number]),
+      };
+    });
   }, [
-    parsedTotalUsd,
-    parsedInitialUsd,
-    purchaseDate,
-    frequency,
-    installmentsCount,
+    baseAutoSchedule,
+    customAmountsOverride,
     customDatesOverride,
     prePaidInstallmentsMap,
   ]);
+
+  const scheduleFinancedUsd = useMemo(
+    () =>
+      Number(
+        previewSchedule
+          .reduce((acc, item) => acc + (Number(item.amountUsd) || 0), 0)
+          .toFixed(2)
+      ),
+    [previewSchedule]
+  );
+
+  const scheduleTotalPlanUsd = useMemo(
+    () => Number((parsedInitialUsd + scheduleFinancedUsd).toFixed(2)),
+    [parsedInitialUsd, scheduleFinancedUsd]
+  );
+
+  const planDiffVsBaseUsd = useMemo(
+    () => Number((scheduleTotalPlanUsd - parsedTotalUsd).toFixed(2)),
+    [scheduleTotalPlanUsd, parsedTotalUsd]
+  );
+
+  const hasCustomAmounts = useMemo(
+    () => previewSchedule.some((item) => item.isAmountEdited),
+    [previewSchedule]
+  );
 
   const effectiveInitialRate = useMemo(() => {
     if (initialCurrency === 'USD') return null;
@@ -1304,28 +1473,199 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
     }
     const manual = Number(initialCustomRateStr.replace(',', '.'));
     return Number.isFinite(manual) && manual > 0 ? manual : null;
-  }, [initialCurrency, initialRateSource, purchaseDateMatchedRate, officialRate, initialCustomRateStr]);
+  }, [
+    initialCurrency,
+    initialRateSource,
+    purchaseDateMatchedRate,
+    officialRate,
+    initialCustomRateStr,
+  ]);
 
   const summary = useMemo(
     () => calcularResumenComprasACuotas(creditPurchases),
     [creditPurchases]
   );
 
+  const { lineStats: scopedLineStats } = useMemo(
+    () =>
+      buildScopedLineStats({
+        scope: 'installments',
+        creditLineLimits: appData.creditLineLimits || [],
+        creditPurchases,
+      }),
+    [appData.creditLineLimits, creditPurchases]
+  );
+
+  const handleSaveCreditLimit = (payload: {
+    id?: string;
+    platformName: string;
+    lineName?: string;
+    scope: 'installments' | 'app_credits';
+    limitUsd: number;
+    defaultInstallments?: number;
+    defaultFrequencyDays?: number;
+    notes?: string;
+  }) => {
+    const cleanPlatformKey = normalizePlatformKey(payload.platformName);
+    const cleanLineKey = normalizePlatformKey(payload.lineName || '');
+    const displayName = getLimitDisplayName(payload);
+    const nowIso = new Date().toISOString();
+    setAppData((prev) => {
+      const existingList = prev.creditLineLimits || [];
+      const matchIndex = existingList.findIndex(
+        (lim) =>
+          (payload.id && lim.id === payload.id) ||
+          (lim.scope === payload.scope &&
+            normalizePlatformKey(lim.platformName) === cleanPlatformKey &&
+            normalizePlatformKey(lim.lineName || '') === cleanLineKey)
+      );
+      if (matchIndex >= 0) {
+        const updated = [...existingList];
+        updated[matchIndex] = {
+          ...updated[matchIndex],
+          platformName: payload.platformName,
+          lineName: payload.lineName,
+          limitUsd: payload.limitUsd,
+          defaultInstallments: payload.defaultInstallments,
+          defaultFrequencyDays: payload.defaultFrequencyDays,
+          notes: payload.notes,
+          updatedAt: nowIso,
+        };
+        return { ...prev, creditLineLimits: updated };
+      }
+      return {
+        ...prev,
+        creditLineLimits: [
+          ...existingList,
+          {
+            id: `lim_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            platformName: payload.platformName,
+            lineName: payload.lineName,
+            scope: payload.scope,
+            limitUsd: payload.limitUsd,
+            defaultInstallments: payload.defaultInstallments,
+            defaultFrequencyDays: payload.defaultFrequencyDays,
+            notes: payload.notes,
+            updatedAt: nowIso,
+          },
+        ],
+      };
+    });
+    showToast(
+      `Línea "${displayName}" guardada con cupo de ${formatearMonto(payload.limitUsd, 'USD', locale)}.`,
+      'success'
+    );
+  };
+
+  const handleDeleteCreditLimit = (id: string, displayName: string) => {
+    setAppData((prev) => ({
+      ...prev,
+      creditLineLimits: (prev.creditLineLimits || []).filter(
+        (lim) => lim.id !== id
+      ),
+    }));
+    if (selectedCreditLineId === id) {
+      setSelectedCreditLineId('');
+    }
+    showToast(`Línea "${displayName}" eliminada.`, 'info');
+  };
+
+  const handleAssignLegacyPlatform = (
+    rawPlatformName: string,
+    targetLimit: CreditLineLimit
+  ) => {
+    const rawKey = normalizePlatformKey(rawPlatformName);
+    const targetDisplay = getLimitDisplayName(targetLimit);
+    setAppData((prev) => ({
+      ...prev,
+      creditPurchases: (prev.creditPurchases || []).map((cp) => {
+        if (
+          !cp.creditLineId &&
+          normalizePlatformKey(cp.storeOrPlatform || '') === rawKey
+        ) {
+          return {
+            ...cp,
+            creditLineId: targetLimit.id,
+            storeOrPlatform: targetDisplay,
+          };
+        }
+        return cp;
+      }),
+    }));
+    showToast(
+      `Compras previas de "${rawPlatformName}" asignadas a ${targetDisplay}.`,
+      'success'
+    );
+  };
+
   const handleSelectInitialPct = (pct: number | 'custom') => {
+    if (pct === 'custom') {
+      if (!initialPaymentStr && parsedTotalUsd > 0) {
+        setInitialPaymentStr(parsedInitialUsd.toFixed(2));
+      }
+      setInitialPctPreset('custom');
+      setCustomAmountsOverride({});
+      setLastEditedQuota(null);
+      return;
+    }
     setInitialPctPreset(pct);
-    if (pct !== 'custom' && parsedTotalUsd > 0) {
+    setCustomAmountsOverride({});
+    setLastEditedQuota(null);
+    setIsInitialNominalManual(false);
+    setInitialNominalManualStr('');
+    if (parsedTotalUsd > 0) {
       setInitialPaymentStr(((parsedTotalUsd * pct) / 100).toFixed(2));
     }
   };
 
+  const handleApplyAmountToAllQuotas = (valueStr: string) => {
+    const parsed = Number(valueStr.replace(',', '.'));
+    if (!Number.isFinite(parsed) || parsed < 0) return;
+    const formatted = parsed.toFixed(2);
+    const next: Record<number, string> = {};
+    for (const item of baseAutoSchedule) {
+      next[item.number] = formatted;
+    }
+    setCustomAmountsOverride(next);
+  };
+
+  const handleResetCustomAmounts = () => {
+    setCustomAmountsOverride({});
+    setLastEditedQuota(null);
+  };
+
+  const parsedInitialNominalManual = useMemo(() => {
+    const val = Number(initialNominalManualStr.replace(',', '.'));
+    return Number.isFinite(val) && val > 0 ? Number(val.toFixed(2)) : 0;
+  }, [initialNominalManualStr]);
+
+  const autoInitialVesNominal = useMemo(() => {
+    if (
+      initialCurrency === 'VES' &&
+      effectiveInitialRate &&
+      effectiveInitialRate > 0 &&
+      parsedInitialUsd > 0
+    ) {
+      return Number((parsedInitialUsd * effectiveInitialRate).toFixed(2));
+    }
+    return 0;
+  }, [initialCurrency, effectiveInitialRate, parsedInitialUsd]);
+
   const initialBaseNominal = useMemo(() => {
     if (initialCurrency === 'VES') {
-      return effectiveInitialRate && effectiveInitialRate > 0
-        ? Number((parsedInitialUsd * effectiveInitialRate).toFixed(2))
-        : 0;
+      if (isInitialNominalManual) {
+        return parsedInitialNominalManual;
+      }
+      return autoInitialVesNominal;
     }
     return parsedInitialUsd;
-  }, [initialCurrency, effectiveInitialRate, parsedInitialUsd]);
+  }, [
+    initialCurrency,
+    isInitialNominalManual,
+    parsedInitialNominalManual,
+    autoInitialVesNominal,
+    parsedInitialUsd,
+  ]);
 
   const calculatedInitialFeeNominal = useMemo(() => {
     if (
@@ -1359,22 +1699,23 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
   const handleCreatePurchase = (e: React.FormEvent) => {
     e.preventDefault();
     if (!concept.trim()) {
-      showToast('Ingresa el concepto o producto de la compra.', 'error');
+      showToast('Ingresa el concepto o artículo de la compra.', 'error');
       return;
     }
     if (parsedTotalUsd <= 0) {
       showToast('El monto total debe ser mayor a 0 USD.', 'error');
       return;
     }
-    if (parsedInitialUsd >= parsedTotalUsd) {
+    if (scheduleFinancedUsd <= 0) {
       showToast(
-        'El pago inicial debe ser menor al monto total para financiar en cuotas.',
+        'El monto financiado en cuotas debe ser mayor a 0 USD.',
         'error'
       );
       return;
     }
     if (
       !initialAlreadyPaidExternally &&
+      parsedInitialUsd > 0 &&
       initialCurrency === 'VES' &&
       (!effectiveInitialRate || effectiveInitialRate <= 0)
     ) {
@@ -1385,15 +1726,39 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
       return;
     }
 
+    if (
+      !initialAlreadyPaidExternally &&
+      initialCurrency === 'VES' &&
+      isInitialNominalManual &&
+      parsedInitialNominalManual <= 0 &&
+      parsedInitialUsd > 0
+    ) {
+      showToast(
+        'Ingresa un monto válido en Bolívares mayor a 0 para la inicial.',
+        'error'
+      );
+      return;
+    }
+
+    const cleanSchedule = previewSchedule.map((item) => ({
+      number: item.number,
+      amountUsd: item.amountUsd,
+      dueDate: item.dueDate,
+      alreadyPaidExternally: item.alreadyPaidExternally,
+    }));
+
     const { purchase, transactionsToCreate } = crearCompraACuotas({
       concept: concept.trim(),
       storeOrPlatform: storeOrPlatform.trim() || 'Tienda',
+      creditLineId: selectedCreditLineId || undefined,
       categoryId,
       purchaseDate,
-      totalAmountUsd: parsedTotalUsd,
+      totalAmountUsd: scheduleTotalPlanUsd,
       initialPaymentUsd: parsedInitialUsd,
       initialPaymentWalletId: initialWalletId,
-      initialPaymentCurrency: initialAlreadyPaidExternally ? 'USD' : initialCurrency,
+      initialPaymentCurrency: initialAlreadyPaidExternally
+        ? 'USD'
+        : initialCurrency,
       initialPaymentExchangeRate: initialAlreadyPaidExternally
         ? null
         : effectiveInitialRate,
@@ -1401,6 +1766,12 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
         !initialAlreadyPaidExternally && initialCurrency === 'VES'
           ? initialRateSource
           : 'none',
+      initialPaymentNominalOverride:
+        !initialAlreadyPaidExternally &&
+        initialCurrency === 'VES' &&
+        initialBaseNominal > 0
+          ? initialBaseNominal
+          : undefined,
       initialInterbankFeeType: !initialAlreadyPaidExternally
         ? initialFeeType
         : 'none',
@@ -1413,7 +1784,7 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
       initialAlreadyPaidExternally,
       frequency,
       installmentsCount,
-      customSchedule: previewSchedule,
+      customSchedule: cleanSchedule,
       notes,
     });
 
@@ -1423,7 +1794,7 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
       transactions: [...transactionsToCreate, ...prev.transactions],
     }));
 
-    const prePaidCount = previewSchedule.filter(
+    const prePaidCount = cleanSchedule.filter(
       (i) => i.alreadyPaidExternally
     ).length;
 
@@ -1431,7 +1802,11 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
     setConcept('');
     setTotalAmountStr('');
     setInitialPaymentStr('');
+    setInitialNominalManualStr('');
+    setIsInitialNominalManual(false);
     setCustomDatesOverride({});
+    setCustomAmountsOverride({});
+    setLastEditedQuota(null);
     setInitialAlreadyPaidExternally(false);
     setInitialFeeType('none');
     setPrePaidInstallmentsMap({});
@@ -1440,12 +1815,12 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
 
     if (initialAlreadyPaidExternally || prePaidCount > 0) {
       showToast(
-        `Compra por cuota registrada: los pagos marcados como "pagados antes" no afectaron tu balance actual.`,
+        `Compra registrada por ${formatearMonto(scheduleTotalPlanUsd, 'USD', locale)}: los pagos marcados como «pagados antes» no afectaron tu balance actual.`,
         'success'
       );
     } else {
       showToast(
-        `Compra registrada: Inicial de ${formatearMonto(parsedInitialUsd, 'USD', locale)}${calculatedInitialFeeNominal > 0 ? ` + comisión bancaria` : ''} descontada del Saldo Real y ${installmentsCount} cuotas agregadas al Saldo Proyectado.`,
+        `Compra registrada (${formatearMonto(scheduleTotalPlanUsd, 'USD', locale)}): inicial descontada del Saldo Real y ${installmentsCount} cuotas agregadas al Saldo Proyectado.`,
         'success'
       );
     }
@@ -1602,106 +1977,113 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
   const getWalletName = (wId?: string | null): string =>
     (appData.wallets || []).find((w) => w.id === wId)?.name || 'Billetera';
 
+  const visibleUpcoming = showAllUpcoming
+    ? summary.upcomingInstallments
+    : summary.upcomingInstallments.slice(0, 4);
+
   return (
     <div className="space-y-6">
-      {/* CABECERA EJECUTIVA + STRIP FINANCIERO UNIFICADO */}
-      <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden shadow-2xs">
-        <div className="p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[var(--border-hairline)]">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--pink-primary)]">
-              <ShoppingBag className="w-3.5 h-3.5" />
-              <span>Financiamiento Comercial · Cashea / Krece / Tiendas</span>
+      {/* CABECERA EJECUTIVA + STRIP DE INDICADORES CON HAIRLINES */}
+      <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden">
+        <div className="px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--border-hairline)]">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+              <span className="font-semibold text-[var(--pink-primary)]">
+                Financiamiento Comercial
+              </span>
               {officialRate && (
                 <>
-                  <span className="text-[var(--text-secondary)]">·</span>
-                  <span className="font-mono-tabular text-[var(--text-secondary)]">
+                  <span>·</span>
+                  <span className="font-mono-tabular">
                     BCV {formatearTasa(officialRate, locale)} Bs/$
                   </span>
                 </>
               )}
             </div>
-            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+            <h2 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
               Compras por Cuota
             </h2>
-            <p className="text-xs text-[var(--text-secondary)] max-w-2xl">
-              Controla tu financiamiento comercial sin distorsionar tu liquidez real. Liquida 1 cuota, varias cuotas o abona cualquier monto en un solo movimiento bancario.
+            <p className="text-xs text-[var(--text-secondary)]">
+              Ajusta las cuotas exactas de tu app real, controla vencimientos y
+              liquida 1 o varias cuotas en un solo movimiento.
             </p>
           </div>
 
           <button
             type="button"
             onClick={() => setShowCreateForm((prev) => !prev)}
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 self-start md:self-auto shrink-0 whitespace-nowrap shadow-2xs ${
+            className={`px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors flex items-center gap-2 self-start sm:self-auto shrink-0 whitespace-nowrap ${
               showCreateForm
-                ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-hairline)]'
+                ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)]'
                 : 'bg-[var(--pink-primary)] text-white hover:bg-[var(--pink-dark)]'
             }`}
           >
             {showCreateForm ? (
               <>
                 <X className="w-4 h-4" />
-                <span>Cerrar registro</span>
+                <span>Cerrar formulario</span>
               </>
             ) : (
               <>
                 <Plus className="w-4 h-4" />
-                <span>Nueva Compra</span>
+                <span>Nueva compra</span>
               </>
             )}
           </button>
         </div>
 
-        {/* Tira de 4 KPIs Financieros separada por hairlines */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)] bg-[var(--surface-subtle)]/40">
-          <div className="p-4 sm:p-5 space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-[var(--text-secondary)]">
-              <span>Saldo Real Disponible</span>
-              <Wallet className="w-3.5 h-3.5 text-[var(--income-color)]" />
+        {/* Tira de 4 KPIs Financieros separada por hairlines 1px */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)]">
+          <div className="p-5 space-y-1">
+            <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+              Saldo Real Disponible
             </div>
-            <div className="text-xl sm:text-2xl font-bold font-mono-tabular text-[var(--text-primary)]">
-              {formatearMonto(resumenMes.dineroDisponibleEstimadoUsd, 'USD', locale)}
+            <div className="text-xl font-bold font-mono-tabular text-[var(--text-primary)]">
+              {displayMonto(
+                resumenMes.dineroDisponibleEstimadoUsd,
+                'USD',
+                locale
+              )}
             </div>
             <p className="text-[11px] text-[var(--text-secondary)]">
-              Liquidez actual en billeteras
+              Liquidez actual en cuentas
             </p>
           </div>
 
-          <div className="p-4 sm:p-5 space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-[var(--text-secondary)]">
-              <span>Deuda en Cuotas</span>
-              <Clock className="w-3.5 h-3.5 text-[var(--warning-color)]" />
+          <div className="p-5 space-y-1">
+            <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+              Deuda Pendiente en Cuotas
             </div>
-            <div className="text-xl sm:text-2xl font-bold font-mono-tabular text-[var(--expense-color)]">
-              -{formatearMonto(summary.totalFinancedPendingUsd, 'USD', locale)}
+            <div className="text-xl font-bold font-mono-tabular text-[var(--expense-color)]">
+              -{displayMonto(summary.totalFinancedPendingUsd, 'USD', locale)}
             </div>
-            <p className="text-[11px] text-[var(--text-secondary)]">
-              {summary.pendingInstallmentsCount} cuota(s) por pagar · {summary.activePurchasesCount} activa(s)
+            <p className="text-[11px] text-[var(--text-secondary)] font-mono-tabular">
+              {summary.pendingInstallmentsCount} cuota(s) ·{' '}
+              {summary.activePurchasesCount} plan(es)
             </p>
           </div>
 
-          <div className="p-4 sm:p-5 space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-[var(--text-secondary)]">
-              <span>Saldo Libre Proyectado</span>
-              <Layers className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
+          <div className="p-5 space-y-1">
+            <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+              Saldo Libre Proyectado
             </div>
-            <div className="text-xl sm:text-2xl font-bold font-mono-tabular text-[var(--pink-primary)]">
-              {formatearMonto(resumenMes.saldoProyectadoUsd, 'USD', locale)}
+            <div className="text-xl font-bold font-mono-tabular text-[var(--pink-primary)]">
+              {displayMonto(resumenMes.saldoProyectadoUsd, 'USD', locale)}
             </div>
             <p className="text-[11px] text-[var(--text-secondary)]">
-              Disponible tras liquidar cuotas
+              Disponible tras cubrir cuotas
             </p>
           </div>
 
-          <div className="p-4 sm:p-5 space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-[var(--text-secondary)]">
-              <span>Próximo Compromiso</span>
-              <CalendarClock className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
+          <div className="p-5 space-y-1">
+            <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+              Próximo Vencimiento
             </div>
             {summary.nextDueInstallment ? (
               <>
                 <div className="flex items-baseline gap-2">
-                  <span className="text-xl sm:text-2xl font-bold font-mono-tabular text-[var(--text-primary)]">
-                    {formatearMonto(
+                  <span className="text-xl font-bold font-mono-tabular text-[var(--text-primary)]">
+                    {displayMonto(
                       summary.nextDueInstallment.remainingUsd,
                       'USD',
                       locale
@@ -1723,7 +2105,7 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                   Al día
                 </div>
                 <p className="text-[11px] text-[var(--text-secondary)]">
-                  Sin vencimientos pendientes
+                  Sin cuotas pendientes
                 </p>
               </>
             )}
@@ -1731,188 +2113,287 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
         </div>
       </div>
 
-      {/* FORMULARIO CON AUTOGENERADOR DE FECHAS DE CUOTAS */}
+      {/* PANEL DE CONTROL DE APPS Y LÍNEAS DE CUPO (Cashea Principal / Cotidiana, Krece, Tiendas) */}
+      <CreditLimitPanel
+        scope="installments"
+        creditLineLimits={appData.creditLineLimits || []}
+        creditPurchases={creditPurchases}
+        suggestedPresets={['Cashea', 'Krece', 'Chollo', 'Crédito Directo']}
+        activeRate={officialRate}
+        locale={locale}
+        onSaveLimit={handleSaveCreditLimit}
+        onDeleteLimit={handleDeleteCreditLimit}
+        onAssignLegacyPlatform={handleAssignLegacyPlatform}
+      />
+
+      {/* FORMULARIO LIMPIO DE REGISTRO CON EDICIÓN DE MONTO POR CUOTA */}
       {showCreateForm && (
-        <div className="bg-[var(--surface)] rounded-2xl border border-[var(--pink-primary)]/40 shadow-sm overflow-hidden">
-          <div className="px-6 py-4 bg-[var(--surface-subtle)]/50 border-b border-[var(--border-hairline)] flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-xl bg-[var(--pink-light)] text-[var(--pink-primary)] flex items-center justify-center shrink-0">
-                <CreditCard className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                  Registrar Nueva Compra por Cuota
-                </h3>
-                <p className="text-[11px] text-[var(--text-secondary)]">
-                  Genera el cronograma automático y marca cualquier pago previo como «Ya pagada antes» si no deseas afectar tu saldo actual.
-                </p>
-              </div>
+        <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden">
+          <div className="px-6 py-4 bg-[var(--surface-subtle)]/50 border-b border-[var(--border-hairline)] flex items-center justify-between gap-4">
+            <div>
+              <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                Nueva Compra por Cuota
+              </h3>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Completa los datos básicos a la izquierda y ajusta el monto o
+                fecha de cada cuota a la derecha si difiere de tu app.
+              </p>
             </div>
             <button
               type="button"
               onClick={() => setShowCreateForm(false)}
-              className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)]"
+              className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)] shrink-0"
+              aria-label="Cerrar formulario"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <form onSubmit={handleCreatePurchase} className="p-6 space-y-5">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {/* Columna Izquierda: Datos de la Compra e Inicial */}
-              <div className="lg:col-span-7 space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                      Concepto o artículo comprado *
-                    </label>
-                    <input
-                      type="text"
-                      value={concept}
-                      onChange={(e) => setConcept(e.target.value)}
-                      placeholder="Ej: Zapatos deportivos, Audífonos, Televisor..."
-                      required
-                      className="w-full px-3.5 py-2 text-xs rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                      Plataforma / Tienda
-                    </label>
-                    <input
-                      type="text"
-                      value={storeOrPlatform}
-                      onChange={(e) => setStoreOrPlatform(e.target.value)}
-                      placeholder="Cashea, Krece, Tienda..."
-                      className="w-full px-3.5 py-2 text-xs rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)]"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                      Categoría del gasto
-                    </label>
-                    <select
-                      value={categoryId}
-                      onChange={(e) => setCategoryId(e.target.value)}
-                      className="w-full px-3.5 py-2 text-xs rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)]"
-                    >
-                      {expenseCategories.map((cat) => (
-                        <option key={cat.id} value={cat.id}>
-                          {cat.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                      Fecha de la compra (Pago Inicial)
-                    </label>
-                    <input
-                      type="date"
-                      value={purchaseDate}
-                      onChange={(e) => {
-                        const nextDate = e.target.value;
-                        setPurchaseDate(nextDate);
-                        setCustomDatesOverride({});
-                        const lookup = obtenerTasaPorFecha(
-                          nextDate,
-                          appData.rateHistory,
-                          officialRate || appData.settings.defaultExchangeRate,
-                          appData.transactions
-                        );
-                        if (lookup.rate && lookup.rate > 0) {
-                          const rounded = Number(lookup.rate.toFixed(2));
-                          setPurchaseDateMatchedRate(rounded);
-                          setInitialCustomRateStr(String(rounded));
-                          setPurchaseDateRateHint(
-                            lookup.exactMatch || lookup.matchedDate
-                              ? `${lookup.sourceLabel}: ${rounded.toFixed(2)} Bs/$`
-                              : null
-                          );
-                        } else {
-                          setPurchaseDateMatchedRate(null);
-                          setPurchaseDateRateHint(null);
-                        }
-                      }}
-                      required
-                      className="w-full px-3.5 py-2 text-xs rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)]"
-                    />
-                    {purchaseDateRateHint && (
-                      <p className="mt-1 text-[10px] font-semibold text-emerald-500">
-                        ✓ {purchaseDateRateHint}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {/* Monto Total y Pago Inicial */}
-                <div className="p-4 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-4">
+          <form onSubmit={handleCreatePurchase}>
+            <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border-hairline)]">
+              {/* COLUMNA IZQUIERDA: DATOS ESENCIALES Y PAGO INICIAL */}
+              <div className="lg:col-span-6 p-6 space-y-5">
+                {/* 1. Qué compraste y en qué app */}
+                <div className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1">
-                        Monto Total de la Compra (USD) *
+                      <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                        Artículo o concepto *
+                      </label>
+                      <input
+                        type="text"
+                        value={concept}
+                        onChange={(e) => setConcept(e.target.value)}
+                        placeholder="Ej: Zapatos, Mercado, Celular..."
+                        required
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                        App, Línea o Tienda
+                      </label>
+                      <input
+                        type="text"
+                        value={storeOrPlatform}
+                        onChange={(e) => {
+                          setStoreOrPlatform(e.target.value);
+                          setSelectedCreditLineId('');
+                        }}
+                        placeholder="Cashea · Principal, Krece, Tienda..."
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Selección directa de Apps / Líneas creadas + atajos rápidos */}
+                  {scopedLineStats.length > 0 && (
+                    <div className="space-y-1.5">
+                      <span className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                        Mis Apps y Líneas Creadas
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {scopedLineStats.map((stat) => {
+                          const isSelected =
+                            selectedCreditLineId === stat.limit.id ||
+                            (!selectedCreditLineId &&
+                              normalizePlatformKey(storeOrPlatform) ===
+                                normalizePlatformKey(stat.displayName));
+                          return (
+                            <button
+                              key={stat.limit.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedCreditLineId(stat.limit.id);
+                                setStoreOrPlatform(stat.displayName);
+                                if (
+                                  stat.limit.defaultInstallments &&
+                                  stat.limit.defaultInstallments >= 1
+                                ) {
+                                  setInstallmentsCount(
+                                    stat.limit.defaultInstallments
+                                  );
+                                }
+                              }}
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium border transition-colors flex items-center gap-1.5 ${
+                                isSelected
+                                  ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
+                                  : 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border-[var(--border-hairline)] hover:border-[var(--pink-primary)]'
+                              }`}
+                            >
+                              <span>{stat.displayName}</span>
+                              <span
+                                className={`font-mono-tabular text-[10px] ${
+                                  isSelected
+                                    ? 'text-white/90'
+                                    : stat.isOver
+                                      ? 'text-rose-500'
+                                      : 'text-emerald-500'
+                                }`}
+                              >
+                                ({formatearMonto(stat.availableUsd, 'USD', locale)})
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {['Cashea', 'Krece', 'Chollo', 'Crédito Directo'].map(
+                      (plat) => (
+                        <button
+                          key={plat}
+                          type="button"
+                          onClick={() => {
+                            setSelectedCreditLineId('');
+                            setStoreOrPlatform(plat);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors whitespace-nowrap ${
+                            !selectedCreditLineId &&
+                            storeOrPlatform.trim().toLowerCase() ===
+                              plat.toLowerCase()
+                              ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
+                              : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {plat}
+                        </button>
+                      )
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                        Categoría
+                      </label>
+                      <select
+                        value={categoryId}
+                        onChange={(e) => setCategoryId(e.target.value)}
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] text-[var(--text-primary)]"
+                      >
+                        {expenseCategories.map((cat) => (
+                          <option key={cat.id} value={cat.id}>
+                            {cat.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                        Fecha de compra
+                      </label>
+                      <input
+                        type="date"
+                        value={purchaseDate}
+                        onChange={(e) => {
+                          const nextDate = e.target.value;
+                          setPurchaseDate(nextDate);
+                          setCustomDatesOverride({});
+                          const lookup = obtenerTasaPorFecha(
+                            nextDate,
+                            appData.rateHistory,
+                            officialRate ||
+                              appData.settings.defaultExchangeRate,
+                            appData.transactions
+                          );
+                          if (lookup.rate && lookup.rate > 0) {
+                            const rounded = Number(lookup.rate.toFixed(2));
+                            setPurchaseDateMatchedRate(rounded);
+                            setInitialCustomRateStr(String(rounded));
+                            setPurchaseDateRateHint(
+                              lookup.exactMatch || lookup.matchedDate
+                                ? `${lookup.sourceLabel}: ${rounded.toFixed(2)} Bs/$`
+                                : null
+                            );
+                          } else {
+                            setPurchaseDateMatchedRate(null);
+                            setPurchaseDateRateHint(null);
+                          }
+                        }}
+                        required
+                        className="w-full px-3 py-2 text-xs font-mono-tabular rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] text-[var(--text-primary)]"
+                      />
+                      {purchaseDateRateHint && (
+                        <p className="mt-1 text-[10px] font-medium text-emerald-500">
+                          {purchaseDateRateHint}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2. Monto Total, Inicial y Cuotas */}
+                <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                        Monto Total Base (USD) *
                       </label>
                       <input
                         type="text"
                         inputMode="decimal"
                         value={totalAmountStr}
-                        onChange={(e) => setTotalAmountStr(e.target.value)}
+                        onChange={(e) => {
+                          setTotalAmountStr(e.target.value);
+                          setCustomAmountsOverride({});
+                          setLastEditedQuota(null);
+                        }}
                         placeholder="Ej: 120.00"
                         required
-                        className="w-full px-3.5 py-2.5 text-sm font-mono-tabular font-bold rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-[var(--text-primary)]"
+                        className="w-full px-3 py-2 text-sm font-mono-tabular font-bold rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
                       />
                     </div>
 
                     <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-xs font-semibold text-[var(--text-primary)]">
-                          Pago Inicial (USD)
-                        </label>
-                      </div>
+                      <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                        Pago Inicial (USD)
+                      </label>
                       <input
                         type="text"
                         inputMode="decimal"
                         value={
                           initialPctPreset === 'custom'
                             ? initialPaymentStr
-                            : parsedInitialUsd > 0
-                              ? parsedInitialUsd.toFixed(2)
-                              : '0.00'
+                            : initialPctPreset === 0
+                              ? '0.00'
+                              : parsedInitialUsd > 0
+                                ? parsedInitialUsd.toFixed(2)
+                                : ''
                         }
                         onChange={(e) => {
                           setInitialPctPreset('custom');
                           setInitialPaymentStr(e.target.value);
+                          setCustomAmountsOverride({});
+                          setLastEditedQuota(null);
                         }}
                         placeholder="Ej: 48.00"
-                        className="w-full px-3.5 py-2.5 text-sm font-mono-tabular font-bold rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-[var(--income-color)]"
+                        className="w-full px-3 py-2 text-sm font-mono-tabular font-bold rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] text-[var(--income-color)] focus:outline-none focus:border-[var(--pink-primary)]"
                       />
                     </div>
                   </div>
 
-                  {/* Atajos de porcentaje para el Pago Inicial */}
+                  {/* Porcentaje Inicial Rápido */}
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] text-[var(--text-secondary)] mr-1">
-                      Nivel Inicial:
-                    </span>
                     {[
-                      { pct: 40, label: '40% (Nivel 2+)' },
-                      { pct: 50, label: '50% (Nivel 1)' },
-                      { pct: 60, label: '60% (Inicial alta)' },
+                      { pct: 0, label: '0%' },
                       { pct: 25, label: '25%' },
+                      { pct: 40, label: '40%' },
+                      { pct: 50, label: '50%' },
+                      { pct: 60, label: '60%' },
                     ].map((preset) => (
                       <button
                         key={preset.pct}
                         type="button"
                         onClick={() => handleSelectInitialPct(preset.pct)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors whitespace-nowrap ${
                           initialPctPreset === preset.pct
-                            ? 'bg-[var(--pink-primary)] text-white'
-                            : 'bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)]'
+                            ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
+                            : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:text-[var(--text-primary)]'
                         }`}
                       >
                         {preset.label}
@@ -1921,385 +2402,555 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                     <button
                       type="button"
                       onClick={() => handleSelectInitialPct('custom')}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors whitespace-nowrap ${
                         initialPctPreset === 'custom'
-                          ? 'bg-[var(--pink-primary)] text-white'
-                          : 'bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)]'
+                          ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
+                          : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:text-[var(--text-primary)]'
                       }`}
                     >
-                      Monto manual
+                      Manual
                     </button>
                   </div>
 
-                  {/* Opción para indicar si la inicial ya fue pagada antes */}
-                  <div className="pt-2 border-t border-[var(--border-divider)] space-y-2">
-                    <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
-                      ¿Cuándo hiciste el Pago Inicial?
-                    </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setInitialAlreadyPaidExternally(false)}
-                        className={`py-2 px-3 rounded-xl text-xs font-semibold border text-left transition-colors ${
-                          !initialAlreadyPaidExternally
-                            ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
-                            : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
-                        }`}
-                      >
-                        <div>Pagué hoy (Descontar de billetera)</div>
-                        <div className="text-[10px] opacity-80 font-normal">
-                          Resta la inicial de tu Saldo Real actual
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setInitialAlreadyPaidExternally(true)}
-                        className={`py-2 px-3 rounded-xl text-xs font-semibold border text-left transition-colors ${
-                          initialAlreadyPaidExternally
-                            ? 'bg-emerald-600 text-white border-emerald-500'
-                            : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
-                        }`}
-                      >
-                        <div>✓ Ya pagué la inicial antes</div>
-                        <div className="text-[10px] opacity-80 font-normal">
-                          No descuenta de tus billeteras ni afecta tu balance
-                        </div>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Billetera y Moneda del Pago Inicial (solo si se descuenta hoy) */}
-                  {!initialAlreadyPaidExternally ? (
-                    <>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[var(--border-divider)]">
-                        <div>
-                          <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                            Billetera para descontar la Inicial
-                          </label>
-                          <select
-                            value={initialWalletId}
-                            onChange={(e) => {
-                              setInitialWalletId(e.target.value);
-                              const w = activeWallets.find(
-                                (item) => item.id === e.target.value
-                              );
-                              if (w) setInitialCurrency(w.currency);
-                            }}
-                            className="w-full px-3 py-2 text-xs rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-[var(--text-primary)]"
-                          >
-                            {activeWallets.map((w) => (
-                              <option key={w.id} value={w.id}>
-                                {w.name} ({w.currency})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                            Moneda en que pagaste la Inicial
-                          </label>
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setInitialCurrency('USD')}
-                              className={`py-2 px-2.5 rounded-xl text-xs font-semibold border ${
-                                initialCurrency === 'USD'
-                                  ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
-                                  : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
-                              }`}
-                            >
-                              USD ($)
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setInitialCurrency('VES')}
-                              className={`py-2 px-2.5 rounded-xl text-xs font-semibold border ${
-                                initialCurrency === 'VES'
-                                  ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
-                                  : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
-                              }`}
-                            >
-                              Bolívares (Bs)
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-
-                      {initialCurrency === 'VES' && (
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 text-xs">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[var(--text-secondary)]">
-                              Tasa inicial:
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setInitialRateSource('bcv')}
-                              className={`px-2 py-1 rounded text-[11px] font-medium ${
-                                initialRateSource === 'bcv'
-                                  ? 'bg-[var(--pink-primary)] text-white'
-                                  : 'bg-[var(--surface)] text-[var(--text-secondary)]'
-                              }`}
-                            >
-                              Tasa del día {(purchaseDateMatchedRate || officialRate) ? `(${formatearTasa(purchaseDateMatchedRate || officialRate || 0, locale)})` : ''}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setInitialRateSource('manual')}
-                              className={`px-2 py-1 rounded text-[11px] font-medium ${
-                                initialRateSource === 'manual'
-                                  ? 'bg-[var(--pink-primary)] text-white'
-                                  : 'bg-[var(--surface)] text-[var(--text-secondary)]'
-                              }`}
-                            >
-                              Manual
-                            </button>
-                            {(initialRateSource === 'manual' || !officialRate) && (
-                              <input
-                                type="text"
-                                inputMode="decimal"
-                                value={initialCustomRateStr}
-                                onChange={(e) =>
-                                  setInitialCustomRateStr(e.target.value)
-                                }
-                                placeholder="Tasa Bs/USD"
-                                className="w-24 px-2.5 py-1 text-xs font-mono-tabular rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)]"
-                              />
-                            )}
-                          </div>
-                          {effectiveInitialRate && parsedInitialUsd > 0 && (
-                            <span className="font-mono-tabular font-semibold text-[var(--pink-primary)]">
-                              Inicial en Bs:{' '}
-                              {formatearMonto(
-                                parsedInitialUsd * effectiveInitialRate,
-                                'VES',
-                                locale
-                              )}
-                            </span>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Comisión Bancaria para el Pago Inicial */}
-                      <div className="pt-2.5 border-t border-[var(--border-divider)] space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <label className="text-[11px] font-bold text-[var(--text-primary)] flex items-center gap-1">
-                            <Landmark className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-                            <span>
-                              ¿Comisión bancaria en la inicial ({selectedInitialWalletObj?.name || 'tu cuenta'})?
-                            </span>
-                          </label>
-                          {initialFeeType !== 'none' && calculatedInitialFeeNominal > 0 && (
-                            <span className="text-[11px] font-mono-tabular font-bold text-[var(--expense-color)]">
-                              +{formatearMonto(calculatedInitialFeeNominal, initialCurrency, locale)}
-                            </span>
-                          )}
-                        </div>
-                        <div className="grid grid-cols-3 gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setInitialFeeType('none')}
-                            className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-colors ${
-                              initialFeeType === 'none'
-                                ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
-                                : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
-                            }`}
-                          >
-                            Sin comisión
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setInitialFeeType('pago_movil')}
-                            className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-colors ${
-                              initialFeeType === 'pago_movil'
-                                ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
-                                : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
-                            }`}
-                          >
-                            📲 Pago Móvil
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setInitialFeeType('transferencia')}
-                            className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-colors ${
-                              initialFeeType === 'transferencia'
-                                ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
-                                : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
-                            }`}
-                          >
-                            🏦 Transferencia
-                          </button>
-                        </div>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-400 flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      <span>
-                        La inicial de{' '}
-                        <strong>{formatearMonto(parsedInitialUsd, 'USD', locale)}</strong>{' '}
-                        quedará registrada como pagada anteriormente sin descontar dinero de tus billeteras.
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Configuración de Frecuencia y Cantidad de Cuotas */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                      Frecuencia de las cuotas
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFrequency('biweekly');
-                          setCustomDatesOverride({});
-                        }}
-                        className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-colors ${
-                          frequency === 'biweekly'
-                            ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
-                            : 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border-[var(--border-hairline)]'
-                        }`}
-                      >
-                        Quincenal (14 días)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFrequency('monthly');
-                          setCustomDatesOverride({});
-                        }}
-                        className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-colors ${
-                          frequency === 'monthly'
-                            ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
-                            : 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border-[var(--border-hairline)]'
-                        }`}
-                      >
-                        Mensual (Cada mes)
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                      Número de cuotas
-                    </label>
-                    <div className="flex items-center gap-1.5">
-                      {[3, 4, 6, 9, 12].map((n) => (
+                  {/* Frecuencia y Cantidad de cuotas */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                        Frecuencia
+                      </label>
+                      <div className="grid grid-cols-2 gap-1.5">
                         <button
-                          key={n}
                           type="button"
                           onClick={() => {
-                            setInstallmentsCount(n);
+                            setFrequency('biweekly');
                             setCustomDatesOverride({});
                           }}
-                          className={`flex-1 py-2 rounded-xl text-xs font-mono-tabular font-semibold border transition-colors ${
-                            installmentsCount === n
+                          className={`py-2 px-2.5 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
+                            frequency === 'biweekly'
                               ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
                               : 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border-[var(--border-hairline)]'
                           }`}
                         >
-                          {n}
+                          Quincenal
                         </button>
-                      ))}
-                      <input
-                        type="number"
-                        min={1}
-                        max={36}
-                        value={installmentsCount}
-                        onChange={(e) => {
-                          setInstallmentsCount(
-                            Math.max(1, Math.min(36, Number(e.target.value) || 1))
-                          );
-                          setCustomDatesOverride({});
-                        }}
-                        className="w-16 px-2 py-2 text-center text-xs font-mono-tabular rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]"
-                        title="Cantidad personalizada de cuotas"
-                      />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFrequency('monthly');
+                            setCustomDatesOverride({});
+                          }}
+                          className={`py-2 px-2.5 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
+                            frequency === 'monthly'
+                              ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
+                              : 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border-[var(--border-hairline)]'
+                          }`}
+                        >
+                          Mensual
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                        Cantidad de cuotas
+                      </label>
+                      <div className="flex items-center gap-1">
+                        {[3, 4, 6, 9, 12].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => {
+                              setInstallmentsCount(n);
+                              setCustomDatesOverride({});
+                              setCustomAmountsOverride({});
+                              setLastEditedQuota(null);
+                            }}
+                            className={`flex-1 py-2 rounded-xl text-xs font-mono-tabular font-semibold border transition-colors ${
+                              installmentsCount === n
+                                ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
+                                : 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border-[var(--border-hairline)]'
+                            }`}
+                          >
+                            {n}
+                          </button>
+                        ))}
+                        <input
+                          type="number"
+                          min={1}
+                          max={36}
+                          value={installmentsCount}
+                          onChange={(e) => {
+                            setInstallmentsCount(
+                              Math.max(
+                                1,
+                                Math.min(36, Number(e.target.value) || 1)
+                              )
+                            );
+                            setCustomDatesOverride({});
+                            setCustomAmountsOverride({});
+                            setLastEditedQuota(null);
+                          }}
+                          className="w-12 px-1.5 py-2 text-center text-xs font-mono-tabular rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)]"
+                          title="Cantidad personalizada"
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
+
+                {/* 3. Cuenta del Pago Inicial (colapsable limpio) */}
+                {(parsedInitialUsd > 0 || initialPctPreset === 'custom') && (
+                  <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        Pago inicial ({formatearMonto(parsedInitialUsd, 'USD', locale)})
+                      </span>
+                      <div className="inline-flex p-0.5 rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
+                        <button
+                          type="button"
+                          onClick={() => setInitialAlreadyPaidExternally(false)}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                            !initialAlreadyPaidExternally
+                              ? 'bg-[var(--pink-primary)] text-white'
+                              : 'text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          Descontar hoy
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setInitialAlreadyPaidExternally(true)}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                            initialAlreadyPaidExternally
+                              ? 'bg-emerald-600 text-white'
+                              : 'text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          Ya pagada antes
+                        </button>
+                      </div>
+                    </div>
+
+                    {!initialAlreadyPaidExternally ? (
+                      <div className="space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                              Cuenta origen
+                            </label>
+                            <select
+                              value={initialWalletId}
+                              onChange={(e) => {
+                                setInitialWalletId(e.target.value);
+                                const w = activeWallets.find(
+                                  (item) => item.id === e.target.value
+                                );
+                                if (w) {
+                                  setInitialCurrency(w.currency);
+                                  if (w.currency === 'USD') {
+                                    setIsInitialNominalManual(false);
+                                    setInitialNominalManualStr('');
+                                  }
+                                }
+                              }}
+                              className="w-full px-3 py-2 text-xs rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] text-[var(--text-primary)]"
+                            >
+                              {activeWallets.map((w) => (
+                                <option key={w.id} value={w.id}>
+                                  {w.name} ({w.currency})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                              Moneda del pago
+                            </label>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setInitialCurrency('USD');
+                                  setIsInitialNominalManual(false);
+                                  setInitialNominalManualStr('');
+                                }}
+                                className={`py-2 rounded-xl text-xs font-medium border ${
+                                  initialCurrency === 'USD'
+                                    ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
+                                    : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
+                                }`}
+                              >
+                                USD ($)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setInitialCurrency('VES')}
+                                className={`py-2 rounded-xl text-xs font-medium border ${
+                                  initialCurrency === 'VES'
+                                    ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
+                                    : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
+                                }`}
+                              >
+                                Bolívares (Bs)
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {initialCurrency === 'VES' && (
+                          <div className="space-y-2 p-3 rounded-xl bg-[var(--surface-subtle)]/70 border border-[var(--border-hairline)]">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setInitialRateSource('bcv')}
+                                  className={`px-2 py-1 rounded-md text-[11px] font-medium ${
+                                    initialRateSource === 'bcv'
+                                      ? 'bg-[var(--pink-primary)] text-white'
+                                      : 'bg-[var(--surface)] text-[var(--text-secondary)] border border-[var(--border-hairline)]'
+                                  }`}
+                                >
+                                  Tasa del día{' '}
+                                  {purchaseDateMatchedRate || officialRate
+                                    ? `(${formatearTasa(purchaseDateMatchedRate || officialRate || 0, locale)})`
+                                    : ''}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setInitialRateSource('manual')}
+                                  className={`px-2 py-1 rounded-md text-[11px] font-medium ${
+                                    initialRateSource === 'manual'
+                                      ? 'bg-[var(--pink-primary)] text-white'
+                                      : 'bg-[var(--surface)] text-[var(--text-secondary)] border border-[var(--border-hairline)]'
+                                  }`}
+                                >
+                                  Manual
+                                </button>
+                                {(initialRateSource === 'manual' ||
+                                  !officialRate) && (
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={initialCustomRateStr}
+                                    onChange={(e) =>
+                                      setInitialCustomRateStr(e.target.value)
+                                    }
+                                    placeholder="Tasa"
+                                    className="w-24 px-2 py-1 text-xs font-mono-tabular rounded-lg bg-[var(--surface)] border border-[var(--border-input)]"
+                                  />
+                                )}
+                              </div>
+
+                              {isInitialNominalManual && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setIsInitialNominalManual(false);
+                                    setInitialNominalManualStr('');
+                                  }}
+                                  className="text-[11px] font-semibold text-[var(--pink-primary)] hover:underline"
+                                >
+                                  Recalcular automático
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                                  Monto exacto pagado en Bs (editable dígito a dígito):
+                                </label>
+                                {isInitialNominalManual && (
+                                  <span className="text-[10px] font-semibold text-[var(--pink-primary)]">
+                                    Manual
+                                  </span>
+                                )}
+                              </div>
+                              <div className="relative">
+                                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold font-mono-tabular text-[var(--text-secondary)] pointer-events-none">
+                                  Bs
+                                </span>
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={
+                                    isInitialNominalManual
+                                      ? initialNominalManualStr
+                                      : autoInitialVesNominal > 0
+                                        ? autoInitialVesNominal.toFixed(2)
+                                        : ''
+                                  }
+                                  onChange={(e) => {
+                                    setIsInitialNominalManual(true);
+                                    setInitialNominalManualStr(e.target.value);
+                                  }}
+                                  placeholder="Ej: 18624.37"
+                                  className={`w-full pl-9 pr-3 py-2 text-sm font-mono-tabular font-bold rounded-xl bg-[var(--surface)] border text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] ${
+                                    isInitialNominalManual
+                                      ? 'border-[var(--pink-primary)]'
+                                      : 'border-[var(--border-input)]'
+                                  }`}
+                                />
+                              </div>
+
+                              {isInitialNominalManual &&
+                                effectiveInitialRate &&
+                                effectiveInitialRate > 0 &&
+                                parsedInitialNominalManual > 0 && (() => {
+                                  const impliedUsd = Number(
+                                    (
+                                      parsedInitialNominalManual /
+                                      effectiveInitialRate
+                                    ).toFixed(2)
+                                  );
+                                  const differsFromInitialUsd =
+                                    Math.abs(impliedUsd - parsedInitialUsd) >=
+                                    0.01;
+                                  return (
+                                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px]">
+                                      <span className="text-[var(--text-secondary)]">
+                                        Equivale a la tasa:{' '}
+                                        <strong className="font-mono-tabular text-[var(--text-primary)]">
+                                          {formatearMonto(
+                                            impliedUsd,
+                                            'USD',
+                                            locale
+                                          )}
+                                        </strong>
+                                      </span>
+                                      {differsFromInitialUsd && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setInitialPctPreset('custom');
+                                            setInitialPaymentStr(
+                                              impliedUsd.toFixed(2)
+                                            );
+                                            setCustomAmountsOverride({});
+                                            setLastEditedQuota(null);
+                                          }}
+                                          className="font-semibold text-[var(--pink-primary)] hover:underline"
+                                        >
+                                          Ajustar inicial USD a{' '}
+                                          {formatearMonto(
+                                            impliedUsd,
+                                            'USD',
+                                            locale
+                                          )}
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="text-[var(--text-secondary)]">
+                            Comisión bancaria:
+                          </span>
+                          <div className="inline-flex items-center gap-1">
+                            {(
+                              [
+                                ['none', 'Ninguna'],
+                                ['pago_movil', 'Pago Móvil'],
+                                ['transferencia', 'Transferencia'],
+                              ] as const
+                            ).map(([k, label]) => (
+                              <button
+                                key={k}
+                                type="button"
+                                onClick={() => setInitialFeeType(k)}
+                                className={`px-2 py-1 rounded-md border transition-colors ${
+                                  initialFeeType === k
+                                    ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
+                                    : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                            {initialFeeType !== 'none' &&
+                              calculatedInitialFeeNominal > 0 && (
+                                <span className="font-mono-tabular font-semibold text-[var(--expense-color)] ml-1">
+                                  +
+                                  {formatearMonto(
+                                    calculatedInitialFeeNominal,
+                                    initialCurrency,
+                                    locale
+                                  )}
+                                </span>
+                              )}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                        La inicial no descontará dinero de tus billeteras actuales.
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
-              {/* Columna Derecha: Vista Previa del Cronograma Autogenerado */}
-              <div className="lg:col-span-5 flex flex-col justify-between p-4 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-4">
+              {/* COLUMNA DERECHA: CRONOGRAMA EDITABLE DE CUOTAS */}
+              <div className="lg:col-span-6 p-6 bg-[var(--surface-subtle)]/35 flex flex-col justify-between space-y-4">
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
-                      <Calendar className="w-4 h-4 text-[var(--pink-primary)]" />
-                      Cronograma ({frequency === 'biweekly' ? 'Cada 14 días' : 'Mensual'})
-                    </span>
-                    <span className="text-[11px] font-mono-tabular font-semibold text-[var(--pink-primary)]">
-                      Financiado: {formatearMonto(financedAmountUsd, 'USD', locale)}
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-bold text-[var(--text-primary)]">
+                        Cronograma editable ({installmentsCount}{' '}
+                        {installmentsCount === 1 ? 'cuota' : 'cuotas'})
+                      </h4>
+                      <p className="text-[11px] text-[var(--text-secondary)]">
+                        Si tu app muestra otro monto por cuota, edítalo directo
+                        aquí abajo antes de guardar.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {lastEditedQuota &&
+                        baseAutoSchedule.length > 1 &&
+                        Number(lastEditedQuota.valueStr.replace(',', '.')) >
+                          0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleApplyAmountToAllQuotas(
+                                lastEditedQuota.valueStr
+                              )
+                            }
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[var(--surface)] border border-[var(--border-input)] text-[var(--pink-primary)] hover:border-[var(--pink-primary)] transition-colors whitespace-nowrap"
+                          >
+                            Aplicar $
+                            {Number(
+                              lastEditedQuota.valueStr.replace(',', '.')
+                            ).toFixed(2)}{' '}
+                            a todas
+                          </button>
+                        )}
+                      {hasCustomAmounts && (
+                        <button
+                          type="button"
+                          onClick={handleResetCustomAmounts}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)] bg-[var(--surface)] whitespace-nowrap"
+                        >
+                          Restablecer
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {previewSchedule.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-[var(--text-secondary)]">
-                      Ingresa un monto total mayor a 0 USD para previsualizar las fechas y marcar si alguna cuota ya fue pagada antes.
+                    <div className="p-8 rounded-xl border border-dashed border-[var(--border-hairline)] bg-[var(--surface)] text-center text-xs text-[var(--text-secondary)]">
+                      Ingresa el <strong>Monto Total Base</strong> para generar y
+                      ajustar tus cuotas.
                     </div>
                   ) : (
-                    <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--surface)] max-h-72 overflow-y-auto">
-                      {/* Fila 0: Pago Inicial */}
-                      <div className="p-3 bg-[var(--income-bg)]/30 flex items-center justify-between text-xs">
+                    <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface)] overflow-hidden">
+                      {/* Fila 0: Inicial */}
+                      <div className="px-3.5 py-2.5 bg-[var(--surface-subtle)]/60 border-b border-[var(--border-hairline)] flex items-center justify-between text-xs">
                         <div>
                           <span className="font-semibold text-[var(--income-color)]">
-                            Pago Inicial · {purchaseDate}
+                            Inicial · {purchaseDate}
                           </span>
-                          <div className="text-[10px] text-[var(--text-secondary)]">
+                          <span className="text-[11px] text-[var(--text-secondary)] ml-2">
                             {initialAlreadyPaidExternally
-                              ? 'Pagada antes · No afecta tu balance actual'
-                              : 'Egreso inmediato · Resta al Saldo Real'}
-                          </div>
+                              ? 'Pagada antes'
+                              : parsedInitialUsd > 0
+                                ? 'Descuenta hoy'
+                                : 'Sin inicial'}
+                          </span>
                         </div>
-                        <span className="font-mono-tabular font-bold text-[var(--income-color)]">
-                          {formatearMonto(parsedInitialUsd, 'USD', locale)}
-                        </span>
+                        <div className="text-right font-mono-tabular">
+                          <span className="font-bold text-[var(--income-color)] block">
+                            {formatearMonto(parsedInitialUsd, 'USD', locale)}
+                          </span>
+                          {!initialAlreadyPaidExternally &&
+                            initialCurrency === 'VES' &&
+                            initialBaseNominal > 0 && (
+                              <span className="text-[10px] font-semibold text-[var(--pink-primary)] block">
+                                {formatearMonto(
+                                  initialBaseNominal,
+                                  'VES',
+                                  locale
+                                )}
+                              </span>
+                            )}
+                        </div>
                       </div>
 
-                      {/* Filas de cuotas futuras */}
-                      {previewSchedule.map((item) => {
-                        const isMarkedPaidBefore = Boolean(
-                          prePaidInstallmentsMap[item.number]
-                        );
-                        return (
-                          <div
-                            key={item.number}
-                            className={`p-3 flex flex-col gap-2 text-xs transition-colors ${
-                              isMarkedPaidBefore ? 'bg-emerald-500/5' : ''
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="min-w-0">
+                      {/* Filas editables de cada cuota */}
+                      <div className="divide-y divide-[var(--border-hairline)] max-h-72 overflow-y-auto">
+                        {previewSchedule.map((item) => {
+                          const isMarkedPaidBefore = Boolean(
+                            prePaidInstallmentsMap[item.number]
+                          );
+                          const inputValue =
+                            customAmountsOverride[item.number] !== undefined
+                              ? customAmountsOverride[item.number]
+                              : item.autoAmountUsd.toFixed(2);
+
+                          return (
+                            <div
+                              key={item.number}
+                              className={`px-3.5 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs ${
+                                isMarkedPaidBefore ? 'bg-emerald-500/[0.04]' : ''
+                              }`}
+                            >
+                              <div className="min-w-[78px]">
                                 <span className="font-semibold text-[var(--text-primary)]">
                                   Cuota #{item.number}
                                 </span>
-                                <span className="text-[10px] text-[var(--text-secondary)] ml-2">
-                                  · {isMarkedPaidBefore ? 'Pagada antes' : 'Pendiente'}
-                                </span>
+                                {item.isAmountEdited && (
+                                  <span className="block text-[10px] text-[var(--pink-primary)] font-medium">
+                                    Ajustada
+                                  </span>
+                                )}
                               </div>
 
-                              <div className="flex items-center gap-2">
+                              <input
+                                type="date"
+                                value={item.dueDate}
+                                onChange={(e) =>
+                                  setCustomDatesOverride((prev) => ({
+                                    ...prev,
+                                    [item.number]: e.target.value,
+                                  }))
+                                }
+                                className="px-2 py-1 text-[11px] font-mono-tabular rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-input)] text-[var(--text-primary)]"
+                              />
+
+                              <div className="relative w-28 shrink-0">
+                                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-mono-tabular text-[var(--text-secondary)] pointer-events-none">
+                                  $
+                                </span>
                                 <input
-                                  type="date"
-                                  value={item.dueDate}
-                                  onChange={(e) =>
-                                    setCustomDatesOverride((prev) => ({
+                                  type="text"
+                                  inputMode="decimal"
+                                  aria-label={`Monto de cuota ${item.number} en USD`}
+                                  value={inputValue}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setCustomAmountsOverride((prev) => ({
                                       ...prev,
-                                      [item.number]: e.target.value,
-                                    }))
-                                  }
-                                  className="px-2 py-1 text-[11px] font-mono-tabular rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)]"
+                                      [item.number]: val,
+                                    }));
+                                    setLastEditedQuota({
+                                      number: item.number,
+                                      valueStr: val,
+                                    });
+                                  }}
+                                  className={`w-full pl-5 pr-2 py-1 text-right text-xs font-mono-tabular font-bold rounded-lg bg-[var(--surface-subtle)] border text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] ${
+                                    item.isAmountEdited
+                                      ? 'border-[var(--pink-primary)]'
+                                      : 'border-[var(--border-input)]'
+                                  }`}
                                 />
-                                <span className="font-mono-tabular font-bold text-[var(--text-primary)] whitespace-nowrap">
-                                  {formatearMonto(item.amountUsd, 'USD', locale)}
-                                </span>
                               </div>
-                            </div>
 
-                            <div className="flex items-center justify-end">
                               <button
                                 type="button"
                                 onClick={() =>
@@ -2308,42 +2959,124 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                                     [item.number]: !prev[item.number],
                                   }))
                                 }
-                                className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-colors flex items-center gap-1 ${
+                                title="Marcar si esta cuota ya la pagaste antes de usar la app"
+                                className={`px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors whitespace-nowrap shrink-0 ${
                                   isMarkedPaidBefore
-                                    ? 'bg-emerald-600 text-white'
-                                    : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)]'
+                                    ? 'bg-emerald-600 text-white border-emerald-600'
+                                    : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:text-[var(--text-primary)]'
                                 }`}
                               >
-                                <CheckCircle2 className="w-3 h-3" />
-                                <span>
-                                  {isMarkedPaidBefore
-                                    ? '✓ Ya pagada antes (Sin descontar)'
-                                    : 'Marcar como ya pagada antes'}
-                                </span>
+                                {isMarkedPaidBefore ? 'Pagada antes' : 'Pendiente'}
                               </button>
                             </div>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
                 </div>
 
-                <div className="pt-3 border-t border-[var(--border-divider)] flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowCreateForm(false)}
-                    className="px-3.5 py-2 text-xs font-medium rounded-xl bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)]"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 text-xs font-bold rounded-xl bg-[var(--pink-primary)] text-white hover:bg-[var(--pink-dark)] flex items-center gap-1.5"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>Guardar Compra</span>
-                  </button>
+                {/* Cuadre del Plan + Botón Guardar */}
+                <div className="pt-3 border-t border-[var(--border-hairline)] space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-[var(--text-secondary)]">
+                      Financiado en cuotas:{' '}
+                      <strong className="font-mono-tabular text-[var(--text-primary)]">
+                        {formatearMonto(scheduleFinancedUsd, 'USD', locale)}
+                      </strong>
+                    </span>
+                    <span className="text-[var(--text-secondary)]">
+                      Total real del plan:{' '}
+                      <strong className="font-mono-tabular text-[var(--pink-primary)]">
+                        {formatearMonto(scheduleTotalPlanUsd, 'USD', locale)}
+                      </strong>
+                    </span>
+                  </div>
+
+                  {parsedTotalUsd > 0 &&
+                    Math.abs(planDiffVsBaseUsd) >= 0.01 && (
+                      <p className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
+                        Diferencia por ajuste de cuotas:{' '}
+                        <span className="font-mono-tabular">
+                          {planDiffVsBaseUsd > 0 ? '+' : ''}
+                          {formatearMonto(planDiffVsBaseUsd, 'USD', locale)}
+                        </span>{' '}
+                        · Se guardará con el total real de{' '}
+                        {formatearMonto(scheduleTotalPlanUsd, 'USD', locale)}.
+                      </p>
+                    )}
+
+                  {(() => {
+                    const matchedLimit = findMatchingCreditLimit(
+                      appData.creditLineLimits || [],
+                      'installments',
+                      storeOrPlatform,
+                      selectedCreditLineId || undefined
+                    );
+                    if (!matchedLimit) return null;
+                    const lineStat = scopedLineStats.find(
+                      (s) => s.limit.id === matchedLimit.id
+                    );
+                    const currentUsedUsd = lineStat?.usedUsd || 0;
+                    const currentFreeUsd = matchedLimit.limitUsd - currentUsedUsd;
+                    const pendingNewUsd = Number(
+                      previewSchedule
+                        .filter((item) => !prePaidInstallmentsMap[item.number])
+                        .reduce((acc, item) => acc + (Number(item.amountUsd) || 0), 0)
+                        .toFixed(2)
+                    );
+                    const afterFreeUsd = Number(
+                      (currentFreeUsd - pendingNewUsd).toFixed(2)
+                    );
+                    const exceeds = afterFreeUsd < 0;
+                    return (
+                      <div
+                        className={`rounded-xl border px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2 font-mono-tabular ${
+                          exceeds
+                            ? 'bg-rose-500/10 border-rose-500/35 text-rose-500'
+                            : 'bg-[var(--surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        <span>
+                          Cupo {getLimitDisplayName(matchedLimit)}: libre{' '}
+                          <strong className="text-[var(--text-primary)]">
+                            {formatearMonto(currentFreeUsd, 'USD', locale)}
+                          </strong>
+                        </span>
+                        <span>
+                          Tras esta compra:{' '}
+                          <strong
+                            className={
+                              exceeds ? 'text-rose-500' : 'text-emerald-500'
+                            }
+                          >
+                            {formatearMonto(afterFreeUsd, 'USD', locale)}
+                          </strong>
+                          {exceeds ? ' (excede límite)' : ' disponible'}
+                        </span>
+                      </div>
+                    );
+                  })()}
+
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateForm(false)}
+                      className="px-4 py-2 text-xs font-medium rounded-xl bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-input)]"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-5 py-2 text-xs font-semibold rounded-xl bg-[var(--pink-primary)] text-white hover:bg-[var(--pink-dark)] flex items-center gap-1.5"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>
+                        Guardar compra (
+                        {formatearMonto(scheduleTotalPlanUsd, 'USD', locale)})
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2351,31 +3084,39 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
         </div>
       )}
 
-      {/* AGENDA DE PRÓXIMOS VENCIMIENTOS (ESTILO LIBRO MAYOR DE ALTA DENSIDAD) */}
+      {/* AGENDA COMPACTA DE PRÓXIMOS VENCIMIENTOS */}
       {summary.upcomingInstallments.length > 0 && (
         <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-[var(--border-hairline)] bg-[var(--surface-subtle)]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="px-5 py-3.5 border-b border-[var(--border-hairline)] bg-[var(--surface-subtle)]/40 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <CalendarClock className="w-4 h-4 text-[var(--pink-primary)]" />
-              <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
-                Agenda de Próximos Vencimientos ({summary.upcomingInstallments.length})
+              <h3 className="text-xs font-bold text-[var(--text-primary)]">
+                Próximos vencimientos ({summary.upcomingInstallments.length})
               </h3>
             </div>
-            <span className="text-[11px] text-[var(--text-secondary)]">
-              Ordenadas por fecha de compromiso · Liquida 1 o varias cuotas en un solo movimiento
-            </span>
+            {summary.upcomingInstallments.length > 4 && (
+              <button
+                type="button"
+                onClick={() => setShowAllUpcoming((prev) => !prev)}
+                className="text-xs font-medium text-[var(--pink-primary)] hover:underline whitespace-nowrap"
+              >
+                {showAllUpcoming
+                  ? 'Ver menos'
+                  : `Ver todos (${summary.upcomingInstallments.length})`}
+              </button>
+            )}
           </div>
 
           <div className="divide-y divide-[var(--border-hairline)]">
-            {summary.upcomingInstallments.slice(0, 6).map((item) => {
+            {visibleUpcoming.map((item) => {
               const targetPurchase = creditPurchases.find(
                 (p) => p.id === item.purchaseId
               );
               const urgencyColor =
                 item.urgency === 'overdue'
-                  ? 'text-[var(--expense-color)] font-bold'
+                  ? 'text-[var(--expense-color)] font-semibold'
                   : item.urgency === 'today' || item.urgency === 'soon'
-                    ? 'text-amber-500 font-semibold'
+                    ? 'text-amber-600 dark:text-amber-400 font-semibold'
                     : 'text-[var(--text-secondary)]';
 
               const urgencyLabel =
@@ -2383,56 +3124,49 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                   ? `Vencida hace ${Math.abs(item.daysUntilDue)}d`
                   : item.daysUntilDue === 0
                     ? 'Vence hoy'
-                    : `En ${item.daysUntilDue} día(s)`;
+                    : `En ${item.daysUntilDue}d`;
 
               return (
                 <div
                   key={item.installment.id}
-                  className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[var(--surface-subtle)]/40 transition-colors"
+                  className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[var(--surface-subtle)]/40 transition-colors"
                 >
-                  <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-                    {/* Fecha compacta */}
-                    <div className="w-12 h-11 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] flex flex-col items-center justify-center shrink-0 font-mono-tabular">
-                      <span className="text-[10px] uppercase text-[var(--text-secondary)] leading-none">
-                        {item.installment.dueDate.slice(5, 7)}/{item.installment.dueDate.slice(2, 4)}
-                      </span>
-                      <span className="text-sm font-bold text-[var(--text-primary)] leading-tight mt-0.5">
-                        {item.installment.dueDate.slice(8, 10)}
-                      </span>
-                    </div>
-
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
-                        <span className="font-bold uppercase tracking-wider text-[var(--pink-primary)]">
-                          {item.storeOrPlatform}
-                        </span>
-                        <span className="text-[var(--text-secondary)]">·</span>
-                        <span className="font-mono-tabular font-semibold text-[var(--text-secondary)]">
-                          Cuota #{item.installment.number}/{item.totalInstallments}
-                        </span>
-                        <span className="text-[var(--text-secondary)]">·</span>
-                        <span className={urgencyColor}>{urgencyLabel}</span>
-                      </div>
-                      <h4 className="text-sm font-bold text-[var(--text-primary)] truncate">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="font-mono-tabular text-xs font-medium text-[var(--text-secondary)] shrink-0">
+                      {item.installment.dueDate}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-[var(--text-primary)] truncate">
                         {item.concept}
-                      </h4>
-                      {item.paidUsd > 0 && (
-                        <p className="text-[11px] font-mono-tabular text-amber-500">
-                          Abonado: {formatearMonto(item.paidUsd, 'USD', locale)} · Resta:{' '}
-                          {formatearMonto(item.remainingUsd, 'USD', locale)}
-                        </p>
-                      )}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-secondary)]">
+                        {item.storeOrPlatform} · Cuota #
+                        {item.installment.number}/{item.totalInstallments} ·{' '}
+                        <span className={urgencyColor}>{urgencyLabel}</span>
+                        {item.paidUsd > 0 && (
+                          <span className="font-mono-tabular text-amber-600 dark:text-amber-400">
+                            {' '}
+                            · Abonado{' '}
+                            {displayMonto(item.paidUsd, 'USD', locale)}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-[var(--border-hairline)]">
-                    <div className="text-left sm:text-right">
-                      <div className="text-sm sm:text-base font-bold font-mono-tabular text-[var(--text-primary)]">
-                        {formatearMonto(item.remainingUsd, 'USD', locale)}
+                  <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                    <div className="text-left sm:text-right font-mono-tabular">
+                      <div className="text-sm font-bold text-[var(--text-primary)]">
+                        {displayMonto(item.remainingUsd, 'USD', locale)}
                       </div>
                       {officialRate && (
-                        <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-                          ≈ {formatearMonto(item.remainingUsd * officialRate, 'VES', locale)}
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          ≈{' '}
+                          {displayMonto(
+                            item.remainingUsd * officialRate,
+                            'VES',
+                            locale
+                          )}
                         </div>
                       )}
                     </div>
@@ -2447,10 +3181,9 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                               installment: item.installment,
                             })
                           }
-                          className="px-3 py-1.5 rounded-xl bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] text-white text-xs font-bold transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                          className="px-3 py-1.5 rounded-lg bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] text-white text-xs font-semibold transition-colors whitespace-nowrap"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Pagar</span>
+                          Pagar
                         </button>
                         <button
                           type="button"
@@ -2460,8 +3193,8 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                               item.installment
                             )
                           }
-                          className="px-2.5 py-1.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-emerald-500 hover:border-emerald-500/40 text-[11px] font-semibold transition-colors whitespace-nowrap"
-                          title="Marcar como pagada anteriormente sin descontar de tus billeteras"
+                          className="px-2.5 py-1.5 rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-emerald-600 text-[11px] font-medium transition-colors whitespace-nowrap"
+                          title="Marcar como pagada antes sin descontar de billeteras"
                         >
                           Ya pagada
                         </button>
@@ -2475,15 +3208,15 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
         </div>
       )}
 
-      {/* PLANES DE FINANCIAMIENTO Y DESGLOSE DE CUOTAS */}
+      {/* PLANES DE FINANCIAMIENTO */}
       <div className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex items-baseline gap-2.5">
             <h3 className="text-base font-bold text-[var(--text-primary)]">
-              Planes de Financiamiento
+              Mis Compras a Crédito
             </h3>
             <span className="text-xs font-mono-tabular text-[var(--text-secondary)]">
-              {filteredPurchases.length} registro(s)
+              {filteredPurchases.length}
             </span>
           </div>
 
@@ -2494,8 +3227,8 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar compra o tienda..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] text-[var(--text-primary)]"
+                placeholder="Buscar compra o app..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
               />
             </div>
 
@@ -2504,7 +3237,7 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                 [
                   { id: 'all', label: 'Todas' },
                   { id: 'active', label: 'En curso' },
-                  { id: 'completed', label: 'Solventes' },
+                  { id: 'completed', label: 'Pagadas' },
                 ] as const
               ).map((tab) => (
                 <button
@@ -2526,46 +3259,47 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
 
         {filteredPurchases.length === 0 ? (
           <div className="bg-[var(--surface)] p-10 rounded-2xl border border-[var(--border-hairline)] text-center space-y-3">
-            <div className="w-11 h-11 rounded-2xl bg-[var(--pink-light)] text-[var(--pink-primary)] flex items-center justify-center mx-auto">
-              <ShoppingBag className="w-5 h-5" />
-            </div>
+            <ShoppingBag className="w-7 h-7 text-[var(--pink-primary)] mx-auto opacity-80" />
             <h4 className="text-sm font-bold text-[var(--text-primary)]">
-              No hay compras financiadas que coincidan con este filtro
+              No hay compras financiadas en esta vista
             </h4>
             <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
-              Registra tus compras en cuotas de Cashea, Krece o tiendas comerciales para llevar control exacto de tus pagos iniciales y vencimientos quincenales.
+              Registra tus compras con Cashea, Krece u otras tiendas y ajusta
+              cada cuota a lo que ves en tu aplicación real.
             </p>
             {!showCreateForm && (
               <button
                 type="button"
                 onClick={() => setShowCreateForm(true)}
-                className="px-4 py-2 rounded-xl bg-[var(--pink-primary)] text-white text-xs font-bold hover:bg-[var(--pink-dark)] inline-flex items-center gap-1.5"
+                className="px-4 py-2 rounded-xl bg-[var(--pink-primary)] text-white text-xs font-semibold hover:bg-[var(--pink-dark)] inline-flex items-center gap-1.5"
               >
                 <Plus className="w-4 h-4" />
-                <span>Registrar primera compra</span>
+                <span>Registrar compra</span>
               </button>
             )}
           </div>
         ) : (
-          <div className="space-y-3.5">
+          <div className="space-y-3">
             {filteredPurchases.map((purchase) => {
               const paidInstallments = purchase.installments.filter(
                 (i) => i.status === 'paid'
               );
-              const installmentsPaidAndPartialSumUsd = purchase.installments.reduce(
-                (acc, inst) =>
-                  acc + obtenerEstadoAbonosCuotaCompra(inst).paidUsd,
-                0
-              );
+              const installmentsPaidAndPartialSumUsd =
+                purchase.installments.reduce(
+                  (acc, inst) =>
+                    acc + obtenerEstadoAbonosCuotaCompra(inst).paidUsd,
+                  0
+                );
               const totalPaidSoFarUsd = Number(
                 (
                   purchase.initialPaymentUsd + installmentsPaidAndPartialSumUsd
                 ).toFixed(2)
               );
               const remainingDebtUsd = Number(
-                Math.max(0, purchase.totalAmountUsd - totalPaidSoFarUsd).toFixed(
-                  2
-                )
+                Math.max(
+                  0,
+                  purchase.totalAmountUsd - totalPaidSoFarUsd
+                ).toFixed(2)
               );
               const progressPct =
                 purchase.totalAmountUsd > 0
@@ -2581,32 +3315,28 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                 .filter((i) => i.status !== 'paid')
                 .sort((a, b) => a.number - b.number)[0];
 
-              // Por defecto expandimos las compras activas para acceso rápido o según toggle del usuario
               const isExpanded =
                 expandedPurchaseIds[purchase.id] ?? purchase.status === 'active';
 
               return (
                 <div
                   key={purchase.id}
-                  className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden transition-all"
+                  className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden"
                 >
-                  {/* Cabecera principal de la compra */}
-                  <div className="p-5 space-y-4">
+                  <div className="p-5 space-y-3.5">
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                       <div className="space-y-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
-                          <span className="font-bold uppercase tracking-wider text-[var(--pink-primary)]">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--text-secondary)]">
+                          <span className="font-semibold text-[var(--pink-primary)]">
                             {purchase.storeOrPlatform}
                           </span>
-                          <span className="text-[var(--text-secondary)]">·</span>
-                          <span className="text-[var(--text-secondary)]">
-                            {getCategoryName(purchase.categoryId)}
-                          </span>
-                          <span className="text-[var(--text-secondary)]">·</span>
-                          <span className="font-mono-tabular text-[var(--text-secondary)]">
+                          <span>·</span>
+                          <span>{getCategoryName(purchase.categoryId)}</span>
+                          <span>·</span>
+                          <span className="font-mono-tabular">
                             {purchase.purchaseDate}
                           </span>
-                          <span className="text-[var(--text-secondary)]">·</span>
+                          <span>·</span>
                           <span
                             className={`font-semibold ${
                               purchase.status === 'completed'
@@ -2615,25 +3345,24 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                             }`}
                           >
                             {purchase.status === 'completed'
-                              ? '✓ Liquidada 100%'
-                              : `${paidInstallments.length}/${purchase.installmentsCount} cuotas cubiertas`}
+                              ? 'Liquidada 100%'
+                              : `${paidInstallments.length}/${purchase.installmentsCount} cuotas`}
                           </span>
                         </div>
 
-                        <h4 className="text-base sm:text-lg font-bold text-[var(--text-primary)] truncate">
+                        <h4 className="text-base font-bold text-[var(--text-primary)] truncate">
                           {purchase.concept}
                         </h4>
                       </div>
 
-                      {/* Resumen financiero en línea + Acciones */}
-                      <div className="flex flex-wrap items-center justify-between lg:justify-end gap-4 sm:gap-6 pt-3 lg:pt-0 border-t lg:border-t-0 border-[var(--border-hairline)]">
-                        <div className="flex items-center gap-5">
+                      <div className="flex flex-wrap items-center justify-between lg:justify-end gap-5 pt-3 lg:pt-0 border-t lg:border-t-0 border-[var(--border-hairline)]">
+                        <div className="flex items-center gap-5 font-mono-tabular">
                           <div>
-                            <span className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)] block">
+                            <span className="text-[10px] text-[var(--text-secondary)] block">
                               Total
                             </span>
-                            <span className="text-sm sm:text-base font-bold font-mono-tabular text-[var(--text-primary)]">
-                              {formatearMonto(
+                            <span className="text-sm font-bold text-[var(--text-primary)]">
+                              {displayMonto(
                                 purchase.totalAmountUsd,
                                 'USD',
                                 locale
@@ -2642,26 +3371,26 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                           </div>
 
                           <div>
-                            <span className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)] block">
+                            <span className="text-[10px] text-[var(--text-secondary)] block">
                               Pagado ({progressPct}%)
                             </span>
-                            <span className="text-sm sm:text-base font-bold font-mono-tabular text-[var(--income-color)]">
-                              {formatearMonto(totalPaidSoFarUsd, 'USD', locale)}
+                            <span className="text-sm font-bold text-[var(--income-color)]">
+                              {displayMonto(totalPaidSoFarUsd, 'USD', locale)}
                             </span>
                           </div>
 
                           <div>
-                            <span className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)] block">
-                              Por pagar
+                            <span className="text-[10px] text-[var(--text-secondary)] block">
+                              Resta
                             </span>
                             <span
-                              className={`text-sm sm:text-base font-bold font-mono-tabular ${
+                              className={`text-sm font-bold ${
                                 remainingDebtUsd > 0
                                   ? 'text-[var(--expense-color)]'
                                   : 'text-[var(--text-secondary)]'
                               }`}
                             >
-                              {formatearMonto(remainingDebtUsd, 'USD', locale)}
+                              {displayMonto(remainingDebtUsd, 'USD', locale)}
                             </span>
                           </div>
                         </div>
@@ -2676,20 +3405,19 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                                   installment: nextPendingInst,
                                 })
                               }
-                              className="px-3.5 py-2 rounded-xl bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs whitespace-nowrap transition-colors"
-                              title="Pagar 1 cuota, 2 cuotas, liquidar todas o abonar otro monto en un solo movimiento bancario"
+                              className="px-3.5 py-2 rounded-xl bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Pagar / Liquidar</span>
+                              <span>Pagar</span>
                             </button>
                           )}
 
                           <button
                             type="button"
                             onClick={() => toggleExpandPurchase(purchase.id)}
-                            className="px-2.5 py-2 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 whitespace-nowrap"
+                            className="px-2.5 py-2 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 whitespace-nowrap"
                           >
-                            <span>{isExpanded ? 'Ocultar cuotas' : 'Ver cuotas'}</span>
+                            <span>{isExpanded ? 'Ocultar' : 'Cuotas'}</span>
                             {isExpanded ? (
                               <ChevronUp className="w-3.5 h-3.5" />
                             ) : (
@@ -2701,7 +3429,7 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                             type="button"
                             onClick={() => handleDeletePurchase(purchase)}
                             className="p-2 rounded-xl text-[var(--text-secondary)] hover:text-[var(--expense-color)] hover:bg-[var(--surface-subtle)] transition-colors"
-                            title="Eliminar compra a cuotas"
+                            title="Eliminar compra"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -2709,16 +3437,15 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Stepper Segmentado tipo Fintech (Inicial + cada Cuota) */}
-                    <div className="space-y-2 pt-1">
-                      <div className="flex items-center gap-1.5 h-2.5 w-full">
-                        {/* Segmento Inicial */}
+                    {/* Barra de progreso segmentada limpia */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1 h-1.5 w-full">
                         {purchase.initialPaymentUsd > 0 && (
                           <div
-                            className="h-full rounded-l-full bg-emerald-500 transition-all"
+                            className="h-full rounded-l-full bg-emerald-500"
                             style={{
                               width: `${Math.max(
-                                12,
+                                10,
                                 Math.round(
                                   (purchase.initialPaymentUsd /
                                     Math.max(1, purchase.totalAmountUsd)) *
@@ -2726,7 +3453,7 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                                 )
                               )}%`,
                             }}
-                            title={`Inicial cubierta: ${formatearMonto(
+                            title={`Inicial: ${displayMonto(
                               purchase.initialPaymentUsd,
                               'USD',
                               locale
@@ -2734,7 +3461,6 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                           />
                         )}
 
-                        {/* Segmentos por cada cuota */}
                         {purchase.installments.map((inst, idx) => {
                           const { paidUsd: instPaidUsd } =
                             obtenerEstadoAbonosCuotaCompra(inst);
@@ -2753,18 +3479,9 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                           return (
                             <div
                               key={inst.id}
-                              className={`flex-1 h-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] overflow-hidden ${
+                              className={`flex-1 h-full bg-[var(--surface-subtle)] overflow-hidden ${
                                 isLast ? 'rounded-r-full' : 'rounded-xs'
                               }`}
-                              title={`Cuota #${inst.number}: ${formatearMonto(
-                                instPaidUsd,
-                                'USD',
-                                locale
-                              )} / ${formatearMonto(
-                                inst.amountUsd,
-                                'USD',
-                                locale
-                              )} (${inst.dueDate})`}
                             >
                               <div
                                 className={`h-full transition-all duration-300 ${
@@ -2785,43 +3502,42 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                         <span>
                           Inicial:{' '}
                           <strong className="font-mono-tabular text-[var(--text-primary)]">
-                            {formatearMonto(
+                            {displayMonto(
                               purchase.initialPaymentUsd,
                               'USD',
                               locale
                             )}
-                          </strong>{' '}
+                          </strong>
                           {purchase.initialAlreadyPaidExternally
-                            ? '· Pagada antes (sin descontar)'
-                            : `· ${getWalletName(purchase.initialPaymentWalletId)}`}
+                            ? ' · Pagada antes'
+                            : purchase.initialPaymentWalletId
+                              ? ` · ${getWalletName(purchase.initialPaymentWalletId)}`
+                              : ''}
                         </span>
 
                         {nextPendingInst ? (
                           <span className="font-mono-tabular">
-                            Próxima cuota: #{nextPendingInst.number} (
-                            {formatearMonto(
+                            Próxima: #{nextPendingInst.number} (
+                            {displayMonto(
                               obtenerEstadoAbonosCuotaCompra(nextPendingInst)
                                 .remainingUsd,
                               'USD',
                               locale
                             )}
-                            ) vence el{' '}
-                            <strong className="text-[var(--text-primary)]">
-                              {nextPendingInst.dueDate}
-                            </strong>
+                            ) · {nextPendingInst.dueDate}
                           </span>
                         ) : (
-                          <span className="text-[var(--income-color)] font-semibold">
-                            Todas las cuotas han sido liquidadas
+                          <span className="text-[var(--income-color)] font-medium">
+                            Plan completado
                           </span>
                         )}
                       </div>
                     </div>
                   </div>
 
-                  {/* DESGLOSE DE CUOTAS EN FORMATO LEDGER (FILAS SEPARADAS POR HAIRLINE) */}
+                  {/* DESGLOSE DE CUOTAS */}
                   {isExpanded && (
-                    <div className="border-t border-[var(--border-hairline)] bg-[var(--surface-subtle)]/30 divide-y divide-[var(--border-hairline)]">
+                    <div className="border-t border-[var(--border-hairline)] bg-[var(--surface-subtle)]/25 divide-y divide-[var(--border-hairline)]">
                       {purchase.installments.map((inst) => {
                         const isPaid = inst.status === 'paid';
                         const {
@@ -2830,58 +3546,45 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                           hasPartialPayments,
                           partialPayments,
                         } = obtenerEstadoAbonosCuotaCompra(inst);
-                        const instPct =
-                          inst.amountUsd > 0
-                            ? Math.min(
-                                100,
-                                Math.round((instPaidUsd / inst.amountUsd) * 100)
-                              )
-                            : 0;
 
                         return (
                           <div
                             key={inst.id}
-                            className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[var(--surface-subtle)]/60 transition-colors"
+                            className="px-5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-[var(--surface-subtle)]/60 transition-colors"
                           >
-                            {/* Izquierda: Número de cuota, estado, vencimiento y abonos */}
                             <div className="space-y-1 min-w-0">
                               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                                <span
-                                  className={`w-2 h-2 rounded-full shrink-0 ${
-                                    isPaid
-                                      ? 'bg-emerald-500'
-                                      : hasPartialPayments
-                                        ? 'bg-amber-500'
-                                        : 'bg-[var(--text-secondary)]/40'
-                                  }`}
-                                />
-                                <span className="font-bold text-[var(--text-primary)]">
+                                <span className="font-semibold text-[var(--text-primary)]">
                                   Cuota #{inst.number}
                                 </span>
-                                <span className="text-[var(--text-secondary)]">·</span>
+                                <span className="text-[var(--text-secondary)]">
+                                  ·
+                                </span>
                                 <span className="font-mono-tabular text-[var(--text-secondary)]">
                                   {isPaid
                                     ? inst.alreadyPaidExternally
                                       ? `Cubierta antes (${inst.paidAt || inst.dueDate})`
-                                      : `Pagada el ${inst.paidAt} · ${getWalletName(inst.paidWalletId)}`
+                                      : `Pagada ${inst.paidAt} · ${getWalletName(inst.paidWalletId)}`
                                     : `Vence ${inst.dueDate}`}
                                 </span>
-                                <span className="text-[var(--text-secondary)]">·</span>
+                                <span className="text-[var(--text-secondary)]">
+                                  ·
+                                </span>
                                 <span
-                                  className={`text-[11px] font-semibold ${
+                                  className={`text-[11px] font-medium ${
                                     isPaid
                                       ? 'text-[var(--income-color)]'
                                       : hasPartialPayments
-                                        ? 'text-amber-500'
+                                        ? 'text-amber-600 dark:text-amber-400'
                                         : 'text-[var(--text-secondary)]'
                                   }`}
                                 >
                                   {isPaid
                                     ? inst.alreadyPaidExternally
-                                      ? 'Sin descuento en balance'
-                                      : 'Saldo Real'
+                                      ? 'Sin descuento'
+                                      : 'Pagada'
                                     : hasPartialPayments
-                                      ? `Abonado ${instPct}% (${formatearMonto(instPaidUsd, 'USD', locale)})`
+                                      ? `Abonado ${displayMonto(instPaidUsd, 'USD', locale)}`
                                       : 'Pendiente'}
                                 </span>
                               </div>
@@ -2890,42 +3593,41 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                                 !inst.alreadyPaidExternally &&
                                 inst.paidCurrency === 'VES' &&
                                 inst.paidAmountNominal && (
-                                  <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)] pl-4">
-                                    Pagado en Bs:{' '}
-                                    {formatearMonto(
+                                  <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                                    Bs{' '}
+                                    {displayMonto(
                                       inst.paidAmountNominal,
                                       'VES',
                                       locale
                                     )}{' '}
-                                    (Tasa:{' '}
+                                    · Tasa{' '}
                                     {formatearTasa(
                                       inst.paidExchangeRate || 0,
                                       locale
                                     )}
-                                    )
                                   </div>
                                 )}
 
-                              {/* Lista compacta de abonos parciales registrados */}
                               {partialPayments.length > 0 && (
-                                <div className="pl-4 pt-1 flex flex-wrap items-center gap-1.5">
+                                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-tabular text-[var(--text-secondary)]">
                                   {partialPayments.map((abono) => (
                                     <span
                                       key={abono.id}
-                                      className="inline-flex items-center gap-1.5 text-[10px] py-0.5 px-2 rounded-md bg-[var(--surface)] border border-[var(--border-hairline)] font-mono-tabular text-[var(--text-secondary)]"
+                                      className="inline-flex items-center gap-1"
                                     >
                                       <strong className="text-[var(--text-primary)]">
-                                        {formatearMonto(
+                                        {displayMonto(
                                           abono.amountUsd,
                                           'USD',
                                           locale
                                         )}
                                       </strong>
-                                      <span>· {abono.date}</span>
                                       <span>
+                                        ({abono.date}
                                         {abono.alreadyPaidExternally
-                                          ? '(Antes)'
-                                          : `(${getWalletName(abono.walletId)})`}
+                                          ? ' · Antes'
+                                          : ` · ${getWalletName(abono.walletId)}`}
+                                        )
                                       </span>
                                       <button
                                         type="button"
@@ -2937,7 +3639,7 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                                             abono.amountUsd
                                           )
                                         }
-                                        className="text-[var(--text-secondary)] hover:text-[var(--expense-color)] ml-0.5"
+                                        className="text-[var(--text-secondary)] hover:text-[var(--expense-color)]"
                                         title="Eliminar este abono"
                                       >
                                         <X className="w-3 h-3" />
@@ -2948,19 +3650,23 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                               )}
                             </div>
 
-                            {/* Derecha: Monto + Acciones de la fila */}
-                            <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 pl-4 sm:pl-0">
-                              <div className="text-left sm:text-right">
-                                <span className="text-sm font-bold font-mono-tabular text-[var(--text-primary)] block">
-                                  {formatearMonto(
+                            <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                              <div className="text-left sm:text-right font-mono-tabular">
+                                <span className="text-sm font-bold text-[var(--text-primary)] block">
+                                  {displayMonto(
                                     isPaid ? inst.amountUsd : instRemainingUsd,
                                     'USD',
                                     locale
                                   )}
                                 </span>
                                 {!isPaid && hasPartialPayments && (
-                                  <span className="text-[10px] font-mono-tabular text-[var(--text-secondary)]">
-                                    de {formatearMonto(inst.amountUsd, 'USD', locale)}
+                                  <span className="text-[10px] text-[var(--text-secondary)]">
+                                    de{' '}
+                                    {displayMonto(
+                                      inst.amountUsd,
+                                      'USD',
+                                      locale
+                                    )}
                                   </span>
                                 )}
                               </div>
@@ -2975,20 +3681,19 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                                         installment: inst,
                                       })
                                     }
-                                    className="py-1.5 px-3 rounded-lg bg-[var(--pink-primary)] text-white text-[11px] font-bold hover:bg-[var(--pink-dark)] transition-colors flex items-center gap-1 whitespace-nowrap"
+                                    className="py-1 px-2.5 rounded-lg bg-[var(--pink-primary)] text-white text-[11px] font-semibold hover:bg-[var(--pink-dark)] transition-colors whitespace-nowrap"
                                   >
-                                    <CheckCircle2 className="w-3 h-3 shrink-0" />
-                                    <span>Pagar</span>
+                                    Pagar
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() =>
                                       handleQuickMarkPaidBefore(purchase, inst)
                                     }
-                                    className="py-1.5 px-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-emerald-500 hover:border-emerald-500/40 text-[11px] font-semibold transition-colors whitespace-nowrap"
-                                    title="Marcar cuota como pagada anteriormente sin descontar de tu balance"
+                                    className="py-1 px-2 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-emerald-600 text-[11px] font-medium transition-colors whitespace-nowrap"
+                                    title="Marcar como pagada antes sin descontar de billeteras"
                                   >
-                                    Pagada antes
+                                    Ya pagada
                                   </button>
                                 </div>
                               ) : (
@@ -2997,7 +3702,7 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
                                   onClick={() =>
                                     handleRevertInstallment(purchase, inst)
                                   }
-                                  className="py-1 px-2.5 rounded-lg text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent hover:border-[var(--border-hairline)] flex items-center gap-1 whitespace-nowrap"
+                                  className="py-1 px-2 rounded-lg text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent hover:border-[var(--border-hairline)] flex items-center gap-1 whitespace-nowrap"
                                 >
                                   <RotateCcw className="w-3 h-3" />
                                   <span>Revertir</span>

@@ -426,6 +426,123 @@ export function registrarTasaDelDiaEnHistorial(
     .map(([, val]) => val);
 }
 
+/**
+ * Obtiene la fecha (YYYY-MM-DD) y hora exacta actual en zona horaria de Venezuela (America/Caracas, UTC-4).
+ */
+export function obtenerFechaHoraVenezuela(refDate: Date = new Date()): {
+  isoDate: string;
+  displayDate: string;
+  hour: number;
+  minute: number;
+  timeStr: string;
+} {
+  try {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Caracas',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    });
+    const parts = formatter.formatToParts(refDate);
+    const getVal = (type: Intl.DateTimeFormatPartTypes) =>
+      parts.find((p) => p.type === type)?.value || '';
+
+    const yyyy = getVal('year') || String(refDate.getFullYear());
+    const mm = getVal('month') || String(refDate.getMonth() + 1).padStart(2, '0');
+    const dd = getVal('day') || String(refDate.getDate()).padStart(2, '0');
+    let hourNum = Number(getVal('hour'));
+    if (hourNum === 24) hourNum = 0;
+    const minNum = Number(getVal('minute'));
+    const secStr = getVal('second') || '00';
+    const isoDate = `${yyyy}-${mm}-${dd}`;
+    const hour = Number.isFinite(hourNum) ? hourNum : refDate.getHours();
+    const minute = Number.isFinite(minNum) ? minNum : refDate.getMinutes();
+
+    return {
+      isoDate,
+      displayDate: formatearFechaDisplayDesdeIso(isoDate),
+      hour,
+      minute,
+      timeStr: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${secStr}`,
+    };
+  } catch {
+    const yyyy = String(refDate.getFullYear());
+    const mm = String(refDate.getMonth() + 1).padStart(2, '0');
+    const dd = String(refDate.getDate()).padStart(2, '0');
+    const isoDate = `${yyyy}-${mm}-${dd}`;
+    const hour = refDate.getHours();
+    const minute = refDate.getMinutes();
+    const sec = String(refDate.getSeconds()).padStart(2, '0');
+    return {
+      isoDate,
+      displayDate: formatearFechaDisplayDesdeIso(isoDate),
+      hour,
+      minute,
+      timeStr: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${sec}`,
+    };
+  }
+}
+
+/**
+ * Suma días calendario a una fecha YYYY-MM-DD de forma segura (sin desfases de zona horaria).
+ */
+export function sumarDiasIso(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return isoDate;
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  const yyyy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+/**
+ * Devuelve el próximo día hábil bancario (Lunes-Viernes) posterior a `isoDate`.
+ * Por ejemplo, si es viernes -> devuelve lunes; si es lunes-jueves -> devuelve mañana.
+ */
+export function obtenerProximoDiaHabilVenezuela(isoDate: string): string {
+  let candidate = sumarDiasIso(isoDate, 1);
+  for (let i = 0; i < 4; i++) {
+    const [y, m, d] = candidate.split('-').map(Number);
+    const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Dom, 6=Sab
+    if (weekday !== 0 && weekday !== 6) {
+      return candidate;
+    }
+    candidate = sumarDiasIso(candidate, 1);
+  }
+  return candidate;
+}
+
+/**
+ * Devuelve la entrada exacta guardada en `rateHistory` para una fecha YYYY-MM-DD (sin fallback a días anteriores).
+ */
+export function obtenerTasaExactaEnHistorial(
+  fechaRaw: string | null | undefined,
+  rateHistory?: RateHistoryEntry[]
+): RateHistoryEntry | null {
+  const targetIso = normalizarFechaHistorica(fechaRaw);
+  if (!targetIso || !rateHistory || rateHistory.length === 0) return null;
+
+  for (const entry of rateHistory) {
+    const rateVal = normalizarTasaHistorica(entry.rate);
+    if (!rateVal || rateVal <= 0) continue;
+    const entryIso =
+      normalizarFechaHistorica(entry.fetchedAt) ||
+      normalizarFechaHistorica(entry.apiDate);
+    if (entryIso === targetIso) {
+      return {
+        ...entry,
+        rate: rateVal,
+      };
+    }
+  }
+  return null;
+}
+
 export interface LookupHistoricalRateResult {
   rate: number | null;
   exactMatch: boolean;

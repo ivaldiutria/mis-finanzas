@@ -20,6 +20,7 @@ export type WalletKind =
   | 'bank_usd'
   | 'cash_usd'
   | 'cash_ves'
+  | 'credit_card'
   | 'other';
 
 export type NavigationSection =
@@ -47,6 +48,8 @@ export type NavigationSection =
   | 'assets'
   | 'romance_fund'
   | 'weekly_menu'
+  | 'plants'
+  | 'tasks'
   | 'trophies'
   | 'settings';
 
@@ -55,7 +58,7 @@ export interface WalletAccount {
   name: string; // Ej. "Zelle", "Banco Nacional (Bs)", "Efectivo USD"
   type: WalletKind;
   currency: CurrencyCode; // Moneda principal referencial de la cuenta ('USD' | 'VES' | 'USDT')
-  initialBalanceUsd: number; // Saldo inicial en USD de esta billetera
+  initialBalanceUsd: number; // Saldo inicial en USD de esta billetera (en TDC: deuda inicial ya consumida)
   initialBalanceVes?: number; // Saldo inicial nominal en Bolívares (Bs) cuando la billetera es en VES
   color: string;
   active: boolean;
@@ -71,6 +74,13 @@ export interface WalletAccount {
   isPassThroughAccount?: boolean; // Cuenta de terceros / puente externo (ej. Amigo): recibe dinero de apps de crédito o de terceros que NO es tuyo; NO suma a tus ingresos, ni gastos, ni saldo disponible
   hidePassThroughHistory?: boolean; // Permite ocultar el listado de movimientos en esta cuenta de terceros si el usuario prefiere no llevar historial visible
   beneficiaryName?: string; // Nombre de la persona que usa la cuenta (ej. "Mamá" o "Amigo")
+  isCreditCard?: boolean; // Tarjeta de crédito / línea rotativa (ej. Mercantil Visa Dorada): NO suma a tu dinero disponible; mide límite, usado y cupo disponible
+  creditLimitVes?: number; // Límite nominal fijo en Bs (ej. 200000 Bs)
+  creditLimitUsd?: number; // Límite en USD (para tarjetas en USD o referencial)
+  creditCardLabel?: string; // Etiqueta del producto (ej. "Visa Dorada", "Mastercard Clásica")
+  statementCutoffDay?: number; // Día de corte mensual (1-31)
+  paymentDueDay?: number; // Día límite de pago mensual (1-31)
+  linkedBankWalletId?: string; // ID de la cuenta débito del mismo banco para agrupar Débito y Crédito bajo la misma identidad bancaria
   sortOrder?: number; // Posición personalizada definida por el usuario (0 = primera cuenta, 1 = segunda, etc.)
 }
 
@@ -124,6 +134,9 @@ export interface Transaction {
   thirdPartyTargetWalletId?: string; // ID de la cuenta familiar destino cuando el dinero se debita de una billetera propia (ej. Mercantil -> Mamá)
   storeName?: string; // Opcional: Comercio o tienda de la compra (ej. "Farmatodo")
   purchasedItems?: TransactionPurchasedItem[]; // Desglose de productos comprados en un solo pago (Tipo Compras Farmatodo)
+  alreadyPaidExternally?: boolean; // Pagado antes / Recibido antes: registro histórico que NO descuenta ni suma saldo a ninguna billetera
+  quantity?: number; // Opcional: cantidad multiplicadora usada al registrar un gasto (ej. 3 unidades)
+  unitAmount?: number; // Opcional: monto unitario original antes de multiplicar por quantity
 }
 
 export interface SavingsMovement {
@@ -222,6 +235,15 @@ export type ThemeMode =
   | 'wealth'
   | 'eco'
   | 'corporate'
+  | 'pro'
+  | 'champagne'
+  | 'cherry'
+  | 'ocean'
+  | 'plum'
+  | 'matcha'
+  | 'cobalt'
+  | 'copper'
+  | 'nordic'
   | 'dark-pro'
   | 'dark-rose'
   | 'dark'
@@ -231,7 +253,15 @@ export type ThemeMode =
   | 'dark-neobank'
   | 'dark-wealth'
   | 'dark-eco'
-  | 'dark-corporate';
+  | 'dark-corporate'
+  | 'dark-champagne'
+  | 'dark-cherry'
+  | 'dark-ocean'
+  | 'dark-plum'
+  | 'dark-matcha'
+  | 'dark-cobalt'
+  | 'dark-copper'
+  | 'dark-nordic';
 
 export interface AppSettings {
   userName: string;
@@ -244,6 +274,8 @@ export interface AppSettings {
   lastOfficialRateTime: string | null; // e.g. "2:00:24 p. m."
   lastOfficialRateUpdatedAt: string | null; // ISO from API fechaActualizacion
   lastSuccessfulFetchAt: string | null; // Local ISO timestamp of last successful query
+  pendingOfficialRate?: number | null; // Tasa BCV vespertina programada para el próximo día hábil
+  pendingOfficialRateDate?: string | null; // YYYY-MM-DD fecha para la que fue programada
   startingBalanceUsd: number;
   trackingStartDate: string; // YYYY-MM-DD
   numberFormatLocale: 'es-VE' | 'en-US';
@@ -272,6 +304,20 @@ export interface WishlistItem {
   isDemo?: boolean;
 }
 
+export type CreditLimitScope = 'installments' | 'app_credits';
+
+export interface CreditLineLimit {
+  id: string;
+  platformName: string;
+  lineName?: string;
+  scope: CreditLimitScope;
+  limitUsd: number;
+  defaultInstallments?: number;
+  defaultFrequencyDays?: number;
+  notes?: string;
+  updatedAt: string;
+}
+
 export interface AppDataSchema {
   schemaVersion: number;
   exportedAt?: string;
@@ -286,7 +332,9 @@ export interface AppDataSchema {
   rateHistory?: RateHistoryEntry[];
   wishlist?: WishlistItem[];
   creditPurchases?: CreditPurchase[];
+  creditLineLimits?: CreditLineLimit[];
   p2pOperations?: P2POperation[];
+  p2pContacts?: P2PContact[];
   subscriptions?: Subscription[];
   appCredits?: AppCredit[];
   marketLists?: MarketList[];
@@ -294,6 +342,8 @@ export interface AppDataSchema {
   assets?: Asset[];
   romanceFund?: RomanceFundState;
   weeklyMenu?: MenuSemanal;
+  plants?: PlantItem[];
+  tasks?: TaskItem[];
   unlockedAchievements?: string[];
 }
 
@@ -347,7 +397,8 @@ export interface CreditInstallment {
 export interface CreditPurchase {
   id: string;
   concept: string; // Concepto o producto adquirido
-  storeOrPlatform: string; // Ej. "Cashea", "Krece", "Crédito Directo"
+  storeOrPlatform: string; // Ej. "Cashea · Principal", "Cashea · Cotidiana", "Krece"
+  creditLineId?: string; // ID de la línea/app creada asociada (opcional para retrocompatibilidad)
   categoryId: string;
   purchaseDate: string; // YYYY-MM-DD
   baseCurrency: 'USD'; // Moneda Base de la compra a crédito
@@ -472,8 +523,18 @@ export type P2POperationStatus = 'in_transit' | 'settled';
 
 export type P2PDirection = 'receivable' | 'payable'; // 'receivable' = Me deben (Por Cobrar) | 'payable' = Yo debo entregar (Por Entregar)
 
+export interface P2PContact {
+  id: string;
+  name: string; // Nombre oficial unificado (ej. "Angely Sequera")
+  alias?: string; // Apodo o nombre corto opcional (ej. "Angely")
+  notes?: string; // Referencia opcional (banco, método, teléfono)
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface P2POperation {
   id: string;
+  contactId?: string; // Referencia estable al contacto administrado en p2pContacts
   contactName: string; // Persona o contacto (ej. "Carlos Gómez", "Binance P2P", "Familiar")
   operationType: P2POperationType; // 'currency_exchange' (Cambio) | 'loan' (Préstamo)
   direction?: P2PDirection; // 'receivable' (Me deben entregar) | 'payable' (Yo debo entregar en otra fecha, ya recibí su parte)
@@ -570,12 +631,28 @@ export interface SubscriptionPaymentRecord {
   paidDate: string; // YYYY-MM-DD en que se ejecutó el pago
   previousBillingDate: string; // YYYY-MM-DD de corte que se cubrió
   nextBillingDateAfterPay: string; // YYYY-MM-DD al que avanzó el ciclo
-  walletId: string; // Billetera de donde se debitó el egreso real
+  walletId: string; // Billetera de donde se debitó el egreso real ('' si alreadyPaidExternally)
   amount: number; // Monto nominal pagado en la moneda elegida
   currency: CurrencyCode; // 'USD' | 'VES'
   exchangeRate: number | null; // Tasa oficial BCV o manual aplicada si se pagó en Bs
   amountUsd: number; // Equivalente en USD descontado del Saldo Real
-  linkedTransactionId: string; // ID del movimiento 'completed' generado en data.transactions
+  linkedTransactionId: string; // ID del movimiento 'completed' generado en data.transactions ('' si alreadyPaidExternally)
+  alreadyPaidExternally?: boolean; // Si true, se marcó como pagado antes sin descontar de billetera
+  notes?: string;
+}
+
+export interface SubscriptionPartialPayment {
+  id: string;
+  date: string; // YYYY-MM-DD en que se realizó el abono
+  walletId: string; // Billetera de donde se debitó el egreso real ('' si alreadyPaidExternally)
+  amountInSubCurrency: number; // Monto abonado expresado en la moneda base de la suscripción
+  amountUsd: number; // Equivalente en USD descontado del Saldo Real
+  paymentCurrency: CurrencyCode; // Moneda con la que se ejecutó el abono ('USD' | 'VES')
+  paymentAmountNominal: number; // Monto nominal debitado de la billetera
+  exchangeRate: number | null; // Tasa aplicada si se pagó en Bs
+  linkedTransactionId: string; // ID del movimiento 'completed' generado en data.transactions ('' si alreadyPaidExternally)
+  alreadyPaidExternally?: boolean; // Si true, se marcó como pagado antes sin descontar de billetera
+  isCarryOverCredit?: boolean; // Si true, proviene de saldo a favor excedente de un ciclo anterior
   notes?: string;
 }
 
@@ -594,6 +671,9 @@ export interface Subscription {
   defaultWalletId?: string; // Billetera sugerida por defecto al registrar el pago
   lastPaidDate?: string | null; // YYYY-MM-DD del último pago confirmado
   paymentHistory?: SubscriptionPaymentRecord[]; // Historial de cobros confirmados
+  cyclePartialPayments?: SubscriptionPartialPayment[]; // Abonos acumulados hacia el ciclo actual
+  cyclePaidAmount?: number; // Suma acumulada abonada en la moneda de la suscripción para el ciclo actual
+  cyclePaidAmountUsd?: number; // Suma acumulada abonada en USD para el ciclo actual
   notes?: string;
   createdAt: string;
   isDemo?: boolean;
@@ -654,6 +734,7 @@ export interface AppCreditInstallment {
 export interface AppCredit {
   id: string;
   appName: string; // Ej. "Ubii App", "Avila Pay", "Krece", etc.
+  creditLineId?: string; // ID de la app/línea creada asociada (opcional para retrocompatibilidad)
   concept?: string; // Descripción opcional del crédito o destino de fondos
   categoryId: string; // Categoría asociada para las cuotas
   requestDate: string; // YYYY-MM-DD (Fecha de solicitud / inicio del crédito)
@@ -947,5 +1028,110 @@ export interface MenuSemanal {
   dias: Record<DayOfWeekKey, MealItem[]>;
   updatedAt: string;
 }
+
+// ============================================================================
+// MIS MATAS Y JARDÍN (CONTROL DE RIEGO, CUIDADOS, ABONO E INVERSIÓN OPCIONAL)
+// ============================================================================
+
+export type PlantLightLevel = 'full_sun' | 'indirect_light' | 'partial_shade';
+
+export type PlantHealthStatus = 'healthy' | 'attention' | 'recovering';
+
+export type PlantCareLogType =
+  | 'water'
+  | 'fertilize'
+  | 'prune'
+  | 'repot'
+  | 'note'
+  | 'expense';
+
+export interface PlantCareLog {
+  id: string;
+  date: string; // YYYY-MM-DD
+  type: PlantCareLogType;
+  notes?: string;
+  costUsd?: number | null;
+  costOriginalAmount?: number | null;
+  costCurrency?: CurrencyCode | null;
+  createdAt: string;
+}
+
+export interface PlantItem {
+  id: string;
+  name: string;
+  species?: string;
+  location: string;
+  lightLevel: PlantLightLevel;
+  healthStatus: PlantHealthStatus;
+  wateringFrequencyDays: number;
+  lastWateredDate: string; // YYYY-MM-DD
+  nextWateringDate: string; // YYYY-MM-DD
+  fertilizingFrequencyDays?: number | null;
+  lastFertilizedDate?: string | null; // YYYY-MM-DD
+  nextFertilizingDate?: string | null; // YYYY-MM-DD
+  fertilizerType?: string;
+  substrate?: string;
+  careGuide: string;
+  acquiredDate?: string | null; // YYYY-MM-DD
+  estimatedInvestmentUsd?: number;
+  /** Activar notificaciones push de riego/abono para esta mata (por defecto true) */
+  notifyWatering?: boolean;
+  /** Hora preferida opcional de recordatorio en formato HH:MM (ej. "08:00") */
+  reminderTime?: string;
+  logs: PlantCareLog[];
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ============================================================================
+// TAREAS Y PENDIENTES DEL HOGAR (CHECKLIST, RECURRENCIA Y RECORDATORIOS)
+// ============================================================================
+
+export type TaskPriority = 'high' | 'medium' | 'low';
+
+export type TaskCategory =
+  | 'hogar'
+  | 'personal'
+  | 'tramites'
+  | 'trabajo'
+  | 'compras'
+  | 'salud'
+  | 'otro';
+
+export type TaskRecurrence =
+  | 'none'
+  | 'daily'
+  | 'weekly'
+  | 'biweekly'
+  | 'monthly'
+  | 'custom_days';
+
+export interface TaskSubtask {
+  id: string;
+  title: string;
+  completed: boolean;
+}
+
+export interface TaskItem {
+  id: string;
+  title: string;
+  notes?: string;
+  category: TaskCategory;
+  priority: TaskPriority;
+  dueDate: string | null; // YYYY-MM-DD o null (sin fecha / bandeja)
+  dueTime?: string; // HH:MM opcional (ej. "10:00")
+  completed: boolean;
+  completedAt?: string | null; // ISO timestamp de última finalización
+  recurrence: TaskRecurrence;
+  recurrenceIntervalDays?: number | null; // Solo cuando recurrence === 'custom_days'
+  subtasks: TaskSubtask[];
+  notifyEnabled: boolean;
+  notifyDaysBefore: number; // 0 = mismo día, 1 = 1 día antes, etc.
+  createdAt: string;
+  updatedAt: string;
+}
+
+
 
 

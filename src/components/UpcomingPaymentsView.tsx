@@ -5,9 +5,11 @@ import {
   Calendar,
   CalendarClock,
   CheckCircle2,
+  CheckSquare,
   Clock,
   CreditCard,
   DollarSign,
+  FileDown,
   Filter,
   HandCoins,
   Layers,
@@ -17,7 +19,9 @@ import {
   ShoppingBag,
   Smartphone,
   Sparkles,
+  Square,
   Wallet,
+  X,
 } from 'lucide-react';
 import {
   AppCredit,
@@ -32,10 +36,13 @@ import {
   P2POperation,
   Subscription,
   Transaction,
+  WalletTransfer,
 } from '../types/finance';
 import {
+  calcularProximaFechaDiaMensual,
   calcularResumenBilleteras,
   obtenerFechaLocalIso,
+  ResumenBilleteraItem,
 } from '../utils/calculations';
 import {
   obtenerEstadoAbonosCuotaCompra,
@@ -47,18 +54,23 @@ import {
   registrarPagoCuotaCreditoAppEnAppData,
 } from '../utils/appCreditsController';
 import {
-  calcularMontoSuscripcionUsd,
+  obtenerEstadoAbonosSuscripcion,
   PaySubscriptionInput,
   registrarPagoSuscripcionEnAppData,
 } from '../utils/subscriptionsController';
 import { formatearMonto, formatearTasa } from '../services/bcvApi';
+import { usePrivacyMode } from '../contexts/PrivacyContext';
+import { downloadSelectedAgendaPaymentsPdf } from '../utils/agendaSelectionPdf';
 import { PayInstallmentModal } from './InstallmentsModuleView';
 import { PayAppCreditInstallmentModal } from './AppCreditsModuleView';
 import { PaySubscriptionModal } from './SubscriptionsModuleView';
+import { PayCreditCardModal } from './PayCreditCardModal';
+import { CashflowCalendarPanel } from './CashflowCalendarPanel';
 
 export type UnifiedPaymentSourceType =
   | 'installment' // Cashea / Compras a cuotas
   | 'app_credit' // Ubii / Avila / Créditos de Apps
+  | 'credit_card' // Tarjetas de crédito bancarias (fecha de corte / pago)
   | 'subscription' // Suscripciones recurrentes
   | 'pending_expense' // Gastos pendientes / Listas de Mercado
   | 'debt_payable'; // Deudas por pagar / Compromisos P2P
@@ -89,6 +101,7 @@ export interface UnifiedUpcomingPaymentItem {
   creditInstallment?: CreditInstallment;
   appCredit?: AppCredit;
   appCreditInstallment?: AppCreditInstallment;
+  creditCardEntry?: ResumenBilleteraItem;
   subscription?: Subscription;
   pendingTransaction?: Transaction;
   linkedMarketList?: MarketList;
@@ -161,6 +174,7 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
 }) => {
   const todayStr = useMemo(() => obtenerFechaLocalIso(), []);
   const currentMonthKey = todayStr.slice(0, 7);
+  const { displayMonto } = usePrivacyMode();
 
   const activeRate = useMemo(() => {
     if (preferManualByDefault && defaultManualRate && defaultManualRate > 0) {
@@ -183,10 +197,15 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
   const [sourceFilter, setSourceFilter] = useState<
     'all' | UnifiedPaymentSourceType
   >('all');
-  const [viewLayout, setViewLayout] = useState<'chronological' | 'grouped'>(
-    'chronological'
-  );
+  const [viewLayout, setViewLayout] = useState<
+    'chronological' | 'grouped' | 'calendar'
+  >('chronological');
   const [searchQuery, setSearchQuery] = useState<string>('');
+
+  // Modo opcional de selección manual (desactivado por defecto)
+  const [selectionMode, setSelectionMode] = useState<boolean>(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [showOnlySelected, setShowOnlySelected] = useState<boolean>(false);
 
   // Estados de modales de pago directo en sitio
   const [payingInstallmentTarget, setPayingInstallmentTarget] = useState<{
@@ -201,6 +220,9 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
 
   const [payingSubscriptionTarget, setPayingSubscriptionTarget] =
     useState<Subscription | null>(null);
+
+  const [payingCreditCardEntry, setPayingCreditCardEntry] =
+    useState<ResumenBilleteraItem | null>(null);
 
   // Construir lista unificada y desduplicada de todos los próximos pagos
   const allUnifiedItems = useMemo<UnifiedUpcomingPaymentItem[]>(() => {
@@ -299,15 +321,16 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
     // 3. SUSCRIPCIONES ACTIVAS (NETFLIX, SPOTIFY, INTERNET, ETC.)
     for (const sub of data.subscriptions || []) {
       if (sub.status !== 'active') continue;
-      const subUsd = calcularMontoSuscripcionUsd(
+      const subState = obtenerEstadoAbonosSuscripcion(
         sub,
         officialRate,
         defaultManualRate
       );
-      if (subUsd <= 0) continue;
+      if (subState.remainingUsd <= 0.005) continue;
 
       const days = diffDaysFromToday(sub.nextBillingDate, todayStr);
       const catInfo = getCatInfo(sub.categoryId, 'Suscripciones');
+      const sym = sub.currency === 'VES' ? 'Bs.' : '$';
 
       items.push({
         id: `sub_${sub.id}`,
@@ -318,9 +341,12 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
         dueDate: sub.nextBillingDate,
         daysUntilDue: days,
         urgencyBucket: getUrgencyBucket(days),
-        amountUsd: subUsd,
-        originalAmount: sub.amount,
+        amountUsd: subState.remainingUsd,
+        originalAmount: subState.remainingInSubCurrency,
         originalCurrency: sub.currency,
+        progressText: subState.hasPartialPayments
+          ? `Abonado: ${sym}${subState.paidInSubCurrency.toFixed(2)} de ${sym}${sub.amount.toFixed(2)}`
+          : undefined,
         categoryName: catInfo.name,
         categoryColor: catInfo.color,
         subscription: sub,
@@ -433,6 +459,54 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
       });
     }
 
+    // 6. TARJETAS DE CRÉDITO BANCARIAS CON SALDO UTILIZADO (FECHA LÍMITE DE PAGO / CORTE)
+    for (const wb of walletSummaries.billeteras || []) {
+      if (!wb.isCreditCard || !wb.wallet.active) continue;
+      if (wb.creditUsedNominal <= 0.01) continue;
+
+      const dueDay =
+        wb.wallet.paymentDueDay || wb.wallet.statementCutoffDay || 25;
+      const nextDueInfo = calcularProximaFechaDiaMensual(dueDay, todayStr);
+      const effectiveDueDate = nextDueInfo.dateIso;
+      const days = nextDueInfo.daysUntil;
+      const isVesCard = wb.wallet.currency === 'VES';
+      const cardTag = wb.wallet.creditCardLabel
+        ? `Tarjeta · ${wb.wallet.creditCardLabel}`
+        : 'Tarjeta de Crédito';
+      const cutoffNote = wb.wallet.statementCutoffDay
+        ? `Corte día ${wb.wallet.statementCutoffDay} · `
+        : '';
+      const dueNote = wb.wallet.paymentDueDay
+        ? `Límite día ${wb.wallet.paymentDueDay}`
+        : `Pago estimado día ${dueDay}`;
+
+      items.push({
+        id: `cc_${wb.wallet.id}`,
+        sourceType: 'credit_card',
+        sourceBadgeLabel: cardTag,
+        title: `Pago de ${wb.wallet.name}`,
+        subtitle: `${cutoffNote}${dueNote} · Uso ${wb.creditUtilizationPct.toFixed(0)}% del cupo (${formatearMonto(
+          wb.creditLimitNominal,
+          isVesCard ? 'VES' : 'USD',
+          locale
+        )})`,
+        dueDate: effectiveDueDate,
+        daysUntilDue: days,
+        urgencyBucket: getUrgencyBucket(days),
+        amountUsd: wb.creditUsedUsd,
+        originalAmount: wb.creditUsedNominal,
+        originalCurrency: wb.wallet.currency,
+        progressText: `Disponible: ${formatearMonto(
+          wb.creditAvailableNominal,
+          isVesCard ? 'VES' : 'USD',
+          locale
+        )}`,
+        categoryName: 'Tarjeta de Crédito',
+        categoryColor: wb.wallet.color || '#C89B3C',
+        creditCardEntry: wb,
+      });
+    }
+
     // Ordenar estrictamente por fecha de vencimiento (más próximos primero) y luego por mayor monto
     return items.sort((a, b) => {
       const cmpDate = a.dueDate.localeCompare(b.dueDate);
@@ -448,9 +522,11 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
     data.debts,
     data.p2pOperations,
     data.categories,
+    walletSummaries.billeteras,
     todayStr,
     officialRate,
     defaultManualRate,
+    locale,
   ]);
 
   // Métricas resumen por horizonte temporal
@@ -499,8 +575,43 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
     };
   }, [allUnifiedItems, currentMonthKey]);
 
+  // Totales de los movimientos elegidos manualmente en selectionMode
+  const selectedSummary = useMemo(() => {
+    const items: UnifiedUpcomingPaymentItem[] = [];
+    let totalUsd = 0;
+    for (const item of allUnifiedItems) {
+      if (selectedIds.has(item.id)) {
+        items.push(item);
+        totalUsd += item.amountUsd;
+      }
+    }
+    return {
+      items,
+      count: items.length,
+      totalUsd,
+      totalVes: totalUsd * activeRate,
+    };
+  }, [allUnifiedItems, selectedIds, activeRate]);
+
+  const handleExportSelectedPdf = () => {
+    if (selectedSummary.items.length === 0) return;
+    downloadSelectedAgendaPaymentsPdf({
+      items: selectedSummary.items,
+      activeRate,
+      saldoRealDisponibleUsd: walletSummaries.totalSaldoActualUsd,
+      todayStr,
+      locale,
+    });
+    showToast(
+      `PDF generado con ${selectedSummary.count} ${selectedSummary.count === 1 ? 'pago seleccionado' : 'pagos seleccionados'}.`,
+      'success'
+    );
+  };
+
   // Filtrar lista según controles activos
   const filteredItems = useMemo(() => {
+    const filterBySelected =
+      selectionMode && showOnlySelected && selectedSummary.count > 0;
     return allUnifiedItems.filter((item) => {
       if (sourceFilter !== 'all' && item.sourceType !== sourceFilter) {
         return false;
@@ -526,9 +637,148 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
         const hay = `${item.title} ${item.subtitle} ${item.sourceBadgeLabel} ${item.categoryName}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
+      if (filterBySelected && !selectedIds.has(item.id)) {
+        return false;
+      }
       return true;
     });
-  }, [allUnifiedItems, sourceFilter, horizonFilter, currentMonthKey, searchQuery]);
+  }, [
+    allUnifiedItems,
+    sourceFilter,
+    horizonFilter,
+    currentMonthKey,
+    searchQuery,
+    selectionMode,
+    showOnlySelected,
+    selectedSummary.count,
+    selectedIds,
+  ]);
+
+  // Elementos para la vista Calendario de Flujo (respeta tipo y buscador, sin recortar por horizonte)
+  const calendarItems = useMemo(() => {
+    return allUnifiedItems.filter((item) => {
+      if (sourceFilter !== 'all' && item.sourceType !== sourceFilter) {
+        return false;
+      }
+      if (searchQuery.trim().length > 0) {
+        const q = searchQuery.trim().toLowerCase();
+        const hay = `${item.title} ${item.subtitle} ${item.sourceBadgeLabel} ${item.categoryName}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [allUnifiedItems, sourceFilter, searchQuery]);
+
+  // Ingresos pendientes registrados para proyectar entradas en el calendario de flujo
+  const pendingIncomes = useMemo(
+    () =>
+      (data.transactions || []).filter(
+        (t) => t.status === 'pending' && t.type === 'income'
+      ),
+    [data.transactions]
+  );
+
+  const handleTriggerPayItem = (item: UnifiedUpcomingPaymentItem) => {
+    if (
+      item.sourceType === 'installment' &&
+      item.creditPurchase &&
+      item.creditInstallment
+    ) {
+      setPayingInstallmentTarget({
+        purchase: item.creditPurchase,
+        installment: item.creditInstallment,
+      });
+      return;
+    }
+    if (
+      item.sourceType === 'app_credit' &&
+      item.appCredit &&
+      item.appCreditInstallment
+    ) {
+      setPayingAppCreditTarget({
+        credit: item.appCredit,
+        installment: item.appCreditInstallment,
+      });
+      return;
+    }
+    if (item.sourceType === 'subscription' && item.subscription) {
+      setPayingSubscriptionTarget(item.subscription);
+      return;
+    }
+    if (item.sourceType === 'credit_card' && item.creditCardEntry) {
+      setPayingCreditCardEntry(item.creditCardEntry);
+      return;
+    }
+    if (item.sourceType === 'pending_expense' && item.pendingTransaction) {
+      if (item.linkedMarketList) {
+        onNavigate('market');
+      } else {
+        onPayPendingTransaction(item.pendingTransaction);
+      }
+      return;
+    }
+    if (item.sourceType === 'debt_payable') {
+      onNavigate(item.p2pPayableItem ? 'p2p' : 'debts');
+    }
+  };
+
+  const handleConfirmCreditCardPayment = (
+    transfer: WalletTransfer,
+    interestFeeTxn?: Transaction
+  ) => {
+    onUpdateData((prev) => ({
+      ...prev,
+      walletTransfers: [...(prev.walletTransfers || []), transfer],
+      transactions: interestFeeTxn
+        ? [interestFeeTxn, ...(prev.transactions || [])]
+        : prev.transactions,
+    }));
+    const cardName = payingCreditCardEntry?.wallet.name || 'Tarjeta de crédito';
+    setPayingCreditCardEntry(null);
+    showToast(
+      interestFeeTxn
+        ? `Pago de ${formatearMonto(transfer.amountIn, transfer.destinationCurrency, locale)} aplicado a "${cardName}" (+ interés registrado).`
+        : `Pago de ${formatearMonto(transfer.amountIn, transfer.destinationCurrency, locale)} aplicado a "${cardName}". Cupo liberado.`,
+      'success'
+    );
+  };
+
+  const toggleSelectItem = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAllFiltered = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const item of filteredItems) {
+        next.add(item.id);
+      }
+      return next;
+    });
+  };
+
+  const handleClearSelection = () => {
+    setSelectedIds(new Set());
+    setShowOnlySelected(false);
+  };
+
+  const handleToggleSelectionMode = () => {
+    setSelectionMode((prev) => {
+      const next = !prev;
+      if (!next) {
+        setShowOnlySelected(false);
+      }
+      return next;
+    });
+  };
 
   // Agrupación opcional por urgencia
   const groupedSections = useMemo(() => {
@@ -617,6 +867,53 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
     payment: PaySubscriptionInput
   ) => {
     try {
+      const targetSub = (data.subscriptions || []).find((s) => s.id === subId);
+      const prevState = targetSub
+        ? obtenerEstadoAbonosSuscripcion(
+            targetSub,
+            officialRate,
+            defaultManualRate
+          )
+        : null;
+      let completedCycle = true;
+      let carryOverAfter = 0;
+
+      if (targetSub && prevState) {
+        const rateForCalc =
+          payment.exchangeRate && payment.exchangeRate > 0
+            ? payment.exchangeRate
+            : officialRate ||
+              defaultManualRate ||
+              targetSub.exchangeRate ||
+              1;
+        const paidUsd =
+          payment.currency === 'VES'
+            ? payment.amountNominal / rateForCalc
+            : payment.amountNominal;
+        const credited =
+          targetSub.currency === 'USD' || targetSub.currency === 'USDT'
+            ? paidUsd
+            : payment.currency === 'VES'
+              ? payment.amountNominal
+              : payment.amountNominal * rateForCalc;
+
+        const totalCovered = Number(
+          (prevState.paidInSubCurrency + credited).toFixed(2)
+        );
+        if (totalCovered >= targetSub.amount - 0.01) {
+          completedCycle = true;
+          let leftover = totalCovered;
+          let iter = 0;
+          while (leftover >= targetSub.amount - 0.01 && iter < 120) {
+            iter += 1;
+            leftover = Number(Math.max(0, leftover - targetSub.amount).toFixed(2));
+          }
+          carryOverAfter = leftover > 0.01 ? leftover : 0;
+        } else if (payment.isPartialPayment) {
+          completedCycle = false;
+        }
+      }
+
       onUpdateData((prev) =>
         registrarPagoSuscripcionEnAppData(
           prev,
@@ -626,8 +923,19 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
         )
       );
       setPayingSubscriptionTarget(null);
+
+      const carryMsg =
+        carryOverAfter > 0.01 && targetSub
+          ? ` con ${formatearMonto(carryOverAfter, targetSub.currency, locale)} guardado a favor`
+          : '';
+      const extLabel = payment.alreadyPaidExternally
+        ? ' (sin descontar de billetera)'
+        : '';
+
       showToast(
-        'Suscripción pagada y avanzada automáticamente al próximo ciclo.',
+        completedCycle
+          ? `Suscripción pagada${extLabel} y avanzada al próximo ciclo${carryMsg}.`
+          : `Abono de suscripción registrado${extLabel}.`,
         'success'
       );
     } catch (err) {
@@ -665,6 +973,13 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
         return (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 dark:bg-amber-500/20 text-amber-900 dark:text-amber-300 border border-amber-500/35">
             <Clock className="w-3 h-3" />
+            {item.sourceBadgeLabel}
+          </span>
+        );
+      case 'credit_card':
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 dark:bg-amber-500/20 text-amber-900 dark:text-amber-300 border border-amber-500/40">
+            <CreditCard className="w-3 h-3" />
             {item.sourceBadgeLabel}
           </span>
         );
@@ -719,20 +1034,52 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
     const vesEquiv = item.amountUsd * activeRate;
     const isUrgent = item.daysUntilDue <= 0;
     const isSoon = item.daysUntilDue > 0 && item.daysUntilDue <= 5;
+    const isSelected = selectionMode && selectedIds.has(item.id);
 
     return (
       <div
         key={item.id}
+        onClick={selectionMode ? () => toggleSelectItem(item.id) : undefined}
         className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl border transition-all ${
-          isUrgent
-            ? 'bg-rose-500/[0.06] border-rose-500/40 hover:border-rose-500/60'
-            : isSoon
-              ? 'bg-amber-500/[0.05] border-amber-500/35 hover:border-amber-500/55'
-              : 'bg-[var(--surface)] border-[var(--border-hairline)] hover:border-[var(--pink-primary)]/40'
+          selectionMode ? 'cursor-pointer select-none' : ''
+        } ${
+          isSelected
+            ? 'bg-[var(--pink-light)]/75 border-[var(--pink-primary)] ring-1 ring-[var(--pink-primary)]/40'
+            : isUrgent
+              ? 'bg-rose-500/[0.06] border-rose-500/40 hover:border-rose-500/60'
+              : isSoon
+                ? 'bg-amber-500/[0.05] border-amber-500/35 hover:border-amber-500/55'
+                : 'bg-[var(--surface)] border-[var(--border-hairline)] hover:border-[var(--pink-primary)]/40'
         }`}
       >
-        {/* Bloque Izquierdo: Fecha Compacta + Información del Compromiso */}
+        {/* Bloque Izquierdo: Checkbox opcional + Fecha Compacta + Información del Compromiso */}
         <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+          {selectionMode && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleSelectItem(item.id);
+              }}
+              aria-label={
+                isSelected
+                  ? `Deseleccionar ${item.title}`
+                  : `Seleccionar ${item.title}`
+              }
+              className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-colors mt-1 sm:mt-0 ${
+                isSelected
+                  ? 'bg-[var(--pink-primary)] border-[var(--pink-primary)] text-white'
+                  : 'bg-[var(--surface)] border-[var(--border-input)] text-[var(--text-secondary)] hover:border-[var(--pink-primary)]'
+              }`}
+            >
+              {isSelected ? (
+                <CheckSquare className="w-4 h-4" />
+              ) : (
+                <Square className="w-4 h-4" />
+              )}
+            </button>
+          )}
+
           {/* Calendario compacto */}
           <div
             className={`w-13 h-13 rounded-xl flex flex-col items-center justify-center shrink-0 border ${
@@ -779,10 +1126,10 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
         <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-[var(--border-hairline)] shrink-0">
           <div className="text-left sm:text-right">
             <div className="text-base font-extrabold font-mono-tabular text-[var(--text-primary)]">
-              {formatearMonto(item.amountUsd, 'USD', locale)}
+              {displayMonto(item.amountUsd, 'USD', locale)}
             </div>
             <div className="text-[11px] font-mono-tabular font-semibold text-[var(--text-secondary)]">
-              ≈ {formatearMonto(vesEquiv, 'VES', locale)}
+              ≈ {displayMonto(vesEquiv, 'VES', locale)}
             </div>
           </div>
 
@@ -793,13 +1140,14 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={(e) => {
+                    e.stopPropagation();
                     setPayingInstallmentTarget({
                       purchase: item.creditPurchase!,
                       installment: item.creditInstallment!,
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[var(--pink-primary)] text-white hover:opacity-95 shadow-xs cursor-pointer transition"
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[var(--pink-primary)] text-white hover:opacity-95 shadow-xs cursor-pointer transition whitespace-nowrap shrink-0"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   Pagar / Abonar
@@ -813,13 +1161,14 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={(e) => {
+                    e.stopPropagation();
                     setPayingAppCreditTarget({
                       credit: item.appCredit!,
                       installment: item.appCreditInstallment!,
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-500 shadow-xs cursor-pointer transition"
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-500 shadow-xs cursor-pointer transition whitespace-nowrap shrink-0"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   Pagar / Abonar
@@ -831,11 +1180,14 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setPayingSubscriptionTarget(item.subscription!)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-500 shadow-xs cursor-pointer transition"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPayingSubscriptionTarget(item.subscription!);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-500 shadow-xs cursor-pointer transition whitespace-nowrap shrink-0"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                Pagar Ciclo
+                Pagar / Abonar
               </button>
             </div>
           )}
@@ -845,8 +1197,11 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
               {item.linkedMarketList ? (
                 <button
                   type="button"
-                  onClick={() => onNavigate('market')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-600 text-white hover:bg-amber-500 shadow-xs cursor-pointer transition"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onNavigate('market');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-600 text-white hover:bg-amber-500 shadow-xs cursor-pointer transition whitespace-nowrap shrink-0"
                 >
                   <ShoppingBag className="w-3.5 h-3.5" />
                   Cerrar Mercado
@@ -854,8 +1209,11 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
               ) : (
                 <button
                   type="button"
-                  onClick={() => onPayPendingTransaction(item.pendingTransaction!)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[var(--pink-primary)] text-white hover:opacity-95 shadow-xs cursor-pointer transition"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPayPendingTransaction(item.pendingTransaction!);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[var(--pink-primary)] text-white hover:opacity-95 shadow-xs cursor-pointer transition whitespace-nowrap shrink-0"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   Pagar Gasto
@@ -864,14 +1222,31 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
             </div>
           )}
 
+          {item.sourceType === 'credit_card' && item.creditCardEntry && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPayingCreditCardEntry(item.creditCardEntry!);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-600 text-white hover:bg-amber-500 shadow-xs cursor-pointer transition whitespace-nowrap shrink-0"
+              >
+                <CreditCard className="w-3.5 h-3.5" />
+                Pagar Tarjeta
+              </button>
+            </div>
+          )}
+
           {item.sourceType === 'debt_payable' && (
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() =>
-                  onNavigate(item.p2pPayableItem ? 'p2p' : 'debts')
-                }
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-cyan-600 text-white hover:bg-cyan-500 shadow-xs cursor-pointer transition"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onNavigate(item.p2pPayableItem ? 'p2p' : 'debts');
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-cyan-600 text-white hover:bg-cyan-500 shadow-xs cursor-pointer transition whitespace-nowrap shrink-0"
               >
                 <ArrowRight className="w-3.5 h-3.5" />
                 Gestionar Pago
@@ -918,13 +1293,13 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
               Tu Saldo Real Disponible:
             </span>
             <span className="font-mono-tabular font-bold text-[var(--text-primary)]">
-              {formatearMonto(saldoRealDisponibleUsd, 'USD', locale)}
+              {displayMonto(saldoRealDisponibleUsd, 'USD', locale)}
             </span>
           </div>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span>Por pagar en 7 días:</span>
             <span className="font-mono-tabular font-bold text-amber-700 dark:text-amber-400">
-              {formatearMonto(summaryStats.next7DaysUsd, 'USD', locale)}
+              {displayMonto(summaryStats.next7DaysUsd, 'USD', locale)}
             </span>
           </div>
           <div className="pt-1.5 border-t border-[var(--border-hairline)] flex items-center justify-between text-[11px]">
@@ -939,12 +1314,12 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
               }`}
             >
               {saldoCubiertoNext7
-                ? `Cubierto (+${formatearMonto(
+                ? `Cubierto (+${displayMonto(
                     saldoRealDisponibleUsd - summaryStats.next7DaysUsd,
                     'USD',
                     locale
                   )} libre)`
-                : `Faltan ${formatearMonto(
+                : `Faltan ${displayMonto(
                     summaryStats.next7DaysUsd - saldoRealDisponibleUsd,
                     'USD',
                     locale
@@ -978,10 +1353,10 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
             </span>
           </div>
           <div className="text-xl font-extrabold font-mono-tabular text-[var(--text-primary)]">
-            {formatearMonto(summaryStats.overdueOrTodayUsd, 'USD', locale)}
+            {displayMonto(summaryStats.overdueOrTodayUsd, 'USD', locale)}
           </div>
           <div className="text-xs font-mono-tabular text-[var(--text-secondary)] mt-0.5">
-            ≈ {formatearMonto(summaryStats.overdueOrTodayUsd * activeRate, 'VES', locale)}
+            ≈ {displayMonto(summaryStats.overdueOrTodayUsd * activeRate, 'VES', locale)}
           </div>
         </button>
 
@@ -1005,10 +1380,10 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
             </span>
           </div>
           <div className="text-xl font-extrabold font-mono-tabular text-[var(--text-primary)]">
-            {formatearMonto(summaryStats.next7DaysUsd, 'USD', locale)}
+            {displayMonto(summaryStats.next7DaysUsd, 'USD', locale)}
           </div>
           <div className="text-xs font-mono-tabular text-[var(--text-secondary)] mt-0.5">
-            ≈ {formatearMonto(summaryStats.next7DaysUsd * activeRate, 'VES', locale)}
+            ≈ {displayMonto(summaryStats.next7DaysUsd * activeRate, 'VES', locale)}
           </div>
         </button>
 
@@ -1032,10 +1407,10 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
             </span>
           </div>
           <div className="text-xl font-extrabold font-mono-tabular text-[var(--text-primary)]">
-            {formatearMonto(summaryStats.next15DaysUsd, 'USD', locale)}
+            {displayMonto(summaryStats.next15DaysUsd, 'USD', locale)}
           </div>
           <div className="text-xs font-mono-tabular text-[var(--text-secondary)] mt-0.5">
-            ≈ {formatearMonto(summaryStats.next15DaysUsd * activeRate, 'VES', locale)}
+            ≈ {displayMonto(summaryStats.next15DaysUsd * activeRate, 'VES', locale)}
           </div>
         </button>
 
@@ -1061,10 +1436,10 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
             </span>
           </div>
           <div className="text-xl font-extrabold font-mono-tabular text-[var(--text-primary)]">
-            {formatearMonto(summaryStats.thisMonthUsd, 'USD', locale)}
+            {displayMonto(summaryStats.thisMonthUsd, 'USD', locale)}
           </div>
           <div className="text-xs font-mono-tabular text-[var(--text-secondary)] mt-0.5">
-            ≈ {formatearMonto(summaryStats.thisMonthUsd * activeRate, 'VES', locale)}
+            ≈ {displayMonto(summaryStats.thisMonthUsd * activeRate, 'VES', locale)}
           </div>
         </button>
       </div>
@@ -1077,6 +1452,7 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
             {(
               [
                 { id: 'all', label: `Todos (${allUnifiedItems.length})` },
+                { id: 'credit_card', label: 'Tarjetas Crédito' },
                 { id: 'installment', label: '🛍️ Cashea / Cuotas' },
                 { id: 'app_credit', label: '📱 Créditos Apps' },
                 { id: 'subscription', label: '🔄 Suscripciones' },
@@ -1099,9 +1475,9 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
             ))}
           </div>
 
-          {/* Buscador + Selector de Vista (Cronológica continua vs. Agrupada) */}
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1 sm:w-56">
+          {/* Buscador + Selector de Vista (Cronológica continua vs. Agrupada + Elegir pagos) */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[180px] sm:w-52">
               <Search className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -1116,7 +1492,7 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setViewLayout('chronological')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
                   viewLayout === 'chronological'
                     ? 'bg-[var(--pink-primary)] text-white'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1127,7 +1503,7 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setViewLayout('grouped')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
                   viewLayout === 'grouped'
                     ? 'bg-[var(--pink-primary)] text-white'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1135,63 +1511,260 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
               >
                 Por Urgencia
               </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Píldoras de horizonte de tiempo */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)] text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-semibold text-[var(--text-secondary)] mr-1">
-              Horizonte:
-            </span>
-            {(
-              [
-                { id: 'all', label: 'Todas las fechas' },
-                { id: 'overdue_today', label: 'Vencidos / Hoy' },
-                { id: 'next_7', label: 'Próximos 7 días' },
-                { id: 'next_15', label: 'Próximos 15 días' },
-                { id: 'this_month', label: 'Este mes' },
-              ] as const
-            ).map((h) => (
               <button
-                key={h.id}
                 type="button"
-                onClick={() => setHorizonFilter(h.id)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
-                  horizonFilter === h.id
-                    ? 'bg-[var(--text-primary)] text-[var(--surface)] font-bold'
-                    : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                onClick={() => setViewLayout('calendar')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                  viewLayout === 'calendar'
+                    ? 'bg-[var(--pink-primary)] text-white'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                {h.label}
+                <Calendar className="w-3 h-3" />
+                <span>Calendario</span>
               </button>
-            ))}
-          </div>
+            </div>
 
-          <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-            Mostrando <strong className="text-[var(--text-primary)]">{filteredItems.length}</strong>{' '}
-            compromisos · Total filtrado:{' '}
-            <strong className="text-[var(--pink-primary)]">
-              {formatearMonto(
-                filteredItems.reduce((acc, i) => acc + i.amountUsd, 0),
-                'USD',
-                locale
-              )}
-            </strong>{' '}
-            (≈{' '}
-            {formatearMonto(
-              filteredItems.reduce((acc, i) => acc + i.amountUsd, 0) * activeRate,
-              'VES',
-              locale
+            {/* Botón opcional: Elegir manualmente qué movimientos pagar y sumar su total */}
+            {viewLayout !== 'calendar' && (
+              <button
+                type="button"
+                onClick={handleToggleSelectionMode}
+                title="Activa la selección manual para elegir qué pagos quieres hacer y sumar cuánto necesitas en total"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer whitespace-nowrap shrink-0 ${
+                  selectionMode
+                    ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)] shadow-xs'
+                    : 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border-[var(--border-input)] hover:border-[var(--pink-primary)]'
+                }`}
+              >
+                <CheckSquare className="w-3.5 h-3.5" />
+                <span>
+                  {selectionMode
+                    ? selectedSummary.count > 0
+                      ? `Eligiendo (${selectedSummary.count})`
+                      : 'Eligiendo pagos'
+                    : 'Elegir pagos'}
+                </span>
+              </button>
             )}
-            )
           </div>
         </div>
+
+        {/* Píldoras de horizonte de tiempo (en lista) o nota de flujo (en calendario) */}
+        {viewLayout !== 'calendar' ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)] text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-[var(--text-secondary)] mr-1">
+                Horizonte:
+              </span>
+              {(
+                [
+                  { id: 'all', label: 'Todas las fechas' },
+                  { id: 'overdue_today', label: 'Vencidos / Hoy' },
+                  { id: 'next_7', label: 'Próximos 7 días' },
+                  { id: 'next_15', label: 'Próximos 15 días' },
+                  { id: 'this_month', label: 'Este mes' },
+                ] as const
+              ).map((h) => (
+                <button
+                  key={h.id}
+                  type="button"
+                  onClick={() => setHorizonFilter(h.id)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                    horizonFilter === h.id
+                      ? 'bg-[var(--text-primary)] text-[var(--surface)] font-bold'
+                      : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {h.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+              Mostrando <strong className="text-[var(--text-primary)]">{filteredItems.length}</strong>{' '}
+              compromisos · Total filtrado:{' '}
+              <strong className="text-[var(--pink-primary)]">
+                {displayMonto(
+                  filteredItems.reduce((acc, i) => acc + i.amountUsd, 0),
+                  'USD',
+                  locale
+                )}
+              </strong>{' '}
+              (≈{' '}
+              {displayMonto(
+                filteredItems.reduce((acc, i) => acc + i.amountUsd, 0) * activeRate,
+                'VES',
+                locale
+              )}
+              )
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]">
+            <span>
+              Proyección diaria iniciando con tu Saldo Real disponible (
+              <strong className="font-mono-tabular text-[var(--text-primary)]">
+                {displayMonto(saldoRealDisponibleUsd, 'USD', locale)}
+              </strong>
+              ) más ingresos pendientes y simulaciones de quincena.
+            </span>
+            <span className="font-mono-tabular">
+              Tasa activa: {formatearTasa(activeRate, locale)} Bs/$
+            </span>
+          </div>
+        )}
       </div>
 
-      {/* Lista Unificada de Pagos */}
-      {filteredItems.length === 0 ? (
+      {/* Panel de Resumen de Selección Manual (solo visible cuando el usuario activa "Elegir pagos") */}
+      {selectionMode &&
+        viewLayout !== 'calendar' &&
+        (() => {
+          const diffBalanceUsd =
+            saldoRealDisponibleUsd - selectedSummary.totalUsd;
+          const coversSelection = diffBalanceUsd >= 0;
+
+          return (
+            <div className="sticky top-2 z-20 bg-[var(--surface)] border-2 border-[var(--pink-primary)] rounded-2xl p-4 sm:p-5 shadow-md space-y-3">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-[var(--pink-light)] text-[var(--pink-primary)]">
+                      <ListChecks className="w-3.5 h-3.5" />
+                      Calculadora de Pagos Elegidos
+                    </span>
+                    <span className="text-xs font-mono-tabular font-semibold text-[var(--text-secondary)]">
+                      {selectedSummary.count}{' '}
+                      {selectedSummary.count === 1
+                        ? 'movimiento seleccionado'
+                        : 'movimientos seleccionados'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Haz clic en los compromisos de la lista que quieras pagar ahora para sumar cuánto dinero necesitas.
+                  </p>
+                </div>
+
+                {/* Totales en USD, Bs y comparativa vs Saldo Real */}
+                <div className="flex flex-wrap items-center gap-4 sm:gap-6">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)] block">
+                      Total que necesitas
+                    </span>
+                    <div className="text-2xl font-extrabold font-mono-tabular text-[var(--pink-primary)]">
+                      {displayMonto(selectedSummary.totalUsd, 'USD', locale)}
+                    </div>
+                    <div className="text-xs font-mono-tabular font-semibold text-[var(--text-secondary)]">
+                      ≈ {displayMonto(selectedSummary.totalVes, 'VES', locale)}
+                    </div>
+                  </div>
+
+                  <div className="h-10 w-px bg-[var(--border-hairline)] hidden sm:block" />
+
+                  <div className="min-w-[170px]">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)] block">
+                      Vs. Saldo Real ({displayMonto(saldoRealDisponibleUsd, 'USD', locale)})
+                    </span>
+                    {selectedSummary.count === 0 ? (
+                      <span className="text-xs font-medium text-[var(--text-secondary)]">
+                        Marca al menos 1 pago
+                      </span>
+                    ) : coversSelection ? (
+                      <>
+                        <div className="text-sm font-extrabold text-[var(--income-color)]">
+                          Te alcanza perfecto
+                        </div>
+                        <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                          Te quedarían +{displayMonto(diffBalanceUsd, 'USD', locale)}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="text-sm font-extrabold font-mono-tabular text-[var(--expense-color)]">
+                          Faltan {displayMonto(Math.abs(diffBalanceUsd), 'USD', locale)}
+                        </div>
+                        <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                          ≈ {displayMonto(Math.abs(diffBalanceUsd) * activeRate, 'VES', locale)}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Acciones rápidas de selección */}
+              <div className="pt-2.5 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSelectAllFiltered}
+                    disabled={filteredItems.length === 0}
+                    className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    Seleccionar visibles ({filteredItems.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClearSelection}
+                    disabled={selectedSummary.count === 0}
+                    className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    Limpiar selección
+                  </button>
+                  {selectedSummary.count > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowOnlySelected((prev) => !prev)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors whitespace-nowrap shrink-0 ${
+                        showOnlySelected
+                          ? 'bg-[var(--text-primary)] text-[var(--surface)] border-[var(--text-primary)]'
+                          : 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border-[var(--border-hairline)] hover:border-[var(--pink-primary)]'
+                      }`}
+                    >
+                      {showOnlySelected
+                        ? `Mostrando solo elegidos (${selectedSummary.count})`
+                        : `Ver solo elegidos (${selectedSummary.count})`}
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExportSelectedPdf}
+                    disabled={selectedSummary.count === 0}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] disabled:opacity-40 shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <FileDown className="w-3.5 h-3.5" />
+                    <span>Exportar PDF</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleSelectionMode}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface-subtle)] border border-[var(--border-hairline)] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Cerrar selección</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+      {/* Vista Calendario de Flujo por Quincena o Lista Unificada de Pagos */}
+      {viewLayout === 'calendar' ? (
+        <CashflowCalendarPanel
+          todayStr={todayStr}
+          saldoRealDisponibleUsd={saldoRealDisponibleUsd}
+          activeRate={activeRate}
+          locale={locale}
+          items={calendarItems}
+          pendingIncomes={pendingIncomes}
+          onTriggerPayItem={handleTriggerPayItem}
+        />
+      ) : filteredItems.length === 0 ? (
         <div className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-10 text-center space-y-2">
           <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center mx-auto">
             <CheckCircle2 className="w-6 h-6" />
@@ -1239,7 +1812,7 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
                     className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${group.badgeClass}`}
                   >
                     {group.items.length} pagos ·{' '}
-                    {formatearMonto(group.totalUsd, 'USD', locale)}
+                    {displayMonto(group.totalUsd, 'USD', locale)}
                   </span>
                 </div>
               </div>
@@ -1310,6 +1883,19 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
           onConfirmPay={handleConfirmSubscriptionPay}
         />
       )}
+
+      {/* Modal Directo 4: Pagar Tarjeta de Crédito */}
+      <PayCreditCardModal
+        isOpen={Boolean(payingCreditCardEntry)}
+        cardEntry={payingCreditCardEntry}
+        wallets={data.wallets || []}
+        resumenBilleteras={walletSummaries.billeteras || []}
+        categories={data.categories || []}
+        activeRate={activeRate}
+        locale={locale}
+        onClose={() => setPayingCreditCardEntry(null)}
+        onConfirmPayment={handleConfirmCreditCardPayment}
+      />
     </div>
   );
 };

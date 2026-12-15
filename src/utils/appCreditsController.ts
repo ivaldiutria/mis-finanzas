@@ -24,6 +24,7 @@ function redondearMoneda(val: number): number {
 
 export interface CreateAppCreditInput {
   appName: string; // Ej: "Ubii App", "Avila Pay"
+  creditLineId?: string;
   concept?: string;
   categoryId: string;
   requestDate: string; // YYYY-MM-DD (fecha base para sumar los días de cada cuota)
@@ -554,6 +555,7 @@ export function crearCreditoApp(input: CreateAppCreditInput): {
   const appCredit: AppCredit = {
     id: creditId,
     appName: input.appName.trim(),
+    creditLineId: input.creditLineId?.trim() || undefined,
     concept: input.concept?.trim() || '',
     categoryId: input.categoryId || 'cat_exp_other',
     requestDate: input.requestDate,

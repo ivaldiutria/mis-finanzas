@@ -47,6 +47,7 @@ export interface GeneratedInstallmentPreview {
 export interface CreateCreditPurchaseInput {
   concept: string;
   storeOrPlatform: string;
+  creditLineId?: string;
   categoryId: string;
   purchaseDate: string; // YYYY-MM-DD
   totalAmountUsd: number;
@@ -74,6 +75,7 @@ export interface PayInstallmentInput {
   currency: CurrencyCode; // 'USD' | 'VES'
   exchangeRate: number | null; // Tasa Bs/USD si currency === 'VES'
   exchangeRateSource: ExchangeRateSource;
+  nominalAmountOverride?: number; // Monto nominal exacto en Bs para cuadrar cada dígito manualmente
   interbankFeeType?: 'none' | 'pago_movil' | 'transferencia';
   interbankFeeAmount?: number;
   notes?: string;
@@ -233,12 +235,45 @@ export function crearCompraACuotas(input: CreateCreditPurchaseInput): {
   const nowIso = new Date().toISOString();
   const purchaseId = `cuota-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-  const totalAmountUsd = redondearDosDecimales(input.totalAmountUsd);
-  const initialPaymentUsd = redondearDosDecimales(input.initialPaymentUsd);
-  const financedAmountUsd = redondearDosDecimales(
-    Math.max(0, totalAmountUsd - initialPaymentUsd)
+  const inputTotalUsd = redondearDosDecimales(input.totalAmountUsd);
+  const initialPaymentUsd = redondearDosDecimales(
+    Math.max(0, Number(input.initialPaymentUsd) || 0)
   );
   const isInitialAlreadyPaid = Boolean(input.initialAlreadyPaidExternally);
+
+  // Preparar cronograma primero para garantizar cuadre exacto si el usuario ajustó cuotas individuales
+  const baseSchedule =
+    input.customSchedule && input.customSchedule.length > 0
+      ? input.customSchedule
+      : generarCronogramaCuotas(
+          inputTotalUsd,
+          initialPaymentUsd,
+          input.purchaseDate,
+          input.frequency,
+          input.installmentsCount
+        );
+
+  const rawSchedule: GeneratedInstallmentPreview[] = baseSchedule.map(
+    (item, idx) => ({
+      ...item,
+      number: item.number || idx + 1,
+      amountUsd: redondearDosDecimales(Math.max(0, Number(item.amountUsd) || 0)),
+    })
+  );
+
+  const scheduleFinancedUsd = redondearDosDecimales(
+    rawSchedule.reduce((acc, item) => acc + item.amountUsd, 0)
+  );
+
+  const hasCustomSchedule = Boolean(
+    input.customSchedule && input.customSchedule.length > 0
+  );
+  const financedAmountUsd = hasCustomSchedule
+    ? scheduleFinancedUsd
+    : redondearDosDecimales(Math.max(0, inputTotalUsd - initialPaymentUsd));
+  const totalAmountUsd = hasCustomSchedule
+    ? redondearDosDecimales(initialPaymentUsd + scheduleFinancedUsd)
+    : inputTotalUsd;
 
   const transactionsToCreate: Transaction[] = [];
 
@@ -332,17 +367,6 @@ export function crearCompraACuotas(input: CreateCreditPurchaseInput): {
   }
 
   // 2. Generar cuotas y sus transacciones pasivas ('pending') -> IMPACTAN SOLO SALDO PROYECTADO (salvo las ya pagadas antes)
-  const rawSchedule =
-    input.customSchedule && input.customSchedule.length > 0
-      ? input.customSchedule
-      : generarCronogramaCuotas(
-          totalAmountUsd,
-          initialPaymentUsd,
-          input.purchaseDate,
-          input.frequency,
-          input.installmentsCount
-        );
-
   const installments: CreditInstallment[] = rawSchedule.map((item, idx) => {
     const installmentId = `inst-${purchaseId}-${idx + 1}`;
     const isInstAlreadyPaid = Boolean(item.alreadyPaidExternally);
@@ -419,6 +443,7 @@ export function crearCompraACuotas(input: CreateCreditPurchaseInput): {
     id: purchaseId,
     concept: input.concept.trim(),
     storeOrPlatform: input.storeOrPlatform.trim() || 'Compra por Cuota',
+    creditLineId: input.creditLineId?.trim() || undefined,
     categoryId: input.categoryId,
     purchaseDate: input.purchaseDate,
     baseCurrency: 'USD',
@@ -562,9 +587,17 @@ export function registrarPagoCuotaEnAppData(
       payment.exchangeRate !== null &&
       payment.exchangeRate > 0;
 
-    const totalNominalPaid = isVesBatch
-      ? redondearDosDecimales(totalEffectiveUsd * (payment.exchangeRate as number))
-      : totalEffectiveUsd;
+    const hasNominalOverrideBatch =
+      isVesBatch &&
+      typeof payment.nominalAmountOverride === 'number' &&
+      Number.isFinite(payment.nominalAmountOverride) &&
+      payment.nominalAmountOverride > 0;
+
+    const totalNominalPaid = hasNominalOverrideBatch
+      ? redondearDosDecimales(payment.nominalAmountOverride as number)
+      : isVesBatch
+        ? redondearDosDecimales(totalEffectiveUsd * (payment.exchangeRate as number))
+        : totalEffectiveUsd;
 
     const batchTimestamp = Date.now();
     const singleBatchTxnId = isAlreadyPaidExternally
@@ -573,6 +606,23 @@ export function registrarPagoCuotaEnAppData(
 
     const allocationMap = new Map<string, InstallmentAllocation>();
     allocations.forEach((a) => allocationMap.set(a.inst.id, a));
+
+    const sliceNominalByInstId = new Map<string, number>();
+    if (isVesBatch) {
+      let accumulatedNominal = 0;
+      allocations.forEach((a, idx) => {
+        const isLast = idx === allocations.length - 1;
+        const sliceNom = isLast
+          ? redondearDosDecimales(Math.max(0, totalNominalPaid - accumulatedNominal))
+          : hasNominalOverrideBatch && totalEffectiveUsd > 0
+            ? redondearDosDecimales((a.allocatedUsd / totalEffectiveUsd) * totalNominalPaid)
+            : redondearDosDecimales(a.allocatedUsd * (payment.exchangeRate as number));
+        accumulatedNominal = redondearDosDecimales(accumulatedNominal + sliceNom);
+        sliceNominalByInstId.set(a.inst.id, sliceNom);
+      });
+    } else {
+      allocations.forEach((a) => sliceNominalByInstId.set(a.inst.id, a.allocatedUsd));
+    }
 
     const coveredLabels = allocations.map((a) =>
       a.completesInst ? `#${a.inst.number}` : `#${a.inst.number} (abono)`
@@ -583,11 +633,7 @@ export function registrarPagoCuotaEnAppData(
         const alloc = allocationMap.get(inst.id);
         if (!alloc) return inst;
 
-        const sliceNominal = isVesBatch
-          ? redondearDosDecimales(
-              alloc.allocatedUsd * (payment.exchangeRate as number)
-            )
-          : alloc.allocatedUsd;
+        const sliceNominal = sliceNominalByInstId.get(inst.id) ?? alloc.allocatedUsd;
 
         const newPartialEntry: CreditInstallmentPartialPayment = {
           id: `abono-${inst.id}-${batchTimestamp}-${inst.number}`,
@@ -839,9 +885,17 @@ export function registrarPagoCuotaEnAppData(
     payment.exchangeRate !== null &&
     payment.exchangeRate > 0;
 
-  const nominalPaid = isVes
-    ? redondearDosDecimales(effectiveAbonoUsd * (payment.exchangeRate as number))
-    : effectiveAbonoUsd;
+  const hasNominalOverride =
+    isVes &&
+    typeof payment.nominalAmountOverride === 'number' &&
+    Number.isFinite(payment.nominalAmountOverride) &&
+    payment.nominalAmountOverride > 0;
+
+  const nominalPaid = hasNominalOverride
+    ? redondearDosDecimales(payment.nominalAmountOverride as number)
+    : isVes
+      ? redondearDosDecimales(effectiveAbonoUsd * (payment.exchangeRate as number))
+      : effectiveAbonoUsd;
 
   // =========================================================================
   // CASO 1: ABONO PARCIAL QUE AÚN DEJA SALDO PENDIENTE EN LA CUOTA

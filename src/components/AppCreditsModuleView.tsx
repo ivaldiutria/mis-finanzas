@@ -21,6 +21,7 @@ import {
   AppCredit,
   AppCreditInstallment,
   AppDataSchema,
+  CreditLineLimit,
   CurrencyCode,
 } from '../types/finance';
 import {
@@ -40,8 +41,16 @@ import {
 } from '../utils/appCreditsController';
 import { calcularResumenBilleteras, obtenerFechaLocalIso } from '../utils/calculations';
 import { formatearMonto, formatearTasa } from '../services/bcvApi';
+import { usePrivacyMode } from '../contexts/PrivacyContext';
 import { obtenerTasaPorFecha } from '../utils/historicalRatesImporter';
 import { PushModuleInlineBar } from './PushNotificationCenter';
+import {
+  buildScopedLineStats,
+  CreditLimitPanel,
+  findMatchingCreditLimit,
+  getLimitDisplayName,
+  normalizePlatformKey,
+} from './CreditLimitPanel';
 
 interface AppCreditsModuleViewProps {
   data: AppDataSchema;
@@ -75,6 +84,7 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
 }) => {
   const todayStr = obtenerFechaLocalIso();
   const locale = data.settings.numberFormatLocale || 'es-VE';
+  const { displayMonto } = usePrivacyMode();
 
   // Estado del formulario de creación de Crédito de App
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -85,6 +95,7 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
     }
   }, [autoOpenTrigger]);
   const [appName, setAppName] = useState('Ubii App');
+  const [selectedCreditLineId, setSelectedCreditLineId] = useState('');
   const [concept, setConcept] = useState('');
   const [categoryId, setCategoryId] = useState('cat_exp_other');
   const [requestDate, setRequestDate] = useState(todayStr);
@@ -230,6 +241,118 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
     [appCredits]
   );
 
+  const { lineStats: scopedLineStats } = useMemo(
+    () =>
+      buildScopedLineStats({
+        scope: 'app_credits',
+        creditLineLimits: data.creditLineLimits || [],
+        appCredits,
+      }),
+    [data.creditLineLimits, appCredits]
+  );
+
+  const handleSaveCreditLimit = (payload: {
+    id?: string;
+    platformName: string;
+    lineName?: string;
+    scope: 'installments' | 'app_credits';
+    limitUsd: number;
+    defaultInstallments?: number;
+    defaultFrequencyDays?: number;
+    notes?: string;
+  }) => {
+    const cleanPlatformKey = normalizePlatformKey(payload.platformName);
+    const cleanLineKey = normalizePlatformKey(payload.lineName || '');
+    const displayName = getLimitDisplayName(payload);
+    const nowIso = new Date().toISOString();
+    onUpdateData((prev) => {
+      const existingList = prev.creditLineLimits || [];
+      const matchIndex = existingList.findIndex(
+        (lim) =>
+          (payload.id && lim.id === payload.id) ||
+          (lim.scope === payload.scope &&
+            normalizePlatformKey(lim.platformName) === cleanPlatformKey &&
+            normalizePlatformKey(lim.lineName || '') === cleanLineKey)
+      );
+      if (matchIndex >= 0) {
+        const updated = [...existingList];
+        updated[matchIndex] = {
+          ...updated[matchIndex],
+          platformName: payload.platformName,
+          lineName: payload.lineName,
+          limitUsd: payload.limitUsd,
+          defaultInstallments: payload.defaultInstallments,
+          defaultFrequencyDays: payload.defaultFrequencyDays,
+          notes: payload.notes,
+          updatedAt: nowIso,
+        };
+        return { ...prev, creditLineLimits: updated };
+      }
+      return {
+        ...prev,
+        creditLineLimits: [
+          ...existingList,
+          {
+            id: `lim_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            platformName: payload.platformName,
+            lineName: payload.lineName,
+            scope: payload.scope,
+            limitUsd: payload.limitUsd,
+            defaultInstallments: payload.defaultInstallments,
+            defaultFrequencyDays: payload.defaultFrequencyDays,
+            notes: payload.notes,
+            updatedAt: nowIso,
+          },
+        ],
+      };
+    });
+    showToast(
+      `App / línea "${displayName}" guardada con cupo de ${formatearMonto(payload.limitUsd, 'USD', locale)}.`,
+      'success'
+    );
+  };
+
+  const handleDeleteCreditLimit = (id: string, displayName: string) => {
+    onUpdateData((prev) => ({
+      ...prev,
+      creditLineLimits: (prev.creditLineLimits || []).filter(
+        (lim) => lim.id !== id
+      ),
+    }));
+    if (selectedCreditLineId === id) {
+      setSelectedCreditLineId('');
+    }
+    showToast(`App / línea "${displayName}" eliminada.`, 'info');
+  };
+
+  const handleAssignLegacyPlatform = (
+    rawPlatformName: string,
+    targetLimit: CreditLineLimit
+  ) => {
+    const rawKey = normalizePlatformKey(rawPlatformName);
+    const targetDisplay = getLimitDisplayName(targetLimit);
+    onUpdateData((prev) => ({
+      ...prev,
+      appCredits: (prev.appCredits || []).map((ac) => {
+        if (
+          !ac.creditLineId &&
+          normalizePlatformKey(ac.appName || '') === rawKey
+        ) {
+          return {
+            ...ac,
+            creditLineId: targetLimit.id,
+            appName: targetDisplay,
+          };
+        }
+        return ac;
+      }),
+    }));
+    showToast(
+      `Créditos previos de "${rawPlatformName}" asignados a ${targetDisplay}.`,
+      'success'
+    );
+  };
+
   const walletSummaries = useMemo(
     () => calcularResumenBilleteras(data),
     [data]
@@ -372,6 +495,7 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
 
       const input: CreateAppCreditInput = {
         appName: appName.trim(),
+        creditLineId: selectedCreditLineId || undefined,
         concept:
           concept.trim() ||
           (isThirdPartyDirect ? `Préstamo para ${effectiveRecipientName}` : ''),
@@ -635,11 +759,11 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
               Pasivo Pendiente (Saldo Proyectado)
             </span>
             <p className="mt-1 font-mono-tabular text-2xl font-bold text-white">
-              {formatearMonto(summary.totalDebtPendingUsd, 'USD', locale)}
+              {displayMonto(summary.totalDebtPendingUsd, 'USD', locale)}
             </p>
             <p className="mt-0.5 text-[11px] text-rose-100/80">
-              Capital: {formatearMonto(summary.totalPrincipalPendingUsd, 'USD', locale)} + Comisiones:{' '}
-              {formatearMonto(summary.totalFeesPendingUsd, 'USD', locale)}
+              Capital: {displayMonto(summary.totalPrincipalPendingUsd, 'USD', locale)} + Comisiones:{' '}
+              {displayMonto(summary.totalFeesPendingUsd, 'USD', locale)}
             </p>
           </div>
 
@@ -656,7 +780,7 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
           <div className="rounded-2xl bg-white/10 p-4 backdrop-blur-sm border border-white/15">
             <span className="text-xs font-medium text-rose-100/80">Total Pagado a la Fecha</span>
             <p className="mt-1 font-mono-tabular text-2xl font-bold text-emerald-200">
-              {formatearMonto(summary.totalPaidUsd, 'USD', locale)}
+              {displayMonto(summary.totalPaidUsd, 'USD', locale)}
             </p>
             <p className="mt-0.5 text-[11px] text-rose-100/80">
               {summary.completedCreditsCount} crédito(s) solventes
@@ -673,7 +797,7 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                 </p>
                 <p className="mt-0.5 text-[11px] text-rose-100/90">
                   {formatDateShort(summary.nextUpcomingInstallment.installment.dueDate)} ·{' '}
-                  {formatearMonto(
+                  {displayMonto(
                     summary.nextUpcomingInstallment.installment.totalInstallmentAmountUsd,
                     'USD',
                     locale
@@ -698,6 +822,19 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
         appData={data}
         showToast={showToast}
         onOpenPushCenter={onOpenPushCenter}
+      />
+
+      {/* Panel de Control de Apps y Líneas de Cupo (Ubii App, Avila Pay, Krece, personalizadas) */}
+      <CreditLimitPanel
+        scope="app_credits"
+        creditLineLimits={data.creditLineLimits || []}
+        appCredits={appCredits}
+        suggestedPresets={POPULAR_APPS.map((p) => p.name)}
+        activeRate={activeRate}
+        locale={locale}
+        onSaveLimit={handleSaveCreditLimit}
+        onDeleteLimit={handleDeleteCreditLimit}
+        onAssignLegacyPlatform={handleAssignLegacyPlatform}
       />
 
       {/* Formulario interactivo con Motor de Generación de Cuotas */}
@@ -725,30 +862,86 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
             </button>
           </div>
 
-          {/* Atajos de Apps populares */}
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)] mb-2">
-              Selección rápida de App
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {POPULAR_APPS.map((preset) => (
-                <button
-                  key={preset.name}
-                  type="button"
-                  onClick={() => {
-                    setAppName(preset.name);
-                    setFrequencyDays(preset.defaultDays);
-                    setInstallmentsCount(preset.defaultInstallments);
-                  }}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-semibold border transition ${
-                    appName === preset.name
-                      ? 'border-[var(--pink-primary)] bg-[var(--pink-light)] text-[var(--pink-primary)]'
-                      : 'border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {preset.name} ({preset.defaultInstallments} cuotas c/{preset.defaultDays} días)
-                </button>
-              ))}
+          {/* Selección de Apps creadas + atajos populares */}
+          <div className="space-y-3">
+            {scopedLineStats.length > 0 && (
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--pink-primary)] mb-2">
+                  Mis Apps y Líneas Creadas
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {scopedLineStats.map((stat) => {
+                    const isSelected =
+                      selectedCreditLineId === stat.limit.id ||
+                      (!selectedCreditLineId &&
+                        normalizePlatformKey(appName) ===
+                          normalizePlatformKey(stat.displayName));
+                    return (
+                      <button
+                        key={stat.limit.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCreditLineId(stat.limit.id);
+                          setAppName(stat.displayName);
+                          if (stat.limit.defaultInstallments) {
+                            setInstallmentsCount(stat.limit.defaultInstallments);
+                          }
+                          if (stat.limit.defaultFrequencyDays) {
+                            setFrequencyDays(stat.limit.defaultFrequencyDays);
+                          }
+                        }}
+                        className={`rounded-xl px-3.5 py-2 text-xs font-semibold border transition flex items-center gap-2 ${
+                          isSelected
+                            ? 'border-[var(--pink-primary)] bg-[var(--pink-primary)] text-white'
+                            : 'border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-primary)] hover:border-[var(--pink-primary)]'
+                        }`}
+                      >
+                        <span>{stat.displayName}</span>
+                        <span
+                          className={`font-mono-tabular text-[11px] ${
+                            isSelected
+                              ? 'text-white/90'
+                              : stat.isOver
+                                ? 'text-rose-400'
+                                : 'text-emerald-400'
+                          }`}
+                        >
+                          Libre: {displayMonto(stat.availableUsd, 'USD', locale)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)] mb-2">
+                {scopedLineStats.length > 0
+                  ? 'Otras Apps sugeridas'
+                  : 'Selección rápida de App'}
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {POPULAR_APPS.map((preset) => (
+                  <button
+                    key={preset.name}
+                    type="button"
+                    onClick={() => {
+                      setSelectedCreditLineId('');
+                      setAppName(preset.name);
+                      setFrequencyDays(preset.defaultDays);
+                      setInstallmentsCount(preset.defaultInstallments);
+                    }}
+                    className={`rounded-xl px-3.5 py-2 text-xs font-semibold border transition ${
+                      !selectedCreditLineId && appName === preset.name
+                        ? 'border-[var(--pink-primary)] bg-[var(--pink-light)] text-[var(--pink-primary)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {preset.name} ({preset.defaultInstallments} cuotas c/{preset.defaultDays} días)
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -761,7 +954,10 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                 type="text"
                 required
                 value={appName}
-                onChange={(e) => setAppName(e.target.value)}
+                onChange={(e) => {
+                  setAppName(e.target.value);
+                  setSelectedCreditLineId('');
+                }}
                 placeholder="Ej. Ubii App, Avila Pay..."
                 className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
               />
@@ -1597,6 +1793,54 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
             </div>
           )}
 
+          {(() => {
+            const matchedLimit = findMatchingCreditLimit(
+              data.creditLineLimits || [],
+              'app_credits',
+              appName,
+              selectedCreditLineId || undefined
+            );
+            if (!matchedLimit) return null;
+            const lineStat = scopedLineStats.find(
+              (s) => s.limit.id === matchedLimit.id
+            );
+            const currentUsedUsd = lineStat?.usedUsd || 0;
+            const currentFreeUsd = matchedLimit.limitUsd - currentUsedUsd;
+            const newPendingPrincipalUsd = Number(
+              livePreviewInstallments
+                .filter((inst) => !alreadyPaidNumbers.includes(inst.number))
+                .reduce((acc, inst) => acc + (inst.principalAmountUsd || 0), 0)
+                .toFixed(2)
+            );
+            const afterFreeUsd = Number(
+              (currentFreeUsd - newPendingPrincipalUsd).toFixed(2)
+            );
+            const exceeds = afterFreeUsd < 0;
+            return (
+              <div
+                className={`rounded-xl border px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 font-mono-tabular ${
+                  exceeds
+                    ? 'bg-rose-500/10 border-rose-500/35 text-rose-400'
+                    : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                }`}
+              >
+                <span>
+                  Cupo en {getLimitDisplayName(matchedLimit)}: libre{' '}
+                  <strong className="text-[var(--text-primary)]">
+                    {formatearMonto(currentFreeUsd, 'USD', locale)}
+                  </strong>
+                </span>
+                <span>
+                  Después de este crédito:{' '}
+                  <strong className={exceeds ? 'text-rose-400' : 'text-emerald-400'}>
+                    {formatearMonto(afterFreeUsd, 'USD', locale)}
+                  </strong>
+                  {exceeds ? ' (excede límite)' : ' disponible'}
+                </span>
+              </div>
+            );
+          })()}
+
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
@@ -1811,13 +2055,13 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                               Dinero neto recibido en{' '}
                               <strong>{depositWallet.name}</strong>:{' '}
                               <strong className="font-mono-tabular text-emerald-400">
-                                + {formatearMonto(depAmt, depCur, locale)}
+                                + {displayMonto(depAmt, depCur, locale)}
                               </strong>
                               {depCur === 'VES' && credit.depositExchangeRate ? (
                                 <span className="text-[11px] text-[var(--text-secondary)] ml-1">
-                                  (Bruto BCV: {formatearMonto(grossAmt, depCur, locale)}
+                                  (Bruto BCV: {displayMonto(grossAmt, depCur, locale)}
                                   {feeAmt > 0
-                                    ? ` · Comisión banco: -${formatearMonto(feeAmt, depCur, locale)}`
+                                    ? ` · Comisión banco: -${displayMonto(feeAmt, depCur, locale)}`
                                     : ''}{' '}
                                   · Tasa {formatearTasa(credit.depositExchangeRate, locale)} Bs/$)
                                 </span>
@@ -1840,7 +2084,7 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                         <div className="text-xs text-[var(--text-primary)]">
                           <span className="font-bold text-amber-400">
                             ¿A dónde fueron los{' '}
-                            {formatearMonto(credit.requestedAmountUsd, 'USD', locale)}?
+                            {displayMonto(credit.requestedAmountUsd, 'USD', locale)}?
                           </span>{' '}
                           <span className="text-[11px] text-[var(--text-secondary)]">
                             Pásalos a tu cuenta al cambio BCV o márcalos como pasados directo a un amigo/tercero (sin sumar ingreso).
@@ -1865,7 +2109,7 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                         Barra de progreso: {paidCount} de {totalCount} cuotas pagadas ({progressPct}%)
                       </span>
                       <span className="font-semibold font-mono-tabular text-[var(--pink-primary)]">
-                        Resta: {formatearMonto(pendingUsd, 'USD', locale)}
+                        Resta: {displayMonto(pendingUsd, 'USD', locale)}
                       </span>
                     </div>
                     <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface)] border border-[var(--border-hairline)]">
@@ -2065,7 +2309,7 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                                       {symbol}
                                       {inst.totalInstallmentAmount.toFixed(2)}
                                     </strong>{' '}
-                                    ({formatearMonto(inst.totalInstallmentAmountUsd, 'USD', locale)})
+                                    ({displayMonto(inst.totalInstallmentAmountUsd, 'USD', locale)})
                                   </p>
                                 )}
 
@@ -2109,7 +2353,7 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                                               ) : (
                                                 <span>
                                                   desde {partWallet?.name || 'Billetera'} (
-                                                  {formatearMonto(
+                                                  {displayMonto(
                                                     part.paymentAmountNominal,
                                                     part.paymentCurrency,
                                                     locale
@@ -2329,6 +2573,7 @@ export const AppCreditsDashboardWidget: React.FC<AppCreditsDashboardWidgetProps>
   showToast,
 }) => {
   const locale = data.settings.numberFormatLocale || 'es-VE';
+  const { displayMonto } = usePrivacyMode();
   const appCredits = data.appCredits ?? [];
   const activeCredits = useMemo(
     () => appCredits.filter((c) => c.status === 'active'),
@@ -2367,10 +2612,10 @@ export const AppCreditsDashboardWidget: React.FC<AppCreditsDashboardWidgetProps>
             <p className="text-xs text-[var(--text-secondary)]">
               {summary.activeCreditsCount} activo(s) · Pasivo proyectado:{' '}
               <strong className="font-mono-tabular text-[var(--pink-primary)]">
-                {formatearMonto(summary.totalDebtPendingUsd, 'USD', locale)}
+                {displayMonto(summary.totalDebtPendingUsd, 'USD', locale)}
               </strong>{' '}
-              (Capital {formatearMonto(summary.totalPrincipalPendingUsd, 'USD', locale)} + Comisión{' '}
-              {formatearMonto(summary.totalFeesPendingUsd, 'USD', locale)})
+              (Capital {displayMonto(summary.totalPrincipalPendingUsd, 'USD', locale)} + Comisión{' '}
+              {displayMonto(summary.totalFeesPendingUsd, 'USD', locale)})
             </p>
           </div>
         </div>

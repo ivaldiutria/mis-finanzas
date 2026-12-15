@@ -4,7 +4,7 @@
 :root,
 [data-theme="rose"] {
   color-scheme: light;
-  --pink-primary: #C86D85;
+  --pink-primary: #C25E79;
   --pink-light: #F6E6EA;
   --pink-soft: #E8C5D0;
   --pink-dark: #9B475E;
@@ -97,7 +97,7 @@
 
 [data-theme="peach"] {
   color-scheme: light;
-  --pink-primary: #E06D53;
+  --pink-primary: #D95B43;
   --pink-light: #FDECE8;
   --pink-soft: #F9C6BA;
   --pink-dark: #B94E36;
@@ -226,10 +226,10 @@
 
 [data-theme="dark-rose"] {
   color-scheme: dark;
-  --pink-primary: #E17A93;
+  --pink-primary: #C95D78;
   --pink-light: #2A1920;
   --pink-soft: #F4728A;
-  --pink-dark: #C8647D;
+  --pink-dark: #AD4862;
   --rose-gold: #E5A19C;
   --lavender-soft: #241D2B;
   --lavender-accent: #A594C4;
@@ -288,10 +288,10 @@
 
 [data-theme="dark-emerald"] {
   color-scheme: dark;
-  --pink-primary: #10B981;
+  --pink-primary: #059669;
   --pink-light: #112A22;
   --pink-soft: #34D399;
-  --pink-dark: #059669;
+  --pink-dark: #047857;
   --rose-gold: #2DD4BF;
   --lavender-soft: #152724;
   --lavender-accent: #14B8A6;
@@ -319,10 +319,10 @@
 
 [data-theme="dark-gold"] {
   color-scheme: dark;
-  --pink-primary: #E5A93B;
+  --pink-primary: #B87814;
   --pink-light: #2B2214;
   --pink-soft: #F59E0B;
-  --pink-dark: #C48A20;
+  --pink-dark: #945F0D;
   --rose-gold: #FBBF24;
   --lavender-soft: #282118;
   --lavender-accent: #EA580C;
@@ -391,10 +391,10 @@
 /* 1B. Neo-Bank Oscuro: Abismo & Cian Eléctrico */
 [data-theme="dark-neobank"] {
   color-scheme: dark;
-  --pink-primary: #06B6D4;
+  --pink-primary: #0891B2;
   --pink-light: #0B2938;
   --pink-soft: #22D3EE;
-  --pink-dark: #0891B2;
+  --pink-dark: #0E7490;
   --rose-gold: #38BDF8;
   --lavender-soft: #171D3B;
   --lavender-accent: #6366F1;
@@ -455,11 +455,11 @@
 /* 2B. Wealth Management Oscuro: Medianoche & Oro Mate */
 [data-theme="dark-wealth"] {
   color-scheme: dark;
-  --pink-primary: #D4AF37;
+  --pink-primary: #A87B16;
   --pink-light: #2A2415;
   --pink-soft: #E6C762;
-  --pink-dark: #B59021;
-  --rose-gold: #E15B76;
+  --pink-dark: #8A6410;
+  --rose-gold: #E6C762;
   --lavender-soft: #2A1620;
   --lavender-accent: #E15B76;
   --lavender-dark: #BE123C;
@@ -519,10 +519,10 @@
 /* 3B. Eco-Finance Oscuro: Bosque Nocturno & Salvia */
 [data-theme="dark-eco"] {
   color-scheme: dark;
-  --pink-primary: #52B788;
+  --pink-primary: #2D7A56;
   --pink-light: #142B21;
   --pink-soft: #74C69D;
-  --pink-dark: #40916C;
+  --pink-dark: #236144;
   --rose-gold: #DDA15E;
   --lavender-soft: #2B2117;
   --lavender-accent: #DDA15E;
@@ -583,10 +583,10 @@
 /* 4B. Minimalista Corporativo Oscuro: Obsidiana & Naranja Terminal */
 [data-theme="dark-corporate"] {
   color-scheme: dark;
-  --pink-primary: #FF5500;
+  --pink-primary: #D9480F;
   --pink-light: #2E180D;
   --pink-soft: #FF7733;
-  --pink-dark: #CC4400;
+  --pink-dark: #B83A09;
   --rose-gold: #E4E4E7;
   --lavender-soft: #27272A;
   --lavender-accent: #A1A1AA;
@@ -609,6 +609,554 @@
   --expense-text-dark: #FECDD3;
   --savings-color: #FF7733;
   --savings-bg: #2C160A;
+  --warning-color: #FBBF24;
+}
+
+/* ==========================================================================
+ * NUEVA COLECCIÓN EDITORIAL, FINTECH & ARQUITECTÓNICA (9 PAREJAS CLARO/OSCURO)
+ * ========================================================================== */
+
+/* 1A. Studio Carbono Claro (Par de dark-pro) */
+[data-theme="pro"] {
+  color-scheme: light;
+  --pink-primary: #5E43F3;
+  --pink-light: #EEECFE;
+  --pink-soft: #B4A7FA;
+  --pink-dark: #472ED6;
+  --rose-gold: #0EA5E9;
+  --lavender-soft: #E6F7F2;
+  --lavender-accent: #059669;
+  --lavender-dark: #047857;
+  --lavender-text: #065F46;
+  --background: #F7F7FA;
+  --surface: #FFFFFF;
+  --surface-subtle: #EFEFF5;
+  --surface-hover: #E5E5EE;
+  --border-hairline: #DEDEE8;
+  --border-divider: #EAEAF2;
+  --border-input: #CCCCDB;
+  --text-primary: #14141B;
+  --text-secondary: #58586B;
+  --income-color: #059669;
+  --income-bg: #ECFDF5;
+  --expense-color: #E11D48;
+  --expense-bg: #FFF1F2;
+  --expense-border: #FECDD3;
+  --expense-text-dark: #9F1239;
+  --savings-color: #5E43F3;
+  --savings-bg: #F3F1FE;
+  --warning-color: #D97706;
+}
+
+/* 2A. Champagne Seda Claro */
+[data-theme="champagne"] {
+  color-scheme: light;
+  --pink-primary: #8C6239;
+  --pink-light: #F3ECE3;
+  --pink-soft: #DFC7AA;
+  --pink-dark: #6E4B29;
+  --rose-gold: #C29B59;
+  --lavender-soft: #EFECE6;
+  --lavender-accent: #786A58;
+  --lavender-dark: #5C5042;
+  --lavender-text: #463D32;
+  --background: #F9F6F0;
+  --surface: #FFFFFF;
+  --surface-subtle: #F3EDE3;
+  --surface-hover: #EAE1D3;
+  --border-hairline: #E3D8C8;
+  --border-divider: #EFE7DA;
+  --border-input: #D4C5B0;
+  --text-primary: #251E18;
+  --text-secondary: #6E5F52;
+  --income-color: #2F7A5D;
+  --income-bg: #EBF5F0;
+  --expense-color: #B9382C;
+  --expense-bg: #FDF0EE;
+  --expense-border: #F5C7C2;
+  --expense-text-dark: #84231A;
+  --savings-color: #8C6239;
+  --savings-bg: #F6EFE6;
+  --warning-color: #B4781F;
+}
+
+/* 2B. Champagne Seda Oscuro */
+[data-theme="dark-champagne"] {
+  color-scheme: dark;
+  --pink-primary: #A67A44;
+  --pink-light: #2A2016;
+  --pink-soft: #DFC08E;
+  --pink-dark: #8A6335;
+  --rose-gold: #DFC08E;
+  --lavender-soft: #241F1A;
+  --lavender-accent: #B8A38C;
+  --lavender-dark: #94806B;
+  --lavender-text: #EADFD2;
+  --background: #090706;
+  --surface: #15110E;
+  --surface-subtle: #1E1915;
+  --surface-hover: #29221C;
+  --border-hairline: #332A22;
+  --border-divider: #241E18;
+  --border-input: #45392E;
+  --text-primary: #FBF8F3;
+  --text-secondary: #B7ABA0;
+  --income-color: #4ADE80;
+  --income-bg: #0D291C;
+  --expense-color: #FB7185;
+  --expense-bg: #31101C;
+  --expense-border: #631D35;
+  --expense-text-dark: #FECDD3;
+  --savings-color: #DFC08E;
+  --savings-bg: #2A2116;
+  --warning-color: #FBBF24;
+}
+
+/* 3A. Cereza Terciopelo Claro */
+[data-theme="cherry"] {
+  color-scheme: light;
+  --pink-primary: #9F1239;
+  --pink-light: #FCE7ED;
+  --pink-soft: #F5B8CA;
+  --pink-dark: #881337;
+  --rose-gold: #BE185D;
+  --lavender-soft: #F4EAF2;
+  --lavender-accent: #86198F;
+  --lavender-dark: #701A75;
+  --lavender-text: #581C87;
+  --background: #FCF7F8;
+  --surface: #FFFFFF;
+  --surface-subtle: #F7ECEF;
+  --surface-hover: #EFDEE3;
+  --border-hairline: #EBD4DB;
+  --border-divider: #F3E4E9;
+  --border-input: #DEC0C9;
+  --text-primary: #261218;
+  --text-secondary: #6E4E58;
+  --income-color: #15803D;
+  --income-bg: #ECFDF5;
+  --expense-color: #BE123C;
+  --expense-bg: #FFF1F2;
+  --expense-border: #FECDD3;
+  --expense-text-dark: #881337;
+  --savings-color: #9F1239;
+  --savings-bg: #FDF2F5;
+  --warning-color: #D97706;
+}
+
+/* 3B. Cereza Terciopelo Oscuro */
+[data-theme="dark-cherry"] {
+  color-scheme: dark;
+  --pink-primary: #BE185D;
+  --pink-light: #2E111E;
+  --pink-soft: #FB7185;
+  --pink-dark: #9D174D;
+  --rose-gold: #F472B6;
+  --lavender-soft: #291426;
+  --lavender-accent: #D946EF;
+  --lavender-dark: #A21CAF;
+  --lavender-text: #F5D0FE;
+  --background: #090507;
+  --surface: #160E12;
+  --surface-subtle: #20141A;
+  --surface-hover: #2B1B23;
+  --border-hairline: #38232E;
+  --border-divider: #261820;
+  --border-input: #4D303F;
+  --text-primary: #FDF7F9;
+  --text-secondary: #BA9FA9;
+  --income-color: #34D399;
+  --income-bg: #0A2E22;
+  --expense-color: #FB7185;
+  --expense-bg: #36101F;
+  --expense-border: #6B1C3A;
+  --expense-text-dark: #FECDD3;
+  --savings-color: #FB7185;
+  --savings-bg: #2E1220;
+  --warning-color: #FBBF24;
+}
+
+/* 4A. Océano Egeo Claro */
+[data-theme="ocean"] {
+  color-scheme: light;
+  --pink-primary: #0369A1;
+  --pink-light: #E0F2FE;
+  --pink-soft: #93C5FD;
+  --pink-dark: #075985;
+  --rose-gold: #0D9488;
+  --lavender-soft: #E6F7F5;
+  --lavender-accent: #0D9488;
+  --lavender-dark: #0F766E;
+  --lavender-text: #115E59;
+  --background: #F2F9FB;
+  --surface: #FFFFFF;
+  --surface-subtle: #E8F3F7;
+  --surface-hover: #DAEBF2;
+  --border-hairline: #CFE4EE;
+  --border-divider: #E1EFF5;
+  --border-input: #BBD7E5;
+  --text-primary: #0C212E;
+  --text-secondary: #486678;
+  --income-color: #0D9488;
+  --income-bg: #ECFDF9;
+  --expense-color: #E11D48;
+  --expense-bg: #FFF1F2;
+  --expense-border: #FECDD3;
+  --expense-text-dark: #9F1239;
+  --savings-color: #0369A1;
+  --savings-bg: #F0F9FF;
+  --warning-color: #D97706;
+}
+
+/* 4B. Océano Egeo Oscuro */
+[data-theme="dark-ocean"] {
+  color-scheme: dark;
+  --pink-primary: #0284C7;
+  --pink-light: #0C2536;
+  --pink-soft: #38BDF8;
+  --pink-dark: #0369A1;
+  --rose-gold: #2DD4BF;
+  --lavender-soft: #0F2B2A;
+  --lavender-accent: #14B8A6;
+  --lavender-dark: #0D9488;
+  --lavender-text: #99F6E4;
+  --background: #04090E;
+  --surface: #0D1721;
+  --surface-subtle: #13212F;
+  --surface-hover: #1B2D40;
+  --border-hairline: #22384F;
+  --border-divider: #172738;
+  --border-input: #2F4B68;
+  --text-primary: #F2F9FC;
+  --text-secondary: #92ADC0;
+  --income-color: #2DD4BF;
+  --income-bg: #0A2E2A;
+  --expense-color: #FB7185;
+  --expense-bg: #31101C;
+  --expense-border: #631D35;
+  --expense-text-dark: #FECDD3;
+  --savings-color: #38BDF8;
+  --savings-bg: #0B253A;
+  --warning-color: #FBBF24;
+}
+
+/* 5A. Índigo Klein Claro */
+[data-theme="cobalt"] {
+  color-scheme: light;
+  --pink-primary: #1D4ED8;
+  --pink-light: #E0E7FF;
+  --pink-soft: #93C5FD;
+  --pink-dark: #1E40AF;
+  --rose-gold: #4F46E5;
+  --lavender-soft: #EEF2FF;
+  --lavender-accent: #4338CA;
+  --lavender-dark: #3730A3;
+  --lavender-text: #312E81;
+  --background: #F5F7FC;
+  --surface: #FFFFFF;
+  --surface-subtle: #ECF0FA;
+  --surface-hover: #E0E6F5;
+  --border-hairline: #D4DCF0;
+  --border-divider: #E4E9F6;
+  --border-input: #C0CCE8;
+  --text-primary: #0B132B;
+  --text-secondary: #4B587C;
+  --income-color: #059669;
+  --income-bg: #ECFDF5;
+  --expense-color: #E11D48;
+  --expense-bg: #FFF1F2;
+  --expense-border: #FECDD3;
+  --expense-text-dark: #9F1239;
+  --savings-color: #4F46E5;
+  --savings-bg: #EEF2FF;
+  --warning-color: #D97706;
+}
+
+/* 5B. Índigo Klein Oscuro */
+[data-theme="dark-cobalt"] {
+  color-scheme: dark;
+  --pink-primary: #2563EB;
+  --pink-light: #131F45;
+  --pink-soft: #60A5FA;
+  --pink-dark: #1D4ED8;
+  --rose-gold: #818CF8;
+  --lavender-soft: #1B1D42;
+  --lavender-accent: #6366F1;
+  --lavender-dark: #4F46E5;
+  --lavender-text: #C7D2FE;
+  --background: #05070F;
+  --surface: #0E1326;
+  --surface-subtle: #151C36;
+  --surface-hover: #1E284A;
+  --border-hairline: #27345E;
+  --border-divider: #1B2444;
+  --border-input: #34457A;
+  --text-primary: #F5F7FF;
+  --text-secondary: #9AA6CC;
+  --income-color: #34D399;
+  --income-bg: #0A2E22;
+  --expense-color: #FB7185;
+  --expense-bg: #31101C;
+  --expense-border: #631D35;
+  --expense-text-dark: #FECDD3;
+  --savings-color: #60A5FA;
+  --savings-bg: #13224A;
+  --warning-color: #FBBF24;
+}
+
+/* 6A. Ciruela Imperial Claro */
+[data-theme="plum"] {
+  color-scheme: light;
+  --pink-primary: #701A75;
+  --pink-light: #F7E8F8;
+  --pink-soft: #E5B8EA;
+  --pink-dark: #58135C;
+  --rose-gold: #A21CAF;
+  --lavender-soft: #F3EBF7;
+  --lavender-accent: #86198F;
+  --lavender-dark: #701A75;
+  --lavender-text: #4A044E;
+  --background: #FAF6FA;
+  --surface: #FFFFFF;
+  --surface-subtle: #F3ECF4;
+  --surface-hover: #EAE0EC;
+  --border-hairline: #E2D3E5;
+  --border-divider: #EFE5F1;
+  --border-input: #D1BCD5;
+  --text-primary: #221226;
+  --text-secondary: #68506E;
+  --income-color: #15803D;
+  --income-bg: #ECFDF5;
+  --expense-color: #BE123C;
+  --expense-bg: #FFF1F2;
+  --expense-border: #FECDD3;
+  --expense-text-dark: #881337;
+  --savings-color: #86198F;
+  --savings-bg: #FAF0FB;
+  --warning-color: #D97706;
+}
+
+/* 6B. Ciruela Imperial Oscuro */
+[data-theme="dark-plum"] {
+  color-scheme: dark;
+  --pink-primary: #9333EA;
+  --pink-light: #2A1636;
+  --pink-soft: #E879F9;
+  --pink-dark: #7E22CE;
+  --rose-gold: #D946EF;
+  --lavender-soft: #2B1733;
+  --lavender-accent: #C026D3;
+  --lavender-dark: #A21CAF;
+  --lavender-text: #F5D0FE;
+  --background: #08050A;
+  --surface: #160F1A;
+  --surface-subtle: #201626;
+  --surface-hover: #2C1F34;
+  --border-hairline: #3A2945;
+  --border-divider: #271B2E;
+  --border-input: #4D375C;
+  --text-primary: #FAF5FC;
+  --text-secondary: #B5A1BE;
+  --income-color: #34D399;
+  --income-bg: #0A2E22;
+  --expense-color: #FB7185;
+  --expense-bg: #31101C;
+  --expense-border: #631D35;
+  --expense-text-dark: #FECDD3;
+  --savings-color: #E879F9;
+  --savings-bg: #2E173B;
+  --warning-color: #FBBF24;
+}
+
+/* 7A. Matcha & Bambú Claro */
+[data-theme="matcha"] {
+  color-scheme: light;
+  --pink-primary: #4D7C0F;
+  --pink-light: #ECFCCB;
+  --pink-soft: #BEF264;
+  --pink-dark: #3F6212;
+  --rose-gold: #65A30D;
+  --lavender-soft: #F1F5E8;
+  --lavender-accent: #5C7A29;
+  --lavender-dark: #455E1C;
+  --lavender-text: #364B14;
+  --background: #F7F8F3;
+  --surface: #FFFFFF;
+  --surface-subtle: #EFF2E7;
+  --surface-hover: #E4E9D8;
+  --border-hairline: #DAE2C9;
+  --border-divider: #E9EEDF;
+  --border-input: #C6D1B0;
+  --text-primary: #1B2412;
+  --text-secondary: #566346;
+  --income-color: #4D7C0F;
+  --income-bg: #F0F9E6;
+  --expense-color: #C2410C;
+  --expense-bg: #FFF7ED;
+  --expense-border: #FED7AA;
+  --expense-text-dark: #9A3412;
+  --savings-color: #65A30D;
+  --savings-bg: #F4FBE8;
+  --warning-color: #CA8A04;
+}
+
+/* 7B. Matcha & Bambú Oscuro */
+[data-theme="dark-matcha"] {
+  color-scheme: dark;
+  --pink-primary: #4D7C0F;
+  --pink-light: #1B2811;
+  --pink-soft: #A3E635;
+  --pink-dark: #3F6212;
+  --rose-gold: #84CC16;
+  --lavender-soft: #1E2616;
+  --lavender-accent: #84CC16;
+  --lavender-dark: #65A30D;
+  --lavender-text: #D9F99D;
+  --background: #060805;
+  --surface: #11160E;
+  --surface-subtle: #192115;
+  --surface-hover: #222D1D;
+  --border-hairline: #2C3A25;
+  --border-divider: #1E2819;
+  --border-input: #3B4D32;
+  --text-primary: #F4F7EF;
+  --text-secondary: #A2B096;
+  --income-color: #84CC16;
+  --income-bg: #17270C;
+  --expense-color: #FB7185;
+  --expense-bg: #31101C;
+  --expense-border: #631D35;
+  --expense-text-dark: #FECDD3;
+  --savings-color: #A3E635;
+  --savings-bg: #1C2B0E;
+  --warning-color: #FACC15;
+}
+
+/* 8A. Cobre & Óxido Claro */
+[data-theme="copper"] {
+  color-scheme: light;
+  --pink-primary: #9A3412;
+  --pink-light: #FFEDD5;
+  --pink-soft: #FDBA74;
+  --pink-dark: #7C2D12;
+  --rose-gold: #C2410C;
+  --lavender-soft: #F3EBE6;
+  --lavender-accent: #9C523B;
+  --lavender-dark: #7C3F2C;
+  --lavender-text: #5E2E1F;
+  --background: #FAF6F3;
+  --surface: #FFFFFF;
+  --surface-subtle: #F4EDE8;
+  --surface-hover: #EAE0D8;
+  --border-hairline: #E2D5CC;
+  --border-divider: #EEE5DE;
+  --border-input: #D1C0B4;
+  --text-primary: #241813;
+  --text-secondary: #6E594F;
+  --income-color: #2E7D5B;
+  --income-bg: #EBF5F0;
+  --expense-color: #C2410C;
+  --expense-bg: #FFF7ED;
+  --expense-border: #FED7AA;
+  --expense-text-dark: #9A3412;
+  --savings-color: #B45309;
+  --savings-bg: #FEF7EC;
+  --warning-color: #D97706;
+}
+
+/* 8B. Cobre & Óxido Oscuro */
+[data-theme="dark-copper"] {
+  color-scheme: dark;
+  --pink-primary: #B45309;
+  --pink-light: #2E1A0E;
+  --pink-soft: #FB923C;
+  --pink-dark: #92400E;
+  --rose-gold: #F59E0B;
+  --lavender-soft: #261A15;
+  --lavender-accent: #EA580C;
+  --lavender-dark: #C2410C;
+  --lavender-text: #FED7AA;
+  --background: #080605;
+  --surface: #17110E;
+  --surface-subtle: #211814;
+  --surface-hover: #2C211B;
+  --border-hairline: #3B2B23;
+  --border-divider: #291E18;
+  --border-input: #4D392E;
+  --text-primary: #FAF5F2;
+  --text-secondary: #B8A59C;
+  --income-color: #34D399;
+  --income-bg: #0A2E22;
+  --expense-color: #FB7185;
+  --expense-bg: #31101C;
+  --expense-border: #631D35;
+  --expense-text-dark: #FECDD3;
+  --savings-color: #FB923C;
+  --savings-bg: #2D1A0E;
+  --warning-color: #FBBF24;
+}
+
+/* 9A. Fiordo Nórdico Claro */
+[data-theme="nordic"] {
+  color-scheme: light;
+  --pink-primary: #335C75;
+  --pink-light: #E2EDF3;
+  --pink-soft: #A5C4D4;
+  --pink-dark: #264659;
+  --rose-gold: #4A7C9B;
+  --lavender-soft: #E9EFF4;
+  --lavender-accent: #475569;
+  --lavender-dark: #334155;
+  --lavender-text: #1E293B;
+  --background: #F4F7F9;
+  --surface: #FFFFFF;
+  --surface-subtle: #EBF0F4;
+  --surface-hover: #E0E7ED;
+  --border-hairline: #D4DEE6;
+  --border-divider: #E5ECF2;
+  --border-input: #C0CED9;
+  --text-primary: #142029;
+  --text-secondary: #516370;
+  --income-color: #2A7B62;
+  --income-bg: #EAF5F1;
+  --expense-color: #C23B4B;
+  --expense-bg: #FDF0F2;
+  --expense-border: #F5C7CD;
+  --expense-text-dark: #8C2330;
+  --savings-color: #335C75;
+  --savings-bg: #EDF4F8;
+  --warning-color: #B4781F;
+}
+
+/* 9B. Fiordo Nórdico Oscuro */
+[data-theme="dark-nordic"] {
+  color-scheme: dark;
+  --pink-primary: #2B6282;
+  --pink-light: #13222E;
+  --pink-soft: #7DD3FC;
+  --pink-dark: #1F4B66;
+  --rose-gold: #93C5FD;
+  --lavender-soft: #17212B;
+  --lavender-accent: #64748B;
+  --lavender-dark: #475569;
+  --lavender-text: #CBD5E1;
+  --background: #06090C;
+  --surface: #10171E;
+  --surface-subtle: #17212B;
+  --surface-hover: #202E3B;
+  --border-hairline: #293A4A;
+  --border-divider: #1B2733;
+  --border-input: #364B5E;
+  --text-primary: #F1F6FA;
+  --text-secondary: #97AAB9;
+  --income-color: #34D399;
+  --income-bg: #0A2E22;
+  --expense-color: #FB7185;
+  --expense-bg: #31101C;
+  --expense-border: #631D35;
+  --expense-text-dark: #FECDD3;
+  --savings-color: #7DD3FC;
+  --savings-bg: #122636;
   --warning-color: #FBBF24;
 }
 

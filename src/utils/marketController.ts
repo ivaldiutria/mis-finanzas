@@ -128,10 +128,13 @@ export interface CloseMarketListInput {
   interbankFeeAmount?: number;
   paymentMode?: 'contado' | 'cashea';
   paidTodayAmount?: number; // Monto pagado hoy en caja (Inicial + Contado) en `moneda`
+  totalPagadoRealUsdOverride?: number; // Total exacto en USD cuando se captura en $ y se debita en Bs
+  paidTodayAmountUsdOverride?: number; // Monto pagado hoy exacto en USD cuando se captura en $ y se debita en Bs
   casheaInstallmentsCount?: number; // Cantidad de cuotas pendientes (ej. 1, 2, 3)
   casheaFrequency?: InstallmentFrequency; // 'biweekly' | 'monthly'
   casheaFirstDueDate?: string; // YYYY-MM-DD (fecha de la 1ra cuota)
-  casheaStoreOrPlatform?: string; // Ej: "Cashea"
+  casheaStoreOrPlatform?: string; // Ej: "Cashea · Cotidiana"
+  casheaCreditLineId?: string;
 }
 
 export interface DuplicateMarketListInput {
@@ -543,11 +546,16 @@ export function cerrarListaMercadoEnAppData(
       ? input.exchangeRate
       : null;
 
-  const totalRealUsd = roundTwoDecimals(
-    input.moneda === 'USD' || input.moneda === 'USDT'
-      ? totalReal
-      : calcularEquivalenteUsd(totalReal, 'VES', rate)
-  );
+  const totalRealUsd =
+    typeof input.totalPagadoRealUsdOverride === 'number' &&
+    Number.isFinite(input.totalPagadoRealUsdOverride) &&
+    input.totalPagadoRealUsdOverride > 0
+      ? roundTwoDecimals(input.totalPagadoRealUsdOverride)
+      : roundTwoDecimals(
+          input.moneda === 'USD' || input.moneda === 'USDT'
+            ? totalReal
+            : calcularEquivalenteUsd(totalReal, 'VES', rate)
+        );
 
   const nowIso = new Date().toISOString();
   const fechaCierre = input.fechaPago || list.fecha || obtenerFechaLocalIso();
@@ -557,11 +565,16 @@ export function cerrarListaMercadoEnAppData(
     const paidTodayNominal = roundTwoDecimals(
       Math.max(0, input.paidTodayAmount ?? 0)
     );
-    const paidTodayUsd = roundTwoDecimals(
-      input.moneda === 'USD' || input.moneda === 'USDT'
-        ? paidTodayNominal
-        : calcularEquivalenteUsd(paidTodayNominal, 'VES', rate)
-    );
+    const paidTodayUsd =
+      typeof input.paidTodayAmountUsdOverride === 'number' &&
+      Number.isFinite(input.paidTodayAmountUsdOverride) &&
+      input.paidTodayAmountUsdOverride >= 0
+        ? roundTwoDecimals(input.paidTodayAmountUsdOverride)
+        : roundTwoDecimals(
+            input.moneda === 'USD' || input.moneda === 'USDT'
+              ? paidTodayNominal
+              : calcularEquivalenteUsd(paidTodayNominal, 'VES', rate)
+          );
 
     if (paidTodayUsd >= totalRealUsd - 0.009) {
       throw new Error(
@@ -626,6 +639,7 @@ export function cerrarListaMercadoEnAppData(
     const { purchase, transactionsToCreate } = crearCompraACuotas({
       concept: `[Mercado] ${list.nombre}`,
       storeOrPlatform,
+      creditLineId: input.casheaCreditLineId?.trim() || undefined,
       categoryId: 'cat_exp_groceries',
       purchaseDate: fechaCierre,
       totalAmountUsd: totalRealUsd,

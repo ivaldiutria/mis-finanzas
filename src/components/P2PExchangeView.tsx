@@ -18,16 +18,19 @@ import {
   Search,
   Trash2,
   User,
+  UserPlus,
   Users,
   Wallet,
   X,
   Calculator,
   Sparkles,
   Edit3,
+  GitMerge,
 } from 'lucide-react';
 import {
   AppDataSchema,
   CurrencyCode,
+  P2PContact,
   P2PDirection,
   P2POperation,
   P2POperationStatus,
@@ -40,13 +43,16 @@ import {
   actualizarOperacionP2P,
   calcularResumenP2P,
   ContactP2PGroup,
+  crearContactoP2P,
   CreateP2POperationInput,
   crearOperacionP2P,
   eliminarOperacionP2P,
   liquidarOperacionP2P,
+  normalizarNombreContactoP2P,
   revertirOperacionP2P,
   SettleP2POperationInput,
 } from '../utils/p2pController';
+import { P2PContactsManagerModal } from './P2PContactsManagerModal';
 
 interface SettleP2PModalProps {
   isOpen: boolean;
@@ -982,6 +988,13 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
   autoOpenTrigger,
 }) => {
   const operations = appData.p2pOperations || [];
+  const managedContacts = useMemo<P2PContact[]>(
+    () =>
+      [...(appData.p2pContacts || [])].sort((a, b) =>
+        a.name.localeCompare(b.name, 'es')
+      ),
+    [appData.p2pContacts]
+  );
   const activeWallets = useMemo(
     () =>
       (appData.wallets || []).filter(
@@ -999,6 +1012,12 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
   const [editingOperationId, setEditingOperationId] = useState<string | null>(null);
   const [settledAtDate, setSettledAtDate] = useState<string>('');
 
+  // Modal de administración de contactos P2P
+  const [isContactsManagerOpen, setIsContactsManagerOpen] =
+    useState<boolean>(false);
+  const [contactsManagerDraftName, setContactsManagerDraftName] =
+    useState<string>('');
+
   // Operación seleccionada para liquidar
   const [settlingOperation, setSettlingOperation] = useState<P2POperation | null>(null);
 
@@ -1009,7 +1028,11 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
   >('buy_usd');
 
   // Estado del formulario de nueva/editar operación P2P
+  const [selectedContactId, setSelectedContactId] = useState<string>('');
   const [contactName, setContactName] = useState<string>('');
+  const [showQuickAddContact, setShowQuickAddContact] = useState<boolean>(false);
+  const [quickContactName, setQuickContactName] = useState<string>('');
+  const [quickContactAlias, setQuickContactAlias] = useState<string>('');
   const [operationType, setOperationType] = useState<P2POperationType>('currency_exchange');
   const [direction, setDirection] = useState<P2PDirection>('receivable');
   const [concept, setConcept] = useState<string>('');
@@ -1046,10 +1069,28 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
     [operations, editingOperationId]
   );
 
-  const handleOpenNewModal = () => {
+  const openContactsManager = (draftName = '') => {
+    setContactsManagerDraftName(draftName);
+    setIsContactsManagerOpen(true);
+  };
+
+  const handleOpenNewModal = (preselectedContact?: {
+    id?: string;
+    name: string;
+  }) => {
     setEditingOperationId(null);
     setSettledAtDate('');
-    setContactName('');
+    if (preselectedContact) {
+      setSelectedContactId(preselectedContact.id || '');
+      setContactName(preselectedContact.name || '');
+      setShowQuickAddContact(false);
+    } else {
+      setSelectedContactId('');
+      setContactName('');
+      setShowQuickAddContact(managedContacts.length === 0);
+    }
+    setQuickContactName('');
+    setQuickContactAlias('');
     setOperationType('currency_exchange');
     setDirection('receivable');
     setConcept('');
@@ -1067,7 +1108,21 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
 
   const handleOpenEditModal = (op: P2POperation) => {
     setEditingOperationId(op.id);
-    setContactName(op.contactName || '');
+    const opNorm = normalizarNombreContactoP2P(op.contactName || '');
+    const matchedManaged =
+      (op.contactId
+        ? managedContacts.find((c) => c.id === op.contactId)
+        : undefined) ||
+      managedContacts.find(
+        (c) =>
+          normalizarNombreContactoP2P(c.name) === opNorm ||
+          (c.alias && normalizarNombreContactoP2P(c.alias) === opNorm)
+      );
+    setSelectedContactId(matchedManaged?.id || '');
+    setContactName(matchedManaged ? matchedManaged.name : op.contactName || '');
+    setShowQuickAddContact(false);
+    setQuickContactName('');
+    setQuickContactAlias('');
     setOperationType(op.operationType || 'currency_exchange');
     setDirection(op.direction || 'receivable');
     setConcept(op.concept || '');
@@ -1107,15 +1162,89 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
     }
   }, [autoOpenTrigger]);
 
-  // Resumen general y agrupado por persona
-  const summary = useMemo(() => calcularResumenP2P(operations), [operations]);
+  // Resumen general y agrupado por persona (prioriza contactos administrados)
+  const summary = useMemo(
+    () => calcularResumenP2P(operations, managedContacts),
+    [operations, managedContacts]
+  );
 
-  // Contactos previos para autocompletar rápidamente
-  const existingContacts = useMemo(() => {
-    const set = new Set<string>();
-    operations.forEach((op) => set.add(op.contactName));
-    return Array.from(set);
-  }, [operations]);
+  // Cantidad de grupos históricos aún no vinculados a un contacto administrado
+  const unlinkedGroupsCount = useMemo(
+    () => summary.contactGroups.filter((g) => !g.isManagedContact).length,
+    [summary.contactGroups]
+  );
+
+  // Contactos administrados ordenados por frecuencia de uso para atajos rápidos
+  const frequentManagedContacts = useMemo(() => {
+    if (managedContacts.length === 0) return [];
+    const countById = new Map<string, number>();
+    for (const g of summary.contactGroups) {
+      if (g.contactId) {
+        countById.set(g.contactId, g.operations.length);
+      }
+    }
+    return [...managedContacts]
+      .sort((a, b) => (countById.get(b.id) || 0) - (countById.get(a.id) || 0))
+      .slice(0, 4);
+  }, [managedContacts, summary.contactGroups]);
+
+  const handleQuickCreateAndSelectContact = () => {
+    const cleanName = quickContactName.trim().replace(/\s+/g, ' ');
+    if (!cleanName) {
+      showToast('Escribe el nombre del nuevo contacto.', 'error');
+      return;
+    }
+
+    const normNew = normalizarNombreContactoP2P(cleanName);
+    const existing = managedContacts.find(
+      (c) =>
+        normalizarNombreContactoP2P(c.name) === normNew ||
+        (c.alias && normalizarNombreContactoP2P(c.alias) === normNew)
+    );
+    if (existing) {
+      setSelectedContactId(existing.id);
+      setContactName(existing.name);
+      setShowQuickAddContact(false);
+      setQuickContactName('');
+      setQuickContactAlias('');
+      showToast(
+        `El contacto "${existing.name}" ya existía y fue seleccionado.`,
+        'info'
+      );
+      return;
+    }
+
+    const createdRef = { contact: null as P2PContact | null, linkedCount: 0 };
+    setAppData((prev) => {
+      const res = crearContactoP2P(
+        prev,
+        {
+          name: cleanName,
+          alias: quickContactAlias,
+        },
+        true
+      );
+      createdRef.contact = res.contact;
+      createdRef.linkedCount = res.linkedCount;
+      return res.nextData;
+    });
+
+    if (createdRef.contact) {
+      setSelectedContactId(createdRef.contact.id);
+      setContactName(createdRef.contact.name);
+    } else {
+      setContactName(cleanName);
+    }
+    setShowQuickAddContact(false);
+    setQuickContactName('');
+    setQuickContactAlias('');
+    showToast(
+      createdRef.linkedCount > 0
+        ? `Contacto "${cleanName}" creado y vinculado a ${createdRef.linkedCount} operación(es) previa(s).`
+        : `Contacto "${cleanName}" creado y seleccionado.`,
+      'success'
+    );
+  };
 
   // Cálculos automáticos para el formulario
   const parsedDeliveredAmount =
@@ -1328,8 +1457,48 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
 
   const handleCreateOperation = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!contactName.trim()) {
-      showToast('Ingresa el nombre de la persona o contacto.', 'error');
+
+    let resolvedContactId: string | undefined = selectedContactId || undefined;
+    let resolvedContactName = contactName.trim();
+    let autoCreatedContact: P2PContact | null = null;
+
+    if (resolvedContactId) {
+      const found = managedContacts.find((c) => c.id === resolvedContactId);
+      if (found) {
+        resolvedContactName = found.name;
+      }
+    } else if (showQuickAddContact && quickContactName.trim()) {
+      const cleanNew = quickContactName.trim().replace(/\s+/g, ' ');
+      const normNew = normalizarNombreContactoP2P(cleanNew);
+      const existing = managedContacts.find(
+        (c) =>
+          normalizarNombreContactoP2P(c.name) === normNew ||
+          (c.alias && normalizarNombreContactoP2P(c.alias) === normNew)
+      );
+      if (existing) {
+        resolvedContactId = existing.id;
+        resolvedContactName = existing.name;
+      } else {
+        const nowIso = new Date().toISOString();
+        autoCreatedContact = {
+          id: `p2pc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: cleanNew.slice(0, 80),
+          alias:
+            quickContactAlias.trim().replace(/\s+/g, ' ').slice(0, 60) ||
+            undefined,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        resolvedContactId = autoCreatedContact.id;
+        resolvedContactName = autoCreatedContact.name;
+      }
+    }
+
+    if (!resolvedContactName) {
+      showToast(
+        'Selecciona un contacto de la lista o crea uno nuevo antes de guardar.',
+        'error'
+      );
       return;
     }
 
@@ -1389,7 +1558,8 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
     }
 
     const input: CreateP2POperationInput = {
-      contactName: contactName.trim(),
+      contactId: resolvedContactId,
+      contactName: resolvedContactName,
       operationType,
       direction,
       concept: concept.trim() || undefined,
@@ -1418,9 +1588,18 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
     };
 
     if (editingOperationId) {
-      setAppData((prev) =>
-        actualizarOperacionP2P(
-          prev,
+      setAppData((prev) => {
+        const withContact = autoCreatedContact
+          ? {
+              ...prev,
+              p2pContacts: [
+                ...(prev.p2pContacts || []),
+                autoCreatedContact,
+              ].sort((a, b) => a.name.localeCompare(b.name, 'es')),
+            }
+          : prev;
+        return actualizarOperacionP2P(
+          withContact,
           editingOperationId,
           {
             ...input,
@@ -1430,13 +1609,16 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
                 : null,
           },
           officialRate
-        )
-      );
+        );
+      });
       setEditingOperationId(null);
       setSettledAtDate('');
+      setShowQuickAddContact(false);
+      setQuickContactName('');
+      setQuickContactAlias('');
       setShowCreateModal(false);
       showToast(
-        `Operación P2P con ${contactName.trim()} actualizada correctamente.`,
+        `Operación P2P con ${resolvedContactName} actualizada correctamente.`,
         'success'
       );
       return;
@@ -1449,11 +1631,20 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
 
     setAppData((prev) => ({
       ...prev,
+      p2pContacts: autoCreatedContact
+        ? [...(prev.p2pContacts || []), autoCreatedContact].sort((a, b) =>
+            a.name.localeCompare(b.name, 'es')
+          )
+        : prev.p2pContacts,
       p2pOperations: [operation, ...(prev.p2pOperations || [])],
       transactions: [...transactionsToCreate, ...prev.transactions],
     }));
 
+    setSelectedContactId('');
     setContactName('');
+    setShowQuickAddContact(false);
+    setQuickContactName('');
+    setQuickContactAlias('');
     setConcept('');
     setAlreadyPaidExternally(direction === 'payable');
     setDeliveredAmountStr('');
@@ -1548,11 +1739,35 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
           if (typeFilter !== 'all' && op.operationType !== typeFilter)
             return false;
           if (searchQuery.trim()) {
-            const q = searchQuery.toLowerCase();
-            const matchContact = op.contactName.toLowerCase().includes(q);
-            const matchConcept = op.concept?.toLowerCase().includes(q) || false;
-            const matchNotes = op.notes?.toLowerCase().includes(q) || false;
-            if (!matchContact && !matchConcept && !matchNotes) return false;
+            const q = normalizarNombreContactoP2P(searchQuery);
+            const matchGroup = normalizarNombreContactoP2P(
+              group.contactName
+            ).includes(q);
+            const matchAlias = group.contactAlias
+              ? normalizarNombreContactoP2P(group.contactAlias).includes(q)
+              : false;
+            const matchGroupNotes = group.contactNotes
+              ? normalizarNombreContactoP2P(group.contactNotes).includes(q)
+              : false;
+            const matchContact = normalizarNombreContactoP2P(
+              op.contactName
+            ).includes(q);
+            const matchConcept = op.concept
+              ? normalizarNombreContactoP2P(op.concept).includes(q)
+              : false;
+            const matchNotes = op.notes
+              ? normalizarNombreContactoP2P(op.notes).includes(q)
+              : false;
+            if (
+              !matchGroup &&
+              !matchAlias &&
+              !matchGroupNotes &&
+              !matchContact &&
+              !matchConcept &&
+              !matchNotes
+            ) {
+              return false;
+            }
           }
           return true;
         });
@@ -1615,6 +1830,24 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
         <div className="flex flex-wrap items-center gap-2 self-start md:self-auto shrink-0">
           <button
             type="button"
+            onClick={() => openContactsManager()}
+            className="px-3.5 py-2.5 rounded-xl bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 transition-all shadow-xs"
+            title="Administrar contactos P2P y unificar nombres duplicados"
+          >
+            <Users className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            <span>Contactos ({managedContacts.length})</span>
+            {unlinkedGroupsCount > 0 && (
+              <span
+                className="px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-bold font-mono-tabular"
+                title={`${unlinkedGroupsCount} nombre(s) del historial sin vincular`}
+              >
+                {unlinkedGroupsCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => openCalculator('buy_usd')}
             className="px-3.5 py-2.5 rounded-xl bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 transition-all shadow-xs"
             title="Calcular compras o ventas de Dólares / USDT con Bolívares"
@@ -1625,7 +1858,7 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
 
           <button
             type="button"
-            onClick={handleOpenNewModal}
+            onClick={() => handleOpenNewModal()}
             className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition-all flex items-center gap-2 shadow-lg shadow-blue-900/30"
           >
             <Plus className="w-4 h-4" />
@@ -1839,7 +2072,7 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
           <div className="flex items-center justify-center pt-1">
             <button
               type="button"
-              onClick={handleOpenNewModal}
+              onClick={() => handleOpenNewModal()}
               className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-all shadow-md"
             >
               <Plus className="w-4 h-4" />
@@ -1852,20 +2085,25 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
           {filteredContactGroups.map((group) => {
             return (
               <div
-                key={group.contactName}
+                key={group.groupKey}
                 className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden shadow-xs"
               >
                 {/* Cabecera del Contacto con Subtotales */}
                 <div className="p-4 sm:p-5 bg-[var(--surface-subtle)] border-b border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     <div className="w-10 h-10 rounded-xl bg-blue-600/15 dark:bg-blue-600/20 text-blue-700 dark:text-blue-400 border border-blue-500/30 flex items-center justify-center font-bold text-sm shrink-0">
                       {group.contactName.slice(0, 2).toUpperCase()}
                     </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-base font-bold text-[var(--text-primary)]">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-bold text-[var(--text-primary)] truncate">
                           {group.contactName}
                         </h3>
+                        {group.contactAlias && (
+                          <span className="px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border-hairline)] text-[10px] font-semibold text-[var(--text-secondary)]">
+                            {group.contactAlias}
+                          </span>
+                        )}
                         {group.hasOverdue && (
                           <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-rose-500/15 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400 border border-rose-500/30">
                             Fecha vencida
@@ -1875,12 +2113,17 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
                       <p className="text-xs text-[var(--text-secondary)]">
                         {group.operations.length} movimiento(s) registrado(s) · Último:{' '}
                         <span className="font-semibold text-[var(--text-primary)]">{group.lastDate}</span>
+                        {group.contactNotes && (
+                          <span className="text-[var(--text-secondary)]">
+                            {' '}· {group.contactNotes}
+                          </span>
+                        )}
                       </p>
                     </div>
                   </div>
 
-                  {/* Resumen de deuda del contacto (Por cobrar y/o Por entregar) */}
-                  <div className="flex flex-wrap items-center gap-4 self-end sm:self-auto">
+                  {/* Resumen de deuda del contacto (Por cobrar y/o Por entregar) y acciones rápidas */}
+                  <div className="flex flex-wrap items-center gap-3 self-end sm:self-auto">
                     {group.totalInTransitUsd > 0 && (
                       <div className="text-right">
                         <span className="text-[11px] text-emerald-700 dark:text-emerald-400/90 block font-semibold">
@@ -1929,6 +2172,34 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
                           Al día / Liquidado
                         </div>
                       )}
+
+                    <div className="flex items-center gap-1.5 pl-1 border-l border-[var(--border-divider)]">
+                      {!group.isManagedContact && (
+                        <button
+                          type="button"
+                          onClick={() => openContactsManager(group.contactName)}
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border border-amber-500/30 text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                          title="Guardar en el directorio o unificar con otro contacto existente"
+                        >
+                          <GitMerge className="w-3.5 h-3.5" />
+                          <span>Guardar / Unificar</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleOpenNewModal({
+                            id: group.contactId,
+                            name: group.contactName,
+                          })
+                        }
+                        className="px-2.5 py-1.5 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border-hairline)] text-[11px] font-semibold text-blue-700 dark:text-blue-400 flex items-center gap-1 transition-colors"
+                        title={`Registrar nueva operación con ${group.contactName}`}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Nueva</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -2423,33 +2694,151 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
 
               {/* Contacto y Concepto */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                    Persona / Contacto *
-                  </label>
-                  <input
-                    type="text"
-                    value={contactName}
-                    onChange={(e) => setContactName(e.target.value)}
-                    placeholder="Ej: Carlos Gómez, Binance P2P, Mamá..."
-                    required
-                    className="w-full px-3.5 py-2 text-xs rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)]"
-                  />
-                  {existingContacts.length > 0 && !contactName && (
-                    <div className="flex flex-wrap gap-1 mt-1.5">
-                      <span className="text-[10px] text-[var(--text-secondary)]">
-                        Frecuentes:
-                      </span>
-                      {existingContacts.slice(0, 3).map((name) => (
-                        <button
-                          key={name}
-                          type="button"
-                          onClick={() => setContactName(name)}
-                          className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] text-blue-600 dark:text-blue-400 font-semibold hover:underline"
-                        >
-                          {name}
-                        </button>
-                      ))}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                      Persona / Contacto *
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setShowQuickAddContact((prev) => !prev)
+                        }
+                        className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-0.5"
+                      >
+                        <UserPlus className="w-3 h-3" />
+                        <span>
+                          {showQuickAddContact ? 'Cerrar' : '+ Nuevo'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openContactsManager()}
+                        className="text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      >
+                        Administrar
+                      </button>
+                    </div>
+                  </div>
+
+                  <select
+                    value={
+                      selectedContactId ||
+                      (!selectedContactId && contactName.trim()
+                        ? `__legacy__:${contactName.trim()}`
+                        : '')
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) {
+                        setSelectedContactId('');
+                        setContactName('');
+                        return;
+                      }
+                      if (val.startsWith('__legacy__:')) {
+                        setSelectedContactId('');
+                        setContactName(val.slice('__legacy__:'.length));
+                        return;
+                      }
+                      const found = managedContacts.find((c) => c.id === val);
+                      if (found) {
+                        setSelectedContactId(found.id);
+                        setContactName(found.name);
+                        setShowQuickAddContact(false);
+                      }
+                    }}
+                    className="w-full px-3 py-2 text-xs rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+                  >
+                    <option value="">
+                      {managedContacts.length > 0
+                        ? 'Selecciona un contacto guardado...'
+                        : 'Aún no tienes contactos — crea uno abajo'}
+                    </option>
+                    {!selectedContactId && contactName.trim() && (
+                      <option value={`__legacy__:${contactName.trim()}`}>
+                        Sin vincular (historial): {contactName.trim()}
+                      </option>
+                    )}
+                    {managedContacts.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                        {c.alias ? ` (${c.alias})` : ''}
+                      </option>
+                    ))}
+                  </select>
+
+                  {/* Atajos rápidos de contactos frecuentes */}
+                  {frequentManagedContacts.length > 0 &&
+                    !selectedContactId &&
+                    !showQuickAddContact && (
+                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                        <span className="text-[10px] text-[var(--text-secondary)]">
+                          Frecuentes:
+                        </span>
+                        {frequentManagedContacts.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedContactId(c.id);
+                              setContactName(c.name);
+                            }}
+                            className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-blue-600 dark:text-blue-400 font-semibold hover:border-blue-500/40"
+                          >
+                            {c.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                  {/* Creador rápido inline de contacto */}
+                  {showQuickAddContact && (
+                    <div className="p-2.5 rounded-xl bg-blue-500/10 border border-blue-500/30 space-y-2">
+                      <div className="text-[11px] font-semibold text-blue-800 dark:text-blue-300">
+                        Nuevo contacto para tu directorio P2P
+                      </div>
+                      <div className="grid grid-cols-1 gap-1.5">
+                        <input
+                          type="text"
+                          value={quickContactName}
+                          onChange={(e) => setQuickContactName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleQuickCreateAndSelectContact();
+                            }
+                          }}
+                          placeholder="Nombre oficial (Ej: Angely Sequera)"
+                          maxLength={80}
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+                        />
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={quickContactAlias}
+                            onChange={(e) =>
+                              setQuickContactAlias(e.target.value)
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleQuickCreateAndSelectContact();
+                              }
+                            }}
+                            placeholder="Apodo opcional (Ej: Angely)"
+                            maxLength={60}
+                            className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleQuickCreateAndSelectContact}
+                            className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold shrink-0 transition-colors"
+                          >
+                            Crear y usar
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -3301,6 +3690,23 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
         officialRate={officialRate}
         locale={locale}
         onConfirmSettle={handleConfirmSettle}
+      />
+
+      {/* Modal para Administrar Contactos P2P y Unificar Duplicados */}
+      <P2PContactsManagerModal
+        isOpen={isContactsManagerOpen}
+        onClose={() => {
+          setIsContactsManagerOpen(false);
+          setContactsManagerDraftName('');
+        }}
+        appData={appData}
+        setAppData={setAppData}
+        showToast={showToast}
+        setConfirmDialog={setConfirmDialog}
+        initialDraftName={contactsManagerDraftName}
+        onSelectContactForNewOp={(contact) =>
+          handleOpenNewModal({ id: contact.id, name: contact.name })
+        }
       />
     </div>
   );

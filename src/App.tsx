@@ -17,7 +17,6 @@ import {
   LayoutDashboard,
   Menu,
   Moon,
-  Palette,
   PiggyBank,
   Plus,
   RefreshCw,
@@ -47,9 +46,24 @@ import {
   Shield,
   Utensils,
   Compass,
+  Check,
+  ChevronDown,
+  Star,
+  ArrowUp,
+  ArrowDown,
+  Percent,
+  Cloud,
+  CloudOff,
+  Eye,
+  EyeOff,
+  Tag,
+  Sprout,
+  Droplets,
+  ListTodo,
 } from 'lucide-react';
 import {
   AppDataSchema,
+  BcvRateResponse,
   Category,
   CategoryType,
   CreditInstallment,
@@ -64,6 +78,7 @@ import {
   RateHistoryEntry,
   SavingsGoal,
   SavingsMovement,
+  TaskItem,
   ThemeMode,
   Transaction,
   TransactionStatus,
@@ -94,12 +109,12 @@ import {
   calcularEstadoDeuda,
   calcularEstadoPresupuestoPorCategoria,
   calcularProgresoMeta,
+  calcularPulsoDashboard,
   calcularResumenBilleteras,
   calcularResumenFinanciero,
   calcularResumenPrestamos,
   calcularSaldoProyectado,
   compararRegistrosConHoraRecientesPrimero,
-  compararTransaccionesPorFechaYHoraProceso,
   compararTransaccionesRecientesPrimero,
   esBilleteraEfectivo,
   esTransaccionCompletada,
@@ -117,26 +132,28 @@ import {
   fusionarRespaldos,
   generarArchivoRespaldoJson,
   guardarDatosLocalStorage,
+  guardarUltimaSincNubeMs,
+  guardarUltimoCambioLocalMs,
+  obtenerUltimaSincNubeMs,
+  obtenerUltimoCambioLocalMs,
   StorageService,
   validarYNormalizarRespaldo,
 } from './utils/storage';
 import {
-  descargarPlantillaExcelTasas,
-  descargarPlantillaJsonTasas,
-  fusionarTasasHistoricasEnHistorial,
-  HistoricalRatesImportResult,
+  formatearFechaDisplayDesdeIso,
+  normalizarFechaHistorica,
+  obtenerFechaHoraVenezuela,
+  obtenerProximoDiaHabilVenezuela,
+  obtenerTasaExactaEnHistorial,
   obtenerTasaPorFecha,
-  parsearExcelTasasHistoricas,
-  parsearJsonTasasHistoricas,
   registrarTasaDelDiaEnHistorial,
+  sumarDiasIso,
 } from './utils/historicalRatesImporter';
-import { downloadProjectGuidePdf } from './utils/projectGuidePdf';
 import {
   BudgetComparisonChart,
   CategoryDonutChart,
   IncomeVsExpenseBarChart,
   MonthlyBalanceLineChart,
-  SavingsProgressChart,
 } from './components/ChartsView';
 import {
   TransactionModal,
@@ -145,6 +162,7 @@ import {
 import { GoalModal, SavingsModal } from './components/SavingsAndGoalsModals';
 import { WishlistModal } from './components/WishlistModal';
 import { WishlistView } from './components/WishlistView';
+import { StatisticsModuleView } from './components/StatisticsView';
 import { UsdToVesHelper } from './components/UsdToVesHelper';
 import { CoupleFinanceView } from './components/CoupleFinanceView';
 import { ImportSharedExpensesModal } from './components/ImportSharedExpensesModal';
@@ -180,11 +198,15 @@ import {
   MarketListView,
 } from './components/MarketListView';
 import { QuickPaymentFeeCalculator } from './components/QuickPaymentFeeCalculator';
+import { TransferNetCalculatorTool } from './components/TransferNetCalculatorTool';
+import { HistoricalRateCalendarTool } from './components/HistoricalRateCalendarTool';
 import {
   PushNotificationBellButton,
   PushNotificationModal,
-  PushNotificationSettingsPanel,
 } from './components/PushNotificationCenter';
+import { SettingsView } from './components/SettingsView';
+import { TransactionsModuleView } from './components/MovementsView';
+import { THEME_OPTIONS } from './data/themes';
 import {
   getPushEnvironmentStatus,
   loadPushNotificationConfig,
@@ -192,7 +214,7 @@ import {
   scanPushReminders,
   syncAndDispatchDueReminders,
 } from './services/pushNotifications';
-import { WalletTransferSection } from './components/WalletTransferSection';
+import { WalletsModuleView } from './components/WalletsModuleView';
 import { MonthlyReportPdfView } from './components/MonthlyReportPdfView';
 import { AssetVaultView } from './components/AssetVaultView';
 import { RomanceBudgetView } from './components/RomanceBudgetView';
@@ -202,255 +224,127 @@ import {
   TrophyRoomModal,
 } from './components/TrophyRoomModal';
 import { WeeklyMenuPlannerView } from './components/WeeklyMenuPlannerView';
+import { PlantsCareView } from './components/PlantsCareView';
+import {
+  formatPlantShortDate,
+  registerPlantWatering,
+  sortPlantsByUrgency,
+} from './utils/plantsHelper';
+import { TasksView } from './components/TasksView';
+import {
+  formatShortSpanishDate,
+  getDaysDiffFromToday,
+  getTasksDueTodayOrOverdue,
+  toggleCompleteTask,
+} from './utils/tasksHelper';
 import { GuidedTourOverlay } from './components/GuidedTourOverlay';
 import { UpcomingPaymentsView } from './components/UpcomingPaymentsView';
+import {
+  auth,
+  onAuthStateChanged,
+  signInWithGooglePopup,
+  signOutFirebase,
+  testFirestoreConnection,
+  User,
+} from './firebase';
+import {
+  CloudVaultSnapshot,
+  buildVaultSlices,
+  ensureUserProfile,
+  fetchCloudVaultSnapshot,
+  hasSubstantialLocalData,
+  subscribeCloudVault,
+  syncSlicesToFirestore,
+} from './services/cloudSync';
+import {
+  CloudAccountModal,
+  CloudSyncConflictInfo,
+  CloudSyncConflictModal,
+} from './components/CloudSyncModals';
+import { usePrivacyMode } from './contexts/PrivacyContext';
+import { PriceTrackerTool } from './components/PriceTrackerTool';
+import {
+  editarObservacionPrecioEnAppData,
+  PriceObservation,
+  renombrarProductoEnAppData,
+} from './utils/priceTracker';
 
-export const THEME_OPTIONS: {
-  id: ThemeMode;
-  pairedId: ThemeMode;
-  mode: 'light' | 'dark';
-  collection?: string;
-  label: string;
-  shortLabel: string;
-  description: string;
-  swatchBg: string;
-  swatchAccent: string;
-  swatchSecondary: string;
-}[] = [
-  // =========================================================================
-  // COLECCIÓN ESPECIALIZADA SECTOR FINANCIERO — MODO CLARO (4 NUEVAS PAREJAS)
-  // =========================================================================
-  {
-    id: 'neobank',
-    pairedId: 'dark-neobank',
-    mode: 'light',
-    collection: 'Neo-Bank / Futurista',
-    label: 'Claro Neo-Bank (Cobalto & Cian Ártico)',
-    shortLabel: 'Claro Neo-Bank',
-    description: 'Blanco polar tecnológico con azul eléctrico institucional y cian cuántico.',
-    swatchBg: '#F4F7FB',
-    swatchAccent: '#0052FF',
-    swatchSecondary: '#0891B2',
-  },
-  {
-    id: 'wealth',
-    pairedId: 'dark-wealth',
-    mode: 'light',
-    collection: 'Wealth Management / Lujo',
-    label: 'Claro Banca Privada (Marfil & Borgoña Imperial)',
-    shortLabel: 'Claro Banca Privada',
-    description: 'Pergamino suizo cálido con borgoña reserva, bronce mate y alto contraste.',
-    swatchBg: '#FAF6F0',
-    swatchAccent: '#7F1D3A',
-    swatchSecondary: '#9A6E27',
-  },
-  {
-    id: 'eco',
-    pairedId: 'dark-eco',
-    mode: 'light',
-    collection: 'Eco-Finance / Sostenibilidad',
-    label: 'Claro Eco-Finance (Hueso & Salvia Nórdica)',
-    shortLabel: 'Claro Eco-Finance',
-    description: 'Blanco hueso orgánico con verde salvia profundo y arcilla terracota suave.',
-    swatchBg: '#F6F5F0',
-    swatchAccent: '#2D6A4F',
-    swatchSecondary: '#9C6644',
-  },
-  {
-    id: 'corporate',
-    pairedId: 'dark-corporate',
-    mode: 'light',
-    collection: 'Minimalista Corporativo',
-    label: 'Claro Corporativo (Alabastro & Bermellón Suizo)',
-    shortLabel: 'Claro Corporativo',
-    description: 'Gris alabastro neutro de precisión con acento bermellón suizo y tinta negra.',
-    swatchBg: '#F7F7F8',
-    swatchAccent: '#D92D20',
-    swatchSecondary: '#18181B',
-  },
-  // Combinaciones Claras Clásicas
-  {
-    id: 'rose',
-    pairedId: 'dark-rose',
-    mode: 'light',
-    label: 'Claro con Rosa (Blush & Rosé)',
-    shortLabel: 'Claro Rosa',
-    description: 'Fondo marfil cálido con rosa empolvado, blush y lavanda suave.',
-    swatchBg: '#FDFBF9',
-    swatchAccent: '#C86D85',
-    swatchSecondary: '#8A79A6',
-  },
-  {
-    id: 'lavender',
-    pairedId: 'dark-purple',
-    mode: 'light',
-    label: 'Claro con Lavanda (Lila & Violeta)',
-    shortLabel: 'Claro Lavanda',
-    description: 'Fondo perla suave con acentos violeta imperial, lila y malva.',
-    swatchBg: '#FAF8FF',
-    swatchAccent: '#7C3AED',
-    swatchSecondary: '#C026D3',
-  },
-  {
-    id: 'peach',
-    pairedId: 'dark-gold',
-    mode: 'light',
-    label: 'Claro con Coral (Durazno & Ámbar)',
-    shortLabel: 'Claro Coral',
-    description: 'Fondo crema cálido con tonos coral rosado, durazno y terracota.',
-    swatchBg: '#FFFDFB',
-    swatchAccent: '#E06D53',
-    swatchSecondary: '#D97706',
-  },
-  {
-    id: 'emerald',
-    pairedId: 'dark-emerald',
-    mode: 'light',
-    label: 'Claro con Esmeralda (Menta & Jade)',
-    shortLabel: 'Claro Esmeralda',
-    description: 'Fondo fresco botánico con verde esmeralda, menta suave y cielo.',
-    swatchBg: '#F7FBF9',
-    swatchAccent: '#0D9488',
-    swatchSecondary: '#0284C7',
-  },
-  {
-    id: 'masculine',
-    pairedId: 'dark',
-    mode: 'light',
-    label: 'Claro con Azul (Ejecutivo Marino)',
-    shortLabel: 'Claro Azul',
-    description: 'Paleta sobria en blanco hielo con azul marino, acero e índigo.',
-    swatchBg: '#F4F6F9',
-    swatchAccent: '#1E40AF',
-    swatchSecondary: '#4338CA',
-  },
-  // =========================================================================
-  // COLECCIÓN ESPECIALIZADA SECTOR FINANCIERO — MODO OSCURO (4 NUEVAS PAREJAS)
-  // =========================================================================
-  {
-    id: 'dark-neobank',
-    pairedId: 'neobank',
-    mode: 'dark',
-    collection: 'Neo-Bank / Futurista',
-    label: 'Oscuro Neo-Bank (Abismo & Cian Eléctrico)',
-    shortLabel: 'Oscuro Neo-Bank',
-    description: 'Obsidiana espacial con tarjetas pizarra criogénica, cian eléctrico e índigo.',
-    swatchBg: '#04070D',
-    swatchAccent: '#06B6D4',
-    swatchSecondary: '#6366F1',
-  },
-  {
-    id: 'dark-wealth',
-    pairedId: 'wealth',
-    mode: 'dark',
-    collection: 'Wealth Management / Lujo',
-    label: 'Oscuro Patrimonio (Medianoche & Oro Mate)',
-    shortLabel: 'Oscuro Patrimonio',
-    description: 'Azul medianoche suizo con oro mate centurión, rubí burdeos y marfil seda.',
-    swatchBg: '#050811',
-    swatchAccent: '#D4AF37',
-    swatchSecondary: '#E15B76',
-  },
-  {
-    id: 'dark-eco',
-    pairedId: 'eco',
-    mode: 'dark',
-    collection: 'Eco-Finance / Sostenibilidad',
-    label: 'Oscuro Bio-Capital (Bosque Nocturno & Salvia)',
-    shortLabel: 'Oscuro Bio-Capital',
-    description: 'Turba nocturna botánica con verde salvia luminoso y ocre tierra cálido.',
-    swatchBg: '#050806',
-    swatchAccent: '#52B788',
-    swatchSecondary: '#DDA15E',
-  },
-  {
-    id: 'dark-corporate',
-    pairedId: 'corporate',
-    mode: 'dark',
-    collection: 'Minimalista Corporativo',
-    label: 'Oscuro Monolito (Obsidiana & Naranja Terminal)',
-    shortLabel: 'Oscuro Monolito',
-    description: 'Acero monocromático puro con naranja terminal institucional de alto contraste.',
-    swatchBg: '#050505',
-    swatchAccent: '#FF5500',
-    swatchSecondary: '#A1A1AA',
-  },
-  // Combinaciones Oscuras Clásicas (Base Negro Carbono + Ventanas en Grafito/Titanio)
-  {
-    id: 'dark-pro',
-    pairedId: 'rose',
-    mode: 'dark',
-    label: 'Oscuro Pro (Negro Carbono & Titanio)',
-    shortLabel: 'Oscuro Pro',
-    description: 'Fondo negro puro con tarjetas grafito, ventanas en titanio y acentos violeta/esmeralda.',
-    swatchBg: '#050507',
-    swatchAccent: '#7C5CFC',
-    swatchSecondary: '#10B981',
-  },
-  {
-    id: 'dark',
-    pairedId: 'masculine',
-    mode: 'dark',
-    label: 'Oscuro Grafito (Negro Mate & Acero)',
-    shortLabel: 'Oscuro Grafito',
-    description: 'Fondo negro carbón con superficies en antracita, ventanas titanio y acento índigo.',
-    swatchBg: '#060608',
-    swatchAccent: '#6366F1',
-    swatchSecondary: '#38BDF8',
-  },
-  {
-    id: 'dark-rose',
-    pairedId: 'rose',
-    mode: 'dark',
-    label: 'Oscuro con Rosa (Carbono & Rosé)',
-    shortLabel: 'Oscuro Rosa',
-    description: 'Fondo negro carbono con detalles rosa, rose gold y lavanda.',
-    swatchBg: '#060607',
-    swatchAccent: '#E17A93',
-    swatchSecondary: '#A594C4',
-  },
-  {
-    id: 'dark-purple',
-    pairedId: 'lavender',
-    mode: 'dark',
-    label: 'Oscuro con Morado (Carbono & Amatista)',
-    shortLabel: 'Oscuro Morado',
-    description: 'Fondo negro carbono con acentos púrpura vibrante y magenta.',
-    swatchBg: '#060607',
-    swatchAccent: '#A855F7',
-    swatchSecondary: '#EC4899',
-  },
-  {
-    id: 'dark-emerald',
-    pairedId: 'emerald',
-    mode: 'dark',
-    label: 'Oscuro con Esmeralda (Carbono & Jade)',
-    shortLabel: 'Oscuro Esmeralda',
-    description: 'Fondo negro carbono con acentos verde esmeralda y turquesa.',
-    swatchBg: '#050606',
-    swatchAccent: '#10B981',
-    swatchSecondary: '#14B8A6',
-  },
-  {
-    id: 'dark-gold',
-    pairedId: 'peach',
-    mode: 'dark',
-    label: 'Oscuro con Dorado (Ónix & Ámbar)',
-    shortLabel: 'Oscuro Dorado',
-    description: 'Fondo negro ónix de lujo con acentos dorado champán y ámbar.',
-    swatchBg: '#060605',
-    swatchAccent: '#E5A93B',
-    swatchSecondary: '#EA580C',
-  },
-];
+export { THEME_OPTIONS };
 
 export function App() {
+  const { isPrivacyMode, togglePrivacyMode, displayMonto } = usePrivacyMode();
   const [appData, setAppData] = useState<AppDataSchema>(() =>
     cargarDatosLocalStorage()
   );
   const [activeSection, setActiveSection] =
     useState<NavigationSection>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [favoriteSections, setFavoriteSections] = useState<NavigationSection[]>(
+    () => {
+      try {
+        const raw = localStorage.getItem('mis_finanzas_sidebar_favorites_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            return parsed as NavigationSection[];
+          }
+        }
+      } catch {
+        // ignore storage read error
+      }
+      return ['movements', 'wallets', 'installments'];
+    }
+  );
+  const [favoritesModalOpen, setFavoritesModalOpen] = useState(false);
+  const [favoritesSearch, setFavoritesSearch] = useState('');
+
+  const isInitialFavMountRef = useRef<boolean>(true);
+  const skipFavStampRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'mis_finanzas_sidebar_favorites_v1',
+        JSON.stringify(favoriteSections)
+      );
+    } catch {
+      // ignore storage write error
+    }
+    if (isInitialFavMountRef.current) {
+      isInitialFavMountRef.current = false;
+      return;
+    }
+    if (skipFavStampRef.current) {
+      skipFavStampRef.current = false;
+      return;
+    }
+    guardarUltimoCambioLocalMs(Date.now());
+  }, [favoriteSections]);
+
+  const toggleFavoriteSection = (sectionId: NavigationSection) => {
+    setFavoriteSections((prev) =>
+      prev.includes(sectionId)
+        ? prev.filter((id) => id !== sectionId)
+        : [...prev, sectionId]
+    );
+  };
+
+  const moveFavoriteSection = (
+    sectionId: NavigationSection,
+    direction: 'up' | 'down'
+  ) => {
+    setFavoriteSections((prev) => {
+      const idx = prev.indexOf(sectionId);
+      if (idx === -1) return prev;
+      const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, moved);
+      return next;
+    });
+  };
 
   const currentTheme: ThemeMode = appData.settings.themeMode || 'rose';
 
@@ -496,10 +390,552 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Guardar automáticamente en localStorage cada vez que cambia appData
+  const isInitialLocalMountRef = useRef<boolean>(true);
+  const skipLocalStampRef = useRef<boolean>(false);
+
+  // Guardar automáticamente en localStorage y registrar marca temporal solo ante cambios locales reales
   useEffect(() => {
     guardarDatosLocalStorage(appData);
+    if (isInitialLocalMountRef.current) {
+      isInitialLocalMountRef.current = false;
+      return;
+    }
+    if (skipLocalStampRef.current) {
+      skipLocalStampRef.current = false;
+      return;
+    }
+    guardarUltimoCambioLocalMs(Date.now());
   }, [appData]);
+
+  // =========================================================================
+  // SINCRONIZACIÓN EN LA NUBE (FIREBASE AUTH + FIRESTORE MULTIDISPOSITIVO)
+  // =========================================================================
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<
+    'idle' | 'syncing' | 'synced' | 'error'
+  >('idle');
+  const [cloudLastSyncedAt, setCloudLastSyncedAt] = useState<string | null>(
+    null
+  );
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const [cloudAuthBusy, setCloudAuthBusy] = useState<boolean>(false);
+  const [cloudAccountModalOpen, setCloudAccountModalOpen] =
+    useState<boolean>(false);
+  const [cloudConflictState, setCloudConflictState] = useState<{
+    snapshot: CloudVaultSnapshot;
+    info: CloudSyncConflictInfo;
+  } | null>(null);
+  const [cloudBootstrapped, setCloudBootstrapped] = useState<boolean>(false);
+
+  const cloudReadyToPushRef = useRef<boolean>(false);
+  const cloudSliceHashesRef = useRef<Map<string, string>>(new Map());
+  const cloudSliceKeysRef = useRef<Set<string>>(new Set());
+  const appDataRef = useRef<AppDataSchema>(appData);
+  const favoriteSectionsRef = useRef<NavigationSection[]>(favoriteSections);
+  const isApplyingRemoteRef = useRef<boolean>(false);
+  const cloudSyncTimerRef = useRef<number | null>(null);
+  const cloudUnsubscribeRef = useRef<(() => void) | null>(null);
+  const userInitiatedSignInRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    appDataRef.current = appData;
+  }, [appData]);
+
+  useEffect(() => {
+    favoriteSectionsRef.current = favoriteSections;
+  }, [favoriteSections]);
+
+  const formatSyncDateTime = (ms: number = Date.now()) =>
+    new Date(ms).toLocaleString('es-VE', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+  const attachCloudListener = (uid: string) => {
+    if (cloudUnsubscribeRef.current) {
+      cloudUnsubscribeRef.current();
+      cloudUnsubscribeRef.current = null;
+    }
+    cloudUnsubscribeRef.current = subscribeCloudVault(
+      uid,
+      (remoteSnap) => {
+        if (!cloudReadyToPushRef.current || remoteSnap.isEmpty) return;
+
+        // Verificar si realmente cambió algún slice respecto a nuestro último estado sincronizado
+        let hasDiff =
+          remoteSnap.sliceHashes.size !== cloudSliceHashesRef.current.size;
+        if (!hasDiff) {
+          for (const [k, h] of remoteSnap.sliceHashes.entries()) {
+            if (cloudSliceHashesRef.current.get(k) !== h) {
+              hasDiff = true;
+              break;
+            }
+          }
+        }
+        if (!hasDiff) return;
+
+        cloudSliceHashesRef.current = remoteSnap.sliceHashes;
+        cloudSliceKeysRef.current = remoteSnap.sliceKeys;
+
+        if (remoteSnap.appData) {
+          const remoteMs = remoteSnap.latestUpdatedAtMs || Date.now();
+          isApplyingRemoteRef.current = true;
+          skipLocalStampRef.current = true;
+          setAppData(remoteSnap.appData);
+          if (remoteSnap.favoriteSections) {
+            skipFavStampRef.current = true;
+            setFavoriteSections(remoteSnap.favoriteSections);
+          }
+          guardarUltimoCambioLocalMs(remoteMs);
+          guardarUltimaSincNubeMs(remoteMs);
+          setCloudSyncStatus('synced');
+          setCloudLastSyncedAt(formatSyncDateTime(remoteMs));
+        }
+      },
+      (err) => {
+        setCloudSyncStatus('error');
+        setCloudSyncError(
+          err instanceof Error
+            ? err.message
+            : 'Error de sincronización en tiempo real.'
+        );
+      }
+    );
+  };
+
+  useEffect(() => {
+    testFirestoreConnection();
+
+    const unsubAuth = onAuthStateChanged(auth, async (user) => {
+      if (cloudUnsubscribeRef.current) {
+        cloudUnsubscribeRef.current();
+        cloudUnsubscribeRef.current = null;
+      }
+      cloudReadyToPushRef.current = false;
+
+      if (!user) {
+        setCloudUser(null);
+        setCloudSyncStatus('idle');
+        setCloudLastSyncedAt(null);
+        setCloudSyncError(null);
+        setCloudConflictState(null);
+        setCloudBootstrapped(true);
+        cloudSliceHashesRef.current = new Map();
+        cloudSliceKeysRef.current = new Set();
+        return;
+      }
+
+      if (!user.emailVerified) {
+        setCloudSyncStatus('error');
+        setCloudSyncError(
+          'Tu cuenta de Google debe tener el correo verificado para sincronizar.'
+        );
+        setCloudBootstrapped(true);
+        await signOutFirebase();
+        return;
+      }
+
+      setCloudUser(user);
+      setCloudSyncStatus('syncing');
+      setCloudSyncError(null);
+      setCloudBootstrapped(false);
+
+      try {
+        await ensureUserProfile(user, appDataRef.current.schemaVersion);
+        const cloudSnap = await fetchCloudVaultSnapshot(user.uid);
+
+        if (cloudSnap.isEmpty) {
+          const uploadRes = await syncSlicesToFirestore(
+            user.uid,
+            appDataRef.current,
+            favoriteSectionsRef.current,
+            new Map(),
+            new Set()
+          );
+          const nowMs = Date.now();
+          cloudSliceHashesRef.current = uploadRes.nextHashes;
+          cloudSliceKeysRef.current = uploadRes.nextKeys;
+          guardarUltimaSincNubeMs(nowMs);
+          if (obtenerUltimoCambioLocalMs() === 0) {
+            guardarUltimoCambioLocalMs(nowMs);
+          }
+          cloudReadyToPushRef.current = true;
+          setCloudBootstrapped(true);
+          attachCloudListener(user.uid);
+          setCloudSyncStatus('synced');
+          setCloudLastSyncedAt(formatSyncDateTime(nowMs));
+          if (userInitiatedSignInRef.current) {
+            userInitiatedSignInRef.current = false;
+            showToast(
+              'Nube activada: tus datos locales se respaldaron en tu cuenta.',
+              'success'
+            );
+          }
+          return;
+        }
+
+        const cloudUpdatedAtMs = cloudSnap.latestUpdatedAtMs || 0;
+        const localUpdatedAtMs = obtenerUltimoCambioLocalMs();
+
+        // Comparar estado local actual vs nube (usando hashes canónicos e incluyendo versión normalizada)
+        const localSlices = buildVaultSlices(
+          appDataRef.current,
+          favoriteSectionsRef.current
+        );
+        let matchesCloud = localSlices.size === cloudSnap.sliceHashes.size;
+        if (matchesCloud) {
+          for (const [k, s] of localSlices.entries()) {
+            if (cloudSnap.sliceHashes.get(k) !== s.hash) {
+              matchesCloud = false;
+              break;
+            }
+          }
+        }
+        if (!matchesCloud && cloudSnap.appData) {
+          const normalizedCloudSlices = buildVaultSlices(
+            cloudSnap.appData,
+            cloudSnap.favoriteSections ?? favoriteSectionsRef.current
+          );
+          let matchesNormalizedCloud =
+            localSlices.size === normalizedCloudSlices.size;
+          if (matchesNormalizedCloud) {
+            for (const [k, s] of localSlices.entries()) {
+              if (normalizedCloudSlices.get(k)?.hash !== s.hash) {
+                matchesNormalizedCloud = false;
+                break;
+              }
+            }
+          }
+          if (matchesNormalizedCloud) {
+            matchesCloud = true;
+          }
+        }
+
+        if (matchesCloud) {
+          const syncRefMs = cloudUpdatedAtMs || localUpdatedAtMs || Date.now();
+          cloudSliceHashesRef.current = cloudSnap.sliceHashes;
+          cloudSliceKeysRef.current = cloudSnap.sliceKeys;
+          guardarUltimaSincNubeMs(syncRefMs);
+          if (localUpdatedAtMs === 0) {
+            guardarUltimoCambioLocalMs(syncRefMs);
+          }
+          cloudReadyToPushRef.current = true;
+          setCloudBootstrapped(true);
+          attachCloudListener(user.uid);
+          setCloudSyncStatus('synced');
+          setCloudLastSyncedAt(formatSyncDateTime(syncRefMs));
+          userInitiatedSignInRef.current = false;
+          return;
+        }
+
+        const localHasRealData = hasSubstantialLocalData(appDataRef.current);
+        const isFirstManualSignInOnUnstampedDevice =
+          userInitiatedSignInRef.current &&
+          localUpdatedAtMs === 0 &&
+          localHasRealData &&
+          cloudUpdatedAtMs > 0;
+
+        // Si los datos locales tienen una fecha y hora más reciente que la nube, subirlos automáticamente
+        if (localUpdatedAtMs > cloudUpdatedAtMs) {
+          const uploadRes = await syncSlicesToFirestore(
+            user.uid,
+            appDataRef.current,
+            favoriteSectionsRef.current,
+            cloudSnap.sliceHashes,
+            cloudSnap.sliceKeys
+          );
+          const syncedMs = Date.now();
+          cloudSliceHashesRef.current = uploadRes.nextHashes;
+          cloudSliceKeysRef.current = uploadRes.nextKeys;
+          guardarUltimaSincNubeMs(syncedMs);
+          guardarUltimoCambioLocalMs(syncedMs);
+          cloudReadyToPushRef.current = true;
+          setCloudBootstrapped(true);
+          attachCloudListener(user.uid);
+          setCloudSyncStatus('synced');
+          setCloudLastSyncedAt(formatSyncDateTime(syncedMs));
+          userInitiatedSignInRef.current = false;
+          showToast(
+            `Cambios locales más recientes subidos automáticamente a la nube (${formatSyncDateTime(localUpdatedAtMs)}).`,
+            'success'
+          );
+          return;
+        }
+
+        // Si no es un primer inicio manual con datos locales sin fecha, usar la nube automáticamente cuando sea más reciente o igual
+        if (
+          cloudSnap.appData &&
+          !isFirstManualSignInOnUnstampedDevice &&
+          (!localHasRealData || cloudUpdatedAtMs >= localUpdatedAtMs)
+        ) {
+          const resolvedCloudMs = cloudUpdatedAtMs || Date.now();
+          isApplyingRemoteRef.current = true;
+          skipLocalStampRef.current = true;
+          cloudSliceHashesRef.current = cloudSnap.sliceHashes;
+          cloudSliceKeysRef.current = cloudSnap.sliceKeys;
+          setAppData(cloudSnap.appData);
+          if (cloudSnap.favoriteSections) {
+            skipFavStampRef.current = true;
+            setFavoriteSections(cloudSnap.favoriteSections);
+          }
+          guardarUltimoCambioLocalMs(resolvedCloudMs);
+          guardarUltimaSincNubeMs(resolvedCloudMs);
+          cloudReadyToPushRef.current = true;
+          setCloudBootstrapped(true);
+          attachCloudListener(user.uid);
+          setCloudSyncStatus('synced');
+          setCloudLastSyncedAt(formatSyncDateTime(resolvedCloudMs));
+          const wasManualSignIn = userInitiatedSignInRef.current;
+          userInitiatedSignInRef.current = false;
+          showToast(
+            !localHasRealData
+              ? 'Datos descargados automáticamente desde tu nube.'
+              : `Sincronizado automáticamente con tu respaldo más reciente en la nube (${formatSyncDateTime(resolvedCloudMs)}).`,
+            wasManualSignIn ? 'success' : 'info'
+          );
+          return;
+        }
+
+        // Únicamente preguntar en un primer inicio de sesión manual sobre un navegador con datos locales sin fecha previa
+        userInitiatedSignInRef.current = false;
+        setCloudSyncStatus('idle');
+        setCloudBootstrapped(true);
+        setCloudConflictState({
+          snapshot: cloudSnap,
+          info: {
+            cloudTxnCount: cloudSnap.appData?.transactions.length || 0,
+            cloudWalletCount: cloudSnap.appData?.wallets.length || 0,
+            localTxnCount: appDataRef.current.transactions.length,
+            localWalletCount: appDataRef.current.wallets.length,
+            cloudUpdatedAtMs,
+            localUpdatedAtMs: localUpdatedAtMs || obtenerUltimaSincNubeMs(),
+          },
+        });
+      } catch (err) {
+        setCloudBootstrapped(true);
+        setCloudSyncStatus('error');
+        setCloudSyncError(
+          err instanceof Error
+            ? err.message
+            : 'No se pudo conectar con Firestore.'
+        );
+      }
+    });
+
+    return () => {
+      unsubAuth();
+      if (cloudUnsubscribeRef.current) {
+        cloudUnsubscribeRef.current();
+        cloudUnsubscribeRef.current = null;
+      }
+      if (cloudSyncTimerRef.current !== null) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Auto-sincronización incremental con debounce cuando cambian appData o favoritos
+  useEffect(() => {
+    if (!cloudUser || !cloudReadyToPushRef.current) return;
+    if (isApplyingRemoteRef.current) {
+      isApplyingRemoteRef.current = false;
+      return;
+    }
+
+    if (cloudSyncTimerRef.current !== null) {
+      window.clearTimeout(cloudSyncTimerRef.current);
+    }
+
+    cloudSyncTimerRef.current = window.setTimeout(async () => {
+      if (!cloudUser || !cloudReadyToPushRef.current) return;
+      try {
+        setCloudSyncStatus('syncing');
+        const res = await syncSlicesToFirestore(
+          cloudUser.uid,
+          appDataRef.current,
+          favoriteSectionsRef.current,
+          cloudSliceHashesRef.current,
+          cloudSliceKeysRef.current
+        );
+        cloudSliceHashesRef.current = res.nextHashes;
+        cloudSliceKeysRef.current = res.nextKeys;
+        setCloudSyncStatus('synced');
+        setCloudSyncError(null);
+        if (res.writtenCount > 0 || res.deletedCount > 0) {
+          const nowMs = Date.now();
+          guardarUltimaSincNubeMs(nowMs);
+          setCloudLastSyncedAt(formatSyncDateTime(nowMs));
+        }
+      } catch (err) {
+        setCloudSyncStatus('error');
+        setCloudSyncError(
+          err instanceof Error
+            ? err.message
+            : 'Error al guardar cambios en la nube.'
+        );
+      }
+    }, 700);
+  }, [appData, favoriteSections, cloudUser]);
+
+  const handleCloudSignIn = async () => {
+    setCloudAuthBusy(true);
+    setCloudSyncError(null);
+    userInitiatedSignInRef.current = true;
+    try {
+      await signInWithGooglePopup();
+      setCloudAccountModalOpen(false);
+    } catch (err) {
+      userInitiatedSignInRef.current = false;
+      const msg =
+        err instanceof Error ? err.message : 'No se pudo iniciar sesión.';
+      setCloudSyncError(msg);
+      showToast('No se pudo completar el inicio de sesión con Google.', 'error');
+    } finally {
+      setCloudAuthBusy(false);
+    }
+  };
+
+  const handleCloudSignOut = async () => {
+    setCloudAuthBusy(true);
+    try {
+      cloudReadyToPushRef.current = false;
+      await signOutFirebase();
+      setCloudAccountModalOpen(false);
+      showToast(
+        'Sesión cerrada. Tus datos siguen guardados localmente en este navegador.',
+        'info'
+      );
+    } finally {
+      setCloudAuthBusy(false);
+    }
+  };
+
+  const handleForceCloudSyncNow = async () => {
+    if (!cloudUser || !cloudReadyToPushRef.current) return;
+    setCloudSyncStatus('syncing');
+    setCloudSyncError(null);
+    try {
+      const res = await syncSlicesToFirestore(
+        cloudUser.uid,
+        appDataRef.current,
+        favoriteSectionsRef.current,
+        cloudSliceHashesRef.current,
+        cloudSliceKeysRef.current
+      );
+      const nowMs = Date.now();
+      cloudSliceHashesRef.current = res.nextHashes;
+      cloudSliceKeysRef.current = res.nextKeys;
+      guardarUltimaSincNubeMs(nowMs);
+      setCloudSyncStatus('synced');
+      setCloudLastSyncedAt(formatSyncDateTime(nowMs));
+      showToast('Sincronización con la nube completada.', 'success');
+    } catch (err) {
+      setCloudSyncStatus('error');
+      setCloudSyncError(
+        err instanceof Error ? err.message : 'Error al sincronizar.'
+      );
+    }
+  };
+
+  const handleResolveCloudConflict = async (
+    choice: 'cloud' | 'local' | 'merge'
+  ) => {
+    if (!cloudUser || !cloudConflictState) return;
+    const { snapshot } = cloudConflictState;
+    setCloudAuthBusy(true);
+    setCloudSyncStatus('syncing');
+    setCloudSyncError(null);
+
+    try {
+      if (choice === 'cloud' && snapshot.appData) {
+        const cloudMs = snapshot.latestUpdatedAtMs || Date.now();
+        isApplyingRemoteRef.current = true;
+        skipLocalStampRef.current = true;
+        cloudSliceHashesRef.current = snapshot.sliceHashes;
+        cloudSliceKeysRef.current = snapshot.sliceKeys;
+        setAppData(snapshot.appData);
+        if (snapshot.favoriteSections) {
+          skipFavStampRef.current = true;
+          setFavoriteSections(snapshot.favoriteSections);
+        }
+        guardarUltimoCambioLocalMs(cloudMs);
+        guardarUltimaSincNubeMs(cloudMs);
+        cloudReadyToPushRef.current = true;
+        attachCloudListener(cloudUser.uid);
+        setCloudConflictState(null);
+        setCloudSyncStatus('synced');
+        setCloudLastSyncedAt(formatSyncDateTime(cloudMs));
+        showToast('Se cargaron los datos de tu nube.', 'success');
+      } else if (choice === 'local') {
+        const res = await syncSlicesToFirestore(
+          cloudUser.uid,
+          appDataRef.current,
+          favoriteSectionsRef.current,
+          new Map(),
+          snapshot.sliceKeys
+        );
+        const nowMs = Date.now();
+        cloudSliceHashesRef.current = res.nextHashes;
+        cloudSliceKeysRef.current = res.nextKeys;
+        guardarUltimaSincNubeMs(nowMs);
+        guardarUltimoCambioLocalMs(nowMs);
+        cloudReadyToPushRef.current = true;
+        attachCloudListener(cloudUser.uid);
+        setCloudConflictState(null);
+        setCloudSyncStatus('synced');
+        setCloudLastSyncedAt(formatSyncDateTime(nowMs));
+        showToast('Se subieron tus datos locales a la nube.', 'success');
+      } else if (choice === 'merge' && snapshot.appData) {
+        const mergedData = fusionarRespaldos(
+          snapshot.appData,
+          appDataRef.current
+        );
+        const mergedFavs = Array.from(
+          new Set([
+            ...(snapshot.favoriteSections || []),
+            ...favoriteSectionsRef.current,
+          ])
+        );
+        isApplyingRemoteRef.current = true;
+        skipLocalStampRef.current = true;
+        setAppData(mergedData);
+        skipFavStampRef.current = true;
+        setFavoriteSections(mergedFavs);
+
+        const res = await syncSlicesToFirestore(
+          cloudUser.uid,
+          mergedData,
+          mergedFavs,
+          snapshot.sliceHashes,
+          snapshot.sliceKeys
+        );
+        const nowMs = Date.now();
+        cloudSliceHashesRef.current = res.nextHashes;
+        cloudSliceKeysRef.current = res.nextKeys;
+        guardarUltimaSincNubeMs(nowMs);
+        guardarUltimoCambioLocalMs(nowMs);
+        cloudReadyToPushRef.current = true;
+        attachCloudListener(cloudUser.uid);
+        setCloudConflictState(null);
+        setCloudSyncStatus('synced');
+        setCloudLastSyncedAt(formatSyncDateTime(nowMs));
+        showToast(
+          'Datos locales y de la nube fusionados correctamente.',
+          'success'
+        );
+      }
+    } catch (err) {
+      setCloudSyncStatus('error');
+      setCloudSyncError(
+        err instanceof Error ? err.message : 'Error resolviendo sincronización.'
+      );
+    } finally {
+      setCloudAuthBusy(false);
+    }
+  };
 
   // Modales de Movimientos, Ahorros y Metas
   const [txnModalOpen, setTxnModalOpen] = useState(false);
@@ -582,12 +1018,14 @@ export function App() {
   useEffect(() => {
     getPushEnvironmentStatus().then((st) => setPushPermission(st.permission));
 
-    // Soporte de navegación por parámetro ?section=app_credits o ?section=subscriptions al abrir desde Push
+    // Soporte de navegación por parámetro ?section=app_credits, subscriptions, plants o tasks al abrir desde Push
     const params = new URLSearchParams(window.location.search);
     const requestedSection = params.get('section');
     if (
       requestedSection === 'app_credits' ||
-      requestedSection === 'subscriptions'
+      requestedSection === 'subscriptions' ||
+      requestedSection === 'plants' ||
+      requestedSection === 'tasks'
     ) {
       setActiveSection(requestedSection);
     }
@@ -628,9 +1066,9 @@ export function App() {
     };
   }, []);
 
-  // Sincronizar vencimientos de Créditos de Apps y Suscripciones con el Service Worker y disparar avisos del día
+  // Sincronizar vencimientos y recordatorios (incluyendo riego de matas) con el Service Worker y disparar avisos en hora
   useEffect(() => {
-    const timer = setTimeout(() => {
+    const runSync = () => {
       syncAndDispatchDueReminders(appData, { config: pushConfig }).then(
         (res) => {
           if (
@@ -644,9 +1082,20 @@ export function App() {
           }
         }
       );
-    }, 1200);
-    return () => clearTimeout(timer);
-  }, [appData.appCredits, appData.subscriptions, pushConfig]);
+    };
+    const timer = setTimeout(runSync, 1200);
+    const intervalId = setInterval(runSync, 60 * 1000);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(intervalId);
+    };
+  }, [
+    appData.appCredits,
+    appData.subscriptions,
+    appData.plants,
+    appData.tasks,
+    pushConfig,
+  ]);
 
   // Modal de pago directo de cuota desde el Dashboard
   const [dashboardPayingInstallment, setDashboardPayingInstallment] = useState<{
@@ -679,7 +1128,7 @@ export function App() {
   );
   const [filterType, setFilterType] = useState<'all' | TransactionType>('all');
   const [filterStatus, setFilterStatus] = useState<'all' | TransactionStatus>('all');
-  const [filterWallet, setFilterWallet] = useState<string>('all');
+  const [filterWallets, setFilterWallets] = useState<string[]>([]);
   const [filterExpenseKind, setFilterExpenseKind] = useState<
     'all' | 'fixed' | 'variable' | 'recurring'
   >('all');
@@ -688,6 +1137,188 @@ export function App() {
   >('date_desc');
   const [dateRangeStart, setDateRangeStart] = useState<string>('');
   const [dateRangeEnd, setDateRangeEnd] = useState<string>('');
+
+  // Modal de decisión cuando el BCV actualiza la tasa en la tarde (>= 17:00 VET) o con fecha valor futura
+  const [bcvRatePrompt, setBcvRatePrompt] = useState<{
+    resultado: BcvRateResponse;
+    todayIso: string;
+    todayRateExisting: number | null;
+    targetNextDate: string;
+    tomorrowIso: string;
+    nextBusinessDayIso: string;
+    caracasTimeStr: string;
+    fetchedAtIso: string;
+  } | null>(null);
+
+  // Promover automáticamente la tasa programada cuando llega la fecha destino (ej. al abrir al día siguiente)
+  useEffect(() => {
+    const pendingRate = appData.settings.pendingOfficialRate;
+    const pendingDate = appData.settings.pendingOfficialRateDate;
+    if (!pendingRate || pendingRate <= 0 || !pendingDate) return;
+    // Esperar a que termine la verificación inicial de autenticación/nube para no pisar marcas temporales locales antes de sincronizar
+    if (!cloudBootstrapped) return;
+
+    const todayCaracasIso = obtenerFechaHoraVenezuela().isoDate;
+    if (todayCaracasIso >= pendingDate) {
+      setAppData((prev) => {
+        if (
+          !prev.settings.pendingOfficialRate ||
+          !prev.settings.pendingOfficialRateDate ||
+          todayCaracasIso < prev.settings.pendingOfficialRateDate
+        ) {
+          return prev;
+        }
+        const promotedRate = prev.settings.pendingOfficialRate;
+        const promotedDateIso = prev.settings.pendingOfficialRateDate;
+        const updatedHistory = registrarTasaDelDiaEnHistorial(
+          prev.rateHistory || [],
+          promotedDateIso,
+          promotedRate,
+          'bcv',
+          prev.settings.lastOfficialRateTime || '08:00:00',
+          false
+        );
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            lastOfficialRate: promotedRate,
+            lastOfficialRateDate: formatearFechaDisplayDesdeIso(promotedDateIso),
+            pendingOfficialRate: null,
+            pendingOfficialRateDate: null,
+          },
+          rateHistory: updatedHistory,
+        };
+      });
+    }
+  }, [
+    appData.settings.pendingOfficialRate,
+    appData.settings.pendingOfficialRateDate,
+    cloudBootstrapped,
+  ]);
+
+  const applyBcvRateImmediately = (
+    resultado: BcvRateResponse,
+    todayCaracasIso: string,
+    nowIso: string,
+    manualTrigger: boolean
+  ) => {
+    const apiFechaIso = normalizarFechaHistorica(resultado.fecha);
+    setAppData((prev) => {
+      let updatedHistory = registrarTasaDelDiaEnHistorial(
+        prev.rateHistory || [],
+        todayCaracasIso,
+        resultado.tasa,
+        'bcv',
+        resultado.hora || '12:00:00',
+        true
+      );
+      if (apiFechaIso && apiFechaIso !== todayCaracasIso) {
+        updatedHistory = registrarTasaDelDiaEnHistorial(
+          updatedHistory,
+          apiFechaIso,
+          resultado.tasa,
+          'bcv',
+          resultado.hora || '12:00:00',
+          true
+        );
+      }
+
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          lastOfficialRate: resultado.tasa,
+          lastOfficialRateDate:
+            resultado.fecha || formatearFechaDisplayDesdeIso(todayCaracasIso),
+          lastOfficialRateTime: resultado.hora,
+          lastOfficialRateUpdatedAt: resultado.fechaActualizacion,
+          lastSuccessfulFetchAt: nowIso,
+          pendingOfficialRate: null,
+          pendingOfficialRateDate: null,
+        },
+        rateHistory: updatedHistory,
+      };
+    });
+
+    setRateStatusMsg('Tasa oficial actualizada desde BCV');
+    if (manualTrigger) {
+      showToast(
+        `Tasa oficial BCV actualizada: 1 USD = ${formatearTasa(resultado.tasa, appData.settings.numberFormatLocale)} Bs`,
+        'success'
+      );
+    }
+  };
+
+  const handleConfirmBcvNextDay = () => {
+    if (!bcvRatePrompt) return;
+    const {
+      resultado,
+      todayIso,
+      todayRateExisting,
+      targetNextDate,
+      fetchedAtIso,
+    } = bcvRatePrompt;
+    const safeTargetDate = targetNextDate || sumarDiasIso(todayIso, 1);
+
+    setAppData((prev) => {
+      let updatedHistory = prev.rateHistory || [];
+      // Proteger y asegurar que la tasa vigente de hoy quede fijada en el historial del día de hoy
+      if (todayRateExisting && todayRateExisting > 0) {
+        updatedHistory = registrarTasaDelDiaEnHistorial(
+          updatedHistory,
+          todayIso,
+          todayRateExisting,
+          'bcv',
+          prev.settings.lastOfficialRateTime || '12:00:00',
+          false
+        );
+      }
+      // Guardar la nueva tasa vespertina del BCV para la fecha destino elegida (ej. mañana / próximo día hábil)
+      updatedHistory = registrarTasaDelDiaEnHistorial(
+        updatedHistory,
+        safeTargetDate,
+        resultado.tasa,
+        'bcv',
+        resultado.hora || '17:00:00',
+        true
+      );
+
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          lastOfficialRate:
+            todayRateExisting && todayRateExisting > 0
+              ? todayRateExisting
+              : prev.settings.lastOfficialRate,
+          lastOfficialRateDate:
+            prev.settings.lastOfficialRateDate ||
+            formatearFechaDisplayDesdeIso(todayIso),
+          lastSuccessfulFetchAt: fetchedAtIso,
+          pendingOfficialRate: resultado.tasa,
+          pendingOfficialRateDate: safeTargetDate,
+        },
+        rateHistory: updatedHistory,
+      };
+    });
+
+    setRateStatusMsg(
+      `Hoy vigente: ${formatearTasa(todayRateExisting || appData.settings.lastOfficialRate, appData.settings.numberFormatLocale)} Bs · Próxima (${formatearFechaDisplayDesdeIso(safeTargetDate)}): ${formatearTasa(resultado.tasa, appData.settings.numberFormatLocale)} Bs`
+    );
+    showToast(
+      `Guardada para el ${formatearFechaDisplayDesdeIso(safeTargetDate)} (${formatearTasa(resultado.tasa, appData.settings.numberFormatLocale)} Bs). Hoy se mantiene en ${formatearTasa(todayRateExisting || appData.settings.lastOfficialRate, appData.settings.numberFormatLocale)} Bs.`,
+      'success'
+    );
+    setBcvRatePrompt(null);
+  };
+
+  const handleConfirmBcvApplyToday = () => {
+    if (!bcvRatePrompt) return;
+    const { resultado, todayIso, fetchedAtIso } = bcvRatePrompt;
+    setBcvRatePrompt(null);
+    applyBcvRateImmediately(resultado, todayIso, fetchedAtIso, true);
+  };
 
   // Consulta manual de la tasa oficial BCV (únicamente al pulsar el botón «Actualizar tasa»)
   const actualizarTasaOficial = async (manualTrigger = true) => {
@@ -699,48 +1330,52 @@ export function App() {
     try {
       const resultado = await obtenerTasaBCV();
       const nowIso = new Date().toISOString();
+      const caracasNow = obtenerFechaHoraVenezuela();
+      const todayCaracasIso = caracasNow.isoDate || obtenerFechaLocalIso();
+      const apiFechaIso = normalizarFechaHistorica(resultado.fecha);
+      const isAfter5Pm = caracasNow.hour >= 17;
+      const apiPointsToFuture = Boolean(
+        apiFechaIso && apiFechaIso > todayCaracasIso
+      );
 
-      setAppData((prev) => {
-        const todayLocal = obtenerFechaLocalIso();
-        let updatedHistory = registrarTasaDelDiaEnHistorial(
-          prev.rateHistory || [],
-          resultado.fecha || todayLocal,
-          resultado.tasa,
-          'bcv',
-          resultado.hora || '12:00:00',
-          true
-        );
-        // También asegurar que quede registrada para la fecha local de hoy cuando se consulta en fin de semana o feriado
-        updatedHistory = registrarTasaDelDiaEnHistorial(
-          updatedHistory,
-          todayLocal,
-          resultado.tasa,
-          'bcv',
-          resultado.hora || '12:00:00',
-          true
-        );
+      const existingTodayEntry = obtenerTasaExactaEnHistorial(
+        todayCaracasIso,
+        appData.rateHistory
+      );
+      const prevActiveRate =
+        existingTodayEntry?.rate ??
+        (appData.settings.lastOfficialRate &&
+        appData.settings.lastOfficialRate > 0
+          ? appData.settings.lastOfficialRate
+          : null);
 
-        return {
-          ...prev,
-          settings: {
-            ...prev.settings,
-            lastOfficialRate: resultado.tasa,
-            lastOfficialRateDate: resultado.fecha,
-            lastOfficialRateTime: resultado.hora,
-            lastOfficialRateUpdatedAt: resultado.fechaActualizacion,
-            lastSuccessfulFetchAt: nowIso,
-          },
-          rateHistory: updatedHistory,
-        };
-      });
+      const rateChanged =
+        prevActiveRate !== null &&
+        Math.abs(resultado.tasa - prevActiveRate) >= 0.005;
 
-      setRateStatusMsg('Tasa oficial actualizada desde BCV');
-      if (manualTrigger) {
-        showToast(
-          `Tasa oficial BCV actualizada: 1 USD = ${formatearTasa(resultado.tasa, appData.settings.numberFormatLocale)} Bs`,
-          'success'
-        );
+      // Opción 2: Si ya hay tasa distinta para hoy y es >= 17:00 VET (o el BCV trae fecha futura), preguntar cómo aplicarla
+      if (manualTrigger && rateChanged && (isAfter5Pm || apiPointsToFuture)) {
+        const tomorrowIso = sumarDiasIso(todayCaracasIso, 1);
+        const nextBusinessDayIso =
+          obtenerProximoDiaHabilVenezuela(todayCaracasIso);
+        const defaultTarget =
+          apiPointsToFuture && apiFechaIso ? apiFechaIso : nextBusinessDayIso;
+
+        setRateStatusMsg('Nueva tasa BCV vespertina detectada · Esperando confirmación');
+        setBcvRatePrompt({
+          resultado,
+          todayIso: todayCaracasIso,
+          todayRateExisting: prevActiveRate,
+          targetNextDate: defaultTarget,
+          tomorrowIso,
+          nextBusinessDayIso,
+          caracasTimeStr: caracasNow.timeStr.slice(0, 5),
+          fetchedAtIso: nowIso,
+        });
+        return;
       }
+
+      applyBcvRateImmediately(resultado, todayCaracasIso, nowIso, manualTrigger);
     } catch (err: unknown) {
       const msg =
         err instanceof Error
@@ -943,14 +1578,21 @@ export function App() {
   const [tpReloadNotes, setTpReloadNotes] = useState<string>('');
 
   const openThirdPartyReloadModal = (wallet: WalletAccount) => {
+    const isPassThrough = Boolean(wallet.isPassThroughAccount);
     setThirdPartyReloadWallet(wallet);
     setTpReloadAmountStr('');
     const targetCurr: CurrencyCode = wallet.currency === 'VES' ? 'VES' : 'USD';
     setTpReloadCurrency(targetCurr);
 
-    // Pre-seleccionar billetera personal en Bs (priorizando Mercantil, luego cualquier banco VES activo)
+    // Pre-seleccionar billetera personal (priorizando Mercantil en Bs, luego cualquier cuenta personal activa)
     const personalCandidates = (appData.wallets || []).filter(
-      (w) => w.active && !w.isThirdPartyExpenseAccount && w.id !== wallet.id
+      (w) =>
+        w.active &&
+        !w.isThirdPartyExpenseAccount &&
+        !w.isPassThroughAccount &&
+        !w.isCreditCard &&
+        w.type !== 'credit_card' &&
+        w.id !== wallet.id
     );
     const mercantilVes = personalCandidates.find(
       (w) =>
@@ -964,7 +1606,14 @@ export function App() {
     const defaultSrc =
       mercantilVes || sameCurrWallet || personalCandidates[0] || null;
     setTpSourceWalletId(defaultSrc?.id || '');
-    setTpFundingMode(defaultSrc ? 'from_my_wallet' : 'external_direct');
+    // Para cuentas de terceros / dinero de paso (ej. amigos con Avila/Ubii), iniciar en "Depósito directo"
+    setTpFundingMode(
+      isPassThrough
+        ? 'external_direct'
+        : defaultSrc
+          ? 'from_my_wallet'
+          : 'external_direct'
+    );
     setTpFeeMode('none');
 
     const prefManual =
@@ -1022,16 +1671,15 @@ export function App() {
       effectiveConversionRate ||
       450;
     const parsedManualRate = Number(tpReloadCustomRateStr.replace(',', '.'));
+    const resolvedTpRate =
+      tpReloadRateSource === 'bcv' && officialRate && officialRate > 0
+        ? officialRate
+        : Number.isFinite(parsedManualRate) && parsedManualRate > 0
+          ? parsedManualRate
+          : fallbackRate;
     const chosenRate =
-      tpReloadCurrency === 'VES'
-        ? Number(
-            (tpReloadRateSource === 'bcv' && officialRate && officialRate > 0
-              ? officialRate
-              : Number.isFinite(parsedManualRate) && parsedManualRate > 0
-                ? parsedManualRate
-                : fallbackRate
-            ).toFixed(2)
-          )
+      resolvedTpRate && Number.isFinite(resolvedTpRate) && resolvedTpRate > 0
+        ? Number(resolvedTpRate.toFixed(2))
         : null;
 
     const amountUsd =
@@ -1117,20 +1765,26 @@ export function App() {
       }
     }
 
+    const isPassThroughTarget = Boolean(
+      thirdPartyReloadWallet.isPassThroughAccount
+    );
     const nowIsoMain = new Date().toISOString();
     const newTxn: Transaction = {
       id: txnId,
       date: dateVal,
       createdAt: nowIsoMain,
       processedAt: nowIsoMain,
-      type: 'expense',
+      // Para cuentas de terceros / dinero de paso en depósito directo (ej. Avila/Ubii), se registra como ingreso aislado
+      // con isPassThroughThirdParty: true para que NUNCA altere ingresos ni gastos personales.
+      type: isPassThroughTarget && !sourceWalletObj ? 'income' : 'expense',
       status: 'completed',
-      // Si se pasa desde mi cuenta (ej. Mercantil), walletId es Mercantil (para que me lo debite a mí)
-      // y thirdPartyTargetWalletId es la cuenta de Mamá (para que sume al acumulado de Mamá).
-      // Si es depósito directo (empresa/externo), walletId es directamente la cuenta de Mamá.
       walletId: sourceWalletObj ? sourceWalletObj.id : thirdPartyReloadWallet.id,
-      thirdPartyTargetWalletId: thirdPartyReloadWallet.id,
-      isThirdPartyAllowance: true,
+      thirdPartyTargetWalletId:
+        isPassThroughTarget && !sourceWalletObj
+          ? undefined
+          : thirdPartyReloadWallet.id,
+      isThirdPartyAllowance: isPassThroughTarget ? false : true,
+      isPassThroughThirdParty: isPassThroughTarget ? true : undefined,
       isInterbankTransfer: computedFee > 0,
       interbankFeeType:
         computedFee > 0 && tpFeeMode !== 'none' ? tpFeeMode : undefined,
@@ -1140,26 +1794,33 @@ export function App() {
         ? `${tpReloadNotes.trim()} (${beneficiaryLabel})`
         : sourceWalletObj
           ? `Pasado a ${beneficiaryLabel} desde ${sourceWalletObj.name}`
-          : `Depósito directo en cuenta de ${beneficiaryLabel}`,
-      categoryId: tpReloadCategoryId || 'cat_exp_other',
+          : isPassThroughTarget
+            ? `Depósito directo a ${beneficiaryLabel}`
+            : `Depósito directo en cuenta de ${beneficiaryLabel}`,
+      categoryId: isPassThroughTarget
+        ? 'cat_exp_other'
+        : tpReloadCategoryId || 'cat_exp_other',
       amount: Number(rawAmt.toFixed(2)),
       currency: tpReloadCurrency,
       exchangeRate: chosenRate,
       amountUsd,
-      exchangeRateSource:
-        tpReloadCurrency === 'VES' ? tpReloadRateSource : 'none',
+      exchangeRateSource: chosenRate != null ? tpReloadRateSource : 'none',
       paymentMethod: sourceWalletObj
         ? tpFeeMode === 'pago_movil'
           ? `Pago Móvil (${sourceWalletObj.name} → ${thirdPartyReloadWallet.name})`
           : `Transferencia (${sourceWalletObj.name} → ${thirdPartyReloadWallet.name})`
-        : `Depósito directo (${thirdPartyReloadWallet.name})`,
+        : isPassThroughTarget
+          ? `Depósito directo de terceros (${thirdPartyReloadWallet.name})`
+          : `Depósito directo (${thirdPartyReloadWallet.name})`,
       expenseType: 'variable',
       isRecurring: false,
       notes:
         tpReloadNotes.trim() ||
         (sourceWalletObj
           ? `Dinero pasado desde ${sourceWalletObj.name} a ${thirdPartyReloadWallet.name}`
-          : `Ingreso/depósito directo sin descontar de mis cuentas (${thirdPartyReloadWallet.name})`),
+          : isPassThroughTarget
+            ? `Depósito directo en cuenta de terceros sin afectar tus ingresos ni gastos (${thirdPartyReloadWallet.name})`
+            : `Ingreso/depósito directo sin descontar de mis cuentas (${thirdPartyReloadWallet.name})`),
     };
 
     setAppData((prev) => ({
@@ -1172,6 +1833,11 @@ export function App() {
     if (sourceWalletObj) {
       showToast(
         `Se debitaron -${formatearMonto(rawAmt + computedFee, tpReloadCurrency, locale)} de "${sourceWalletObj.name}" y se acreditaron +${formatearMonto(rawAmt, tpReloadCurrency, locale)} (≈ ${formatearMonto(amountUsd, 'USD', locale)}) en "${thirdPartyReloadWallet.name}".`,
+        'success'
+      );
+    } else if (isPassThroughTarget) {
+      showToast(
+        `Depósito directo registrado: +${formatearMonto(rawAmt, tpReloadCurrency, locale)} (≈ ${formatearMonto(amountUsd, 'USD', locale)}) en "${thirdPartyReloadWallet.name}" (aislado de tus ingresos y gastos).`,
         'success'
       );
     } else {
@@ -1243,13 +1909,15 @@ export function App() {
     setBonusLoadDate(today);
     setBonusLoadNotes(`Bono Empresa (${wallet.name})`);
 
-    // Pre-seleccionar banco destino normal (priorizando Mercantil en Bs, luego cualquier banco VES activo)
+    // Pre-seleccionar banco destino normal (del mismo tipo de moneda, priorizando Mercantil en Bs)
+    const srcIsVes = wallet.currency === 'VES';
     const candidateWallets = (appData.wallets || []).filter(
       (w) =>
         w.active &&
         w.id !== wallet.id &&
         !w.isThirdPartyExpenseAccount &&
-        !w.isBonusCard
+        !w.isBonusCard &&
+        (w.currency === 'VES') === srcIsVes
     );
     const mercantilWallet = candidateWallets.find(
       (w) =>
@@ -1503,11 +2171,89 @@ export function App() {
     }
   };
 
-  // Cálculos del Dashboard, Billeteras y serie de meses
+  // Cálculos del Dashboard, Pulso (Saldo Libre + Ritmo), Billeteras y serie de meses
   const resumenMes = useMemo(
     () => calcularResumenFinanciero(appData, selectedMonth),
     [appData, selectedMonth]
   );
+
+  const pulsoDashboard = useMemo(
+    () => calcularPulsoDashboard(appData, selectedMonth),
+    [appData, selectedMonth]
+  );
+
+  const plantsDueTodayList = useMemo(() => {
+    const allPlants = appData.plants || [];
+    if (allPlants.length === 0) return [];
+    return sortPlantsByUrgency(allPlants).filter((ev) => ev.isDueTodayOrOverdue);
+  }, [appData.plants]);
+
+  const handleQuickWaterFromDashboard = (plantId: string) => {
+    const today = obtenerFechaLocalIso();
+    let wateredName = '';
+    let nextDateStr = '';
+    setAppData((prev) => ({
+      ...prev,
+      plants: (prev.plants || []).map((p) => {
+        if (p.id !== plantId) return p;
+        const updated = registerPlantWatering(p, today);
+        wateredName = updated.name;
+        nextDateStr = formatPlantShortDate(updated.nextWateringDate);
+        return updated;
+      }),
+    }));
+    if (wateredName) {
+      showToast(
+        `Riego registrado en "${wateredName}". Próximo riego: ${nextDateStr}.`,
+        'success'
+      );
+    }
+  };
+
+  const tasksDueTodayList = useMemo(() => {
+    const allTasks = appData.tasks || [];
+    if (allTasks.length === 0) return [];
+    return getTasksDueTodayOrOverdue(allTasks);
+  }, [appData.tasks]);
+
+  const handleQuickCompleteTaskFromDashboard = (taskId: string) => {
+    const today = obtenerFechaLocalIso();
+    let targetTitle = '';
+    let rescheduledDate: string | null = null;
+    setAppData((prev) => ({
+      ...prev,
+      tasks: (prev.tasks || []).map((t) => {
+        if (t.id !== taskId) return t;
+        const res = toggleCompleteTask(t, today);
+        targetTitle = t.title;
+        if (res.wasRescheduled && res.nextDueDate) {
+          rescheduledDate = res.nextDueDate;
+        }
+        return res.updatedTask;
+      }),
+    }));
+    if (targetTitle) {
+      showToast(
+        rescheduledDate
+          ? `"${targetTitle}" completada y reprogramada para ${formatShortSpanishDate(rescheduledDate)}.`
+          : `Tarea "${targetTitle}" marcada como completada.`,
+        'success'
+      );
+    }
+  };
+
+  const handleRegisterTaskAsExpense = (task: TaskItem) => {
+    setEditingTxn(null);
+    setPresetTxnValues({
+      description: task.title,
+      notes: task.notes
+        ? `Registrado desde Tareas · ${task.notes}`
+        : 'Registrado desde Tareas del Hogar',
+      expenseType: 'variable',
+    });
+    setTxnModalInitialType('expense');
+    setTxnModalOpen(true);
+  };
 
   const resumenBilleteras = useMemo(
     () => calcularResumenBilleteras(appData, selectedMonth),
@@ -1603,7 +2349,7 @@ export function App() {
       }
 
       let nextRateHistory = prev.rateHistory || [];
-      if (txn.exchangeRate && txn.exchangeRate > 0 && txn.date) {
+      if (txn.currency === 'VES' && txn.exchangeRate && txn.exchangeRate > 0 && txn.date) {
         nextRateHistory = registrarTasaDelDiaEnHistorial(
           nextRateHistory,
           txn.date,
@@ -1632,6 +2378,15 @@ export function App() {
     } else if (feeTxn) {
       showToast(
         `Gasto registrado y comisión bancaria de ${formatearMonto(feeTxn.amount, feeTxn.currency, locale)} descontada en "Comisiones Bancarias".`,
+        'success'
+      );
+    } else if (txn.alreadyPaidExternally) {
+      showToast(
+        editingTxn
+          ? 'Registro anterior actualizado (sin modificar tus billeteras).'
+          : txn.type === 'income'
+            ? 'Ingreso anterior registrado (sin modificar el saldo de tus billeteras).'
+            : 'Pago anterior registrado (sin modificar el saldo de tus billeteras).',
         'success'
       );
     } else {
@@ -1936,6 +2691,9 @@ export function App() {
           wishlist: [...demo.wishlist, ...nonDemoWish],
           creditPurchases: prev.creditPurchases || [],
           p2pOperations: prev.p2pOperations || [],
+          p2pContacts: prev.p2pContacts || [],
+          plants: prev.plants || [],
+          tasks: prev.tasks || [],
         };
       });
       setConfirmDialog(null);
@@ -2068,6 +2826,16 @@ export function App() {
       id: 'weekly_menu',
       label: 'Planificador de Menú Semanal',
       icon: Utensils,
+    },
+    {
+      id: 'plants',
+      label: 'Mis Matas y Jardín',
+      icon: Sprout,
+    },
+    {
+      id: 'tasks',
+      label: 'Tareas y Pendientes',
+      icon: ListTodo,
     },
     {
       id: 'assets',
@@ -2285,11 +3053,17 @@ export function App() {
       hubs: [
         {
           hubId: 'hub_home',
-          label: 'Hogar, Mercado y Menú',
+          label: 'Hogar, Tareas y Matas',
           icon: Utensils,
-          defaultSection: 'market',
+          defaultSection: 'tasks',
           badge: 'Hogar',
           subSections: [
+            {
+              id: 'tasks',
+              label: 'Tareas y Pendientes',
+              shortLabel: 'Tareas',
+              icon: ListTodo,
+            },
             {
               id: 'market',
               label: 'Lista de Mercado Simple',
@@ -2301,6 +3075,12 @@ export function App() {
               label: 'Planificador de Menú Semanal',
               shortLabel: 'Menú Semanal',
               icon: Utensils,
+            },
+            {
+              id: 'plants',
+              label: 'Mis Matas y Jardín',
+              shortLabel: 'Mis Matas',
+              icon: Sprout,
             },
             {
               id: 'assets',
@@ -2376,6 +3156,21 @@ export function App() {
     },
   ];
 
+  const favoriteNavItems = useMemo(() => {
+    const byId = new Map(navItems.map((item) => [item.id, item]));
+    return favoriteSections
+      .map((id) => byId.get(id))
+      .filter(
+        (
+          item
+        ): item is {
+          id: NavigationSection;
+          label: string;
+          icon: React.ComponentType<{ className?: string }>;
+        } => Boolean(item)
+      );
+  }, [favoriteSections]);
+
   const activeHub = useMemo(() => {
     for (const group of sidebarHubGroups) {
       for (const hub of group.hubs) {
@@ -2426,6 +3221,76 @@ export function App() {
           id="tour-sidebar-nav"
           className="flex-1 px-3 py-3 space-y-4 overflow-y-auto"
         >
+          {/* Sección de Favoritos Personalizables */}
+          <div className="space-y-1 pb-3 border-b border-[var(--border-hairline)]">
+            <div className="px-3 py-1 flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                <Star className="w-3 h-3 text-amber-500 fill-amber-500 shrink-0" />
+                <span>Favoritos</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setFavoritesModalOpen(true)}
+                className="text-[10px] font-semibold text-[var(--pink-primary)] hover:underline whitespace-nowrap shrink-0"
+                title="Agregar, quitar o reordenar secciones favoritas"
+              >
+                + Editar
+              </button>
+            </div>
+
+            {favoriteNavItems.length === 0 ? (
+              <button
+                type="button"
+                onClick={() => setFavoritesModalOpen(true)}
+                className="w-full px-3 py-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface)]/60 hover:bg-[var(--surface)] border border-dashed border-[var(--border-hairline)] rounded-xl text-left flex items-center gap-2 transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5 text-[var(--pink-primary)] shrink-0" />
+                <span className="truncate">Agregar favoritos</span>
+              </button>
+            ) : (
+              <div className="space-y-0.5">
+                {favoriteNavItems.map((fav) => {
+                  const FavIcon = fav.icon;
+                  const isFavActive = activeSection === fav.id;
+                  return (
+                    <div
+                      key={`fav_${fav.id}`}
+                      className={`group flex items-center justify-between gap-1 rounded-xl transition-colors ${
+                        isFavActive
+                          ? 'bg-[var(--pink-primary)] text-white shadow-xs'
+                          : 'text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection(fav.id)}
+                        className="flex-1 min-w-0 flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-left"
+                      >
+                        <FavIcon className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{fav.label}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleFavoriteSection(fav.id);
+                        }}
+                        title={`Quitar "${fav.label}" de Favoritos`}
+                        className={`p-1.5 mr-1 rounded-lg transition-opacity shrink-0 ${
+                          isFavActive
+                            ? 'text-white/80 hover:text-white opacity-75 hover:opacity-100'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--expense-color)] opacity-0 group-hover:opacity-100 focus:opacity-100'
+                        }`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           {sidebarHubGroups.map((group) => (
             <div key={group.groupTitle} className="space-y-1">
               <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)] opacity-75">
@@ -2490,20 +3355,50 @@ export function App() {
                         {hub.subSections.map((sub) => {
                           const SubIcon = sub.icon;
                           const isSubActive = activeSection === sub.id;
+                          const isFav = favoriteSections.includes(sub.id);
                           return (
-                            <button
+                            <div
                               key={sub.id}
-                              type="button"
-                              onClick={() => setActiveSection(sub.id)}
-                              className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] transition-colors ${
+                              className={`group flex items-center justify-between gap-1 rounded-lg transition-colors ${
                                 isSubActive
-                                  ? 'font-bold text-[var(--pink-primary)] bg-[var(--pink-light)]/70'
-                                  : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]/60'
+                                  ? 'bg-[var(--pink-light)]/70'
+                                  : 'hover:bg-[var(--surface-hover)]/60'
                               }`}
                             >
-                              <SubIcon className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">{sub.shortLabel}</span>
-                            </button>
+                              <button
+                                type="button"
+                                onClick={() => setActiveSection(sub.id)}
+                                className={`flex-1 min-w-0 flex items-center gap-2 px-2.5 py-1.5 text-[11px] text-left ${
+                                  isSubActive
+                                    ? 'font-bold text-[var(--pink-primary)]'
+                                    : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                <SubIcon className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate">{sub.shortLabel}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleFavoriteSection(sub.id);
+                                }}
+                                title={
+                                  isFav
+                                    ? 'Quitar de Favoritos'
+                                    : 'Agregar a Favoritos'
+                                }
+                                className={`p-1 mr-1 rounded transition-opacity shrink-0 ${
+                                  isFav
+                                    ? 'text-amber-500 opacity-100'
+                                    : 'text-[var(--text-secondary)] hover:text-amber-500 opacity-0 group-hover:opacity-100 focus:opacity-100'
+                                }`}
+                              >
+                                <Star
+                                  className={`w-3 h-3 ${isFav ? 'fill-amber-500' : ''}`}
+                                />
+                              </button>
+                            </div>
                           );
                         })}
                       </div>
@@ -2576,6 +3471,13 @@ export function App() {
               ? `Fecha BCV: ${appData.settings.lastOfficialRateDate}`
               : 'Usa «Actualizar tasa» o tasa manual'}
           </div>
+          {appData.settings.pendingOfficialRate &&
+            appData.settings.pendingOfficialRateDate && (
+              <div className="text-[10px] font-mono-tabular px-2 py-1 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25">
+                Próx. ({formatearFechaDisplayDesdeIso(appData.settings.pendingOfficialRateDate)}):{' '}
+                <strong>{formatearTasa(appData.settings.pendingOfficialRate, locale)} Bs</strong>
+              </div>
+            )}
         </div>
 
         <div className="px-5 py-3 border-t border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]">
@@ -2585,16 +3487,16 @@ export function App() {
 
       {/* Contenedor Principal */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Bar Contract (3 Zonas: Marca/Título, Enlaces concisos, 1 CTA primario) */}
+        {/* Barra Superior Limpia */}
         <header
           id="tour-header-bar"
-          className="app-topbar no-print sticky top-0 z-30 flex items-center justify-between gap-8 px-4 sm:px-8 py-3.5 bg-[var(--surface)]/95 backdrop-blur-xs border-b border-[var(--border-hairline)]"
+          className="app-topbar no-print sticky top-0 z-30 flex items-center justify-between gap-4 px-4 sm:px-8 py-3.5 bg-[var(--surface)]/95 backdrop-blur-xs border-b border-[var(--border-hairline)]"
         >
-          <div className="flex items-center gap-3 min-w-0 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 rounded-xl text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
+              className="lg:hidden p-2 rounded-xl text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] shrink-0"
               aria-label="Abrir menú de navegación"
             >
               <Menu className="w-5 h-5" />
@@ -2603,166 +3505,142 @@ export function App() {
               {navItems.find((n) => n.id === activeSection)?.label ||
                 'Mis Finanzas'}
             </span>
+            <button
+              type="button"
+              onClick={() => toggleFavoriteSection(activeSection)}
+              title={
+                favoriteSections.includes(activeSection)
+                  ? 'Quitar esta sección de Favoritos'
+                  : 'Fijar esta sección en Favoritos del menú izquierdo'
+              }
+              className={`p-1.5 rounded-lg transition-colors shrink-0 ${
+                favoriteSections.includes(activeSection)
+                  ? 'text-amber-500 bg-amber-500/10'
+                  : 'text-[var(--text-secondary)] hover:text-amber-500 hover:bg-[var(--surface-subtle)]'
+              }`}
+              aria-label="Alternar favorito"
+            >
+              <Star
+                className={`w-4 h-4 ${
+                  favoriteSections.includes(activeSection)
+                    ? 'fill-amber-500'
+                    : ''
+                }`}
+              />
+            </button>
           </div>
 
-          {/* Enlaces rápidos en escritorio */}
-          <nav className="hidden xl:flex items-center gap-6 text-xs font-medium text-[var(--text-secondary)]">
-            <button
-              type="button"
-              onClick={() => setActiveSection('dashboard')}
-              className={`hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 ${
-                activeSection === 'dashboard'
-                  ? 'text-[var(--pink-primary)] font-semibold'
-                  : ''
-              }`}
-            >
-              Resumen
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSection('upcoming_payments')}
-              className={`hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg border ${
-                activeSection === 'upcoming_payments'
-                  ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)] font-bold'
-                  : 'bg-[var(--pink-light)]/60 text-[var(--pink-primary)] border-[var(--pink-primary)]/30 font-semibold'
-              }`}
-            >
-              <CalendarClock className="w-3.5 h-3.5" />
-              <span>Agenda de Pagos</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSection('couples')}
-              className={`hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 ${
-                activeSection === 'couples'
-                  ? 'text-[var(--lavender-accent)] font-bold'
-                  : 'text-[var(--lavender-text)] font-semibold'
-              }`}
-            >
-              <HeartHandshake className="w-3.5 h-3.5" />
-              <span>En Pareja</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSection('wallets')}
-              className={`hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 ${
-                activeSection === 'wallets'
-                  ? 'text-[var(--pink-primary)] font-semibold'
-                  : ''
-              }`}
-            >
-              Billeteras
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSection('movements')}
-              className={`hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 ${
-                activeSection === 'movements'
-                  ? 'text-[var(--pink-primary)] font-semibold'
-                  : ''
-              }`}
-            >
-              Movimientos
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSection('budgets')}
-              className={`hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 ${
-                activeSection === 'budgets'
-                  ? 'text-[var(--pink-primary)] font-semibold'
-                  : ''
-              }`}
-            >
-              Presupuesto
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSection('debts')}
-              className={`hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 ${
-                activeSection === 'debts'
-                  ? 'text-[var(--pink-primary)] font-semibold'
-                  : ''
-              }`}
-            >
-              Préstamos
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSection('wishlist')}
-              className={`hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 ${
-                activeSection === 'wishlist'
-                  ? 'text-[var(--pink-primary)] font-semibold'
-                  : ''
-              }`}
-            >
-              Deseos
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSection('savings')}
-              className={`hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 ${
-                activeSection === 'savings'
-                  ? 'text-[var(--pink-primary)] font-semibold'
-                  : ''
-              }`}
-            >
-              Ahorros
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSection('statistics')}
-              className={`hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 ${
-                activeSection === 'statistics'
-                  ? 'text-[var(--pink-primary)] font-semibold'
-                  : ''
-              }`}
-            >
-              Estadísticas
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSection('monthly_report')}
-              className={`hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 ${
-                activeSection === 'monthly_report'
-                  ? 'text-[var(--pink-primary)] font-semibold'
-                  : ''
-              }`}
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Reporte PDF</span>
-            </button>
-          </nav>
-
-          {/* Zona 3: Respaldo JSON discreto + Tema Oscuro Pro + Tutorial + Centro Push + 1 Acción Primaria */}
+          {/* Controles esenciales: Tasa del día + Descargar / Cargar JSON + Modo Oscuro + Notificaciones + Nuevo */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Botones pequeños y discretos solo con icono para Descargar / Cargar JSON */}
-            <div className="inline-flex items-center rounded-lg border border-transparent hover:border-[var(--border-hairline)] bg-transparent hover:bg-[var(--surface-subtle)]/70 p-0.5 transition-all opacity-65 hover:opacity-100">
-              <button
-                type="button"
-                onClick={handleExportJson}
-                title="Descargar respaldo JSON"
-                aria-label="Descargar respaldo JSON"
-                className="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)] transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => headerJsonInputRef.current?.click()}
-                title="Cargar respaldo JSON"
-                aria-label="Cargar respaldo JSON"
-                className="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)] transition-colors"
-              >
-                <Upload className="w-3.5 h-3.5" />
-              </button>
-              <input
-                ref={headerJsonInputRef}
-                type="file"
-                accept=".json,application/json"
-                onChange={handleQuickHeaderImportJson}
-                className="hidden"
-              />
-            </div>
+            <button
+              type="button"
+              onClick={() => setCalcModalOpen(true)}
+              title={
+                appData.settings.lastOfficialRateDate
+                  ? `Tasa del día (${appData.settings.lastOfficialRateDate}) · Clic para abrir calculadora`
+                  : 'Tasa del día · Clic para abrir calculadora'
+              }
+              className="px-2.5 py-1.5 rounded-xl text-xs font-mono-tabular text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+            >
+              <span className="hidden sm:inline font-sans text-[11px]">
+                Tasa:
+              </span>
+              <strong className="font-semibold text-[var(--text-primary)]">
+                {effectiveConversionRate
+                  ? `${formatearTasa(effectiveConversionRate, locale)} Bs`
+                  : 'Sin tasa'}
+              </strong>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCloudAccountModalOpen(true)}
+              title={
+                cloudUser
+                  ? `Nube conectada (${cloudUser.email || 'Google'}) · ${
+                      cloudSyncStatus === 'syncing'
+                        ? 'Sincronizando...'
+                        : cloudSyncStatus === 'error'
+                          ? 'Error de sincronización'
+                          : 'Al día'
+                    }`
+                  : 'Conectar sincronización en la nube (Google)'
+              }
+              aria-label="Sincronización en la nube"
+              className={`relative p-2 rounded-xl border border-transparent hover:border-[var(--border-hairline)] transition-colors ${
+                cloudUser
+                  ? cloudSyncStatus === 'error'
+                    ? 'text-[var(--expense-color)] hover:bg-[var(--surface-subtle)]'
+                    : 'text-[var(--income-color)] hover:bg-[var(--surface-subtle)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]'
+              }`}
+            >
+              {cloudUser ? (
+                <Cloud
+                  className={`w-4 h-4 ${cloudSyncStatus === 'syncing' ? 'animate-pulse' : ''}`}
+                />
+              ) : (
+                <CloudOff className="w-4 h-4" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportJson}
+              title="Descargar respaldo JSON"
+              aria-label="Descargar respaldo JSON"
+              className="p-2 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] border border-transparent hover:border-[var(--border-hairline)] transition-colors"
+            >
+              <Download className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => headerJsonInputRef.current?.click()}
+              title="Cargar respaldo JSON"
+              aria-label="Cargar respaldo JSON"
+              className="p-2 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] border border-transparent hover:border-[var(--border-hairline)] transition-colors"
+            >
+              <Upload className="w-4 h-4" />
+            </button>
+            <input
+              ref={headerJsonInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleQuickHeaderImportJson}
+              className="hidden"
+            />
+
+            <button
+              type="button"
+              onClick={() => {
+                togglePrivacyMode();
+                showToast(
+                  isPrivacyMode
+                    ? 'Modo privacidad desactivado: montos visibles.'
+                    : 'Modo privacidad activado: montos ocultos.',
+                  'info'
+                );
+              }}
+              title={
+                isPrivacyMode
+                  ? 'Mostrar montos y saldos'
+                  : 'Ocultar montos y saldos (Modo privacidad)'
+              }
+              aria-label={
+                isPrivacyMode ? 'Mostrar montos' : 'Ocultar montos'
+              }
+              className={`p-2 rounded-xl border transition-colors ${
+                isPrivacyMode
+                  ? 'bg-[var(--pink-light)] text-[var(--pink-primary)] border-[var(--pink-primary)]/40'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] border-transparent hover:border-[var(--border-hairline)]'
+              }`}
+            >
+              {isPrivacyMode ? (
+                <EyeOff className="w-4 h-4" />
+              ) : (
+                <Eye className="w-4 h-4" />
+              )}
+            </button>
 
             <button
               type="button"
@@ -2790,48 +3668,30 @@ export function App() {
               }}
               title={
                 currentTheme.startsWith('dark')
-                  ? 'Cambiar a su versión en Modo Claro'
-                  : 'Cambiar a su versión en Modo Oscuro'
+                  ? 'Cambiar a Modo Claro'
+                  : 'Cambiar a Modo Oscuro'
               }
               aria-label="Alternar Modo Claro / Oscuro"
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors inline-flex items-center gap-1.5 ${
-                currentTheme.startsWith('dark')
-                  ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border-[var(--border-input)] hover:bg-[var(--surface-hover)]'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] border-transparent hover:border-[var(--border-hairline)]'
-              }`}
+              className="p-2 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] border border-transparent hover:border-[var(--border-hairline)] transition-colors"
             >
               {currentTheme.startsWith('dark') ? (
-                <>
-                  <Sun className="w-3.5 h-3.5 text-amber-400" />
-                  <span className="hidden xl:inline">Modo Claro</span>
-                </>
+                <Sun className="w-4 h-4 text-amber-400" />
               ) : (
-                <>
-                  <Moon className="w-3.5 h-3.5" />
-                  <span className="hidden xl:inline">Modo Oscuro</span>
-                </>
+                <Moon className="w-4 h-4" />
               )}
             </button>
-            <button
-              id="tour-header-config-btn"
-              type="button"
-              onClick={handleStartGuidedTour}
-              title="Reproducir Tutorial Guiado"
-              aria-label="Reproducir Tutorial Guiado"
-              className="p-2 rounded-xl text-[var(--text-secondary)] hover:text-[var(--pink-primary)] hover:bg-[var(--surface-subtle)] border border-transparent hover:border-[var(--border-hairline)] transition-colors"
-            >
-              <Compass className="w-4 h-4" />
-            </button>
+
             <PushNotificationBellButton
               reminders={activePushReminders}
               config={pushConfig}
               permission={pushPermission}
               onClick={() => setPushCenterOpen(true)}
             />
+
             <button
               type="button"
               onClick={() => setQuickCreateModalOpen(true)}
-              className="px-4 py-2 text-xs font-semibold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] rounded-xl transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 shadow-xs"
+              className="ml-1 px-4 py-2 text-xs font-semibold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] rounded-xl transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
             >
               <Plus className="w-4 h-4" />
               <span>Nuevo</span>
@@ -2869,6 +3729,62 @@ export function App() {
                 </div>
 
                 <nav className="mt-4 space-y-3">
+                  {/* Favoritos en menú móvil */}
+                  <div className="space-y-1 pb-3 border-b border-[var(--border-hairline)]">
+                    <div className="px-3 py-1 flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                        <Star className="w-3 h-3 text-amber-500 fill-amber-500 shrink-0" />
+                        <span>Favoritos</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          setFavoritesModalOpen(true);
+                        }}
+                        className="text-[10px] font-semibold text-[var(--pink-primary)] hover:underline whitespace-nowrap"
+                      >
+                        + Editar
+                      </button>
+                    </div>
+                    {favoriteNavItems.length === 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          setFavoritesModalOpen(true);
+                        }}
+                        className="w-full px-3 py-2 text-[11px] text-[var(--text-secondary)] border border-dashed border-[var(--border-hairline)] rounded-xl text-left flex items-center gap-2"
+                      >
+                        <Plus className="w-3.5 h-3.5 text-[var(--pink-primary)] shrink-0" />
+                        <span>Agregar secciones favoritas</span>
+                      </button>
+                    ) : (
+                      favoriteNavItems.map((fav) => {
+                        const FavIcon = fav.icon;
+                        const isFavActive = activeSection === fav.id;
+                        return (
+                          <button
+                            key={`mob_fav_${fav.id}`}
+                            type="button"
+                            onClick={() => {
+                              setActiveSection(fav.id);
+                              setMobileMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium rounded-xl ${
+                              isFavActive
+                                ? 'bg-[var(--pink-primary)] text-white'
+                                : 'text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+                            }`}
+                          >
+                            <FavIcon className="w-4 h-4 shrink-0" />
+                            <span className="truncate">{fav.label}</span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+
                   {sidebarHubGroups.map((group) => (
                     <div key={`mob_${group.groupTitle}`} className="space-y-1">
                       <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)] opacity-75">
@@ -3192,7 +4108,7 @@ export function App() {
                     </div>
                     <div>
                       <div className="text-2xl sm:text-3xl font-bold font-mono-tabular text-[var(--text-primary)]">
-                        {formatearMonto(
+                        {displayMonto(
                           resumenMes.dineroDisponibleEstimadoUsd,
                           'USD',
                           locale
@@ -3201,7 +4117,7 @@ export function App() {
                       {effectiveConversionRate && (
                         <div className="text-xs font-mono-tabular text-[var(--text-secondary)] mt-0.5">
                           ≈{' '}
-                          {formatearMonto(
+                          {displayMonto(
                             resumenMes.dineroDisponibleEstimadoUsd *
                               effectiveConversionRate,
                             'VES',
@@ -3226,7 +4142,7 @@ export function App() {
                           En Dólares ($):
                         </span>
                         <span className="text-base font-bold text-[var(--text-primary)]">
-                          {formatearMonto(
+                          {displayMonto(
                             resumenMes.balanceSoloDolaresUsd,
                             'USD',
                             locale
@@ -3239,7 +4155,7 @@ export function App() {
                         </span>
                         <div className="text-right">
                           <span className="text-base font-bold text-[var(--pink-primary)]">
-                            {formatearMonto(
+                            {displayMonto(
                               resumenMes.balanceSoloBolivaresVes,
                               'VES',
                               locale
@@ -3247,7 +4163,7 @@ export function App() {
                           </span>
                           <span className="text-[11px] text-[var(--text-secondary)] block">
                             ≈{' '}
-                            {formatearMonto(
+                            {displayMonto(
                               effectiveConversionRate &&
                                 effectiveConversionRate > 0
                                 ? resumenMes.balanceSoloBolivaresVes /
@@ -3272,17 +4188,17 @@ export function App() {
                     </div>
                     <div>
                       <div className="text-2xl sm:text-3xl font-bold font-mono-tabular text-[var(--income-color)]">
-                        +{formatearMonto(resumenMes.ingresosMesUsd, 'USD', locale)}
+                        +{displayMonto(resumenMes.ingresosMesUsd, 'USD', locale)}
                       </div>
                       <div className="text-xs font-mono-tabular text-[var(--text-secondary)] mt-0.5 flex items-center justify-between">
                         <span>
                           {effectiveConversionRate
-                            ? `≈ ${formatearMonto(resumenMes.ingresosMesUsd * effectiveConversionRate, 'VES', locale)}`
+                            ? `≈ ${displayMonto(resumenMes.ingresosMesUsd * effectiveConversionRate, 'VES', locale)}`
                             : ''}
                         </span>
                         {resumenMes.ingresosPendientesMesUsd > 0 && (
                           <span className="text-[var(--lavender-accent)]">
-                            Pend: +{formatearMonto(resumenMes.ingresosPendientesMesUsd, 'USD', locale)}
+                            Pend: +{displayMonto(resumenMes.ingresosPendientesMesUsd, 'USD', locale)}
                           </span>
                         )}
                       </div>
@@ -3299,7 +4215,7 @@ export function App() {
                     </div>
                     <div>
                       <div className="text-2xl sm:text-3xl font-bold font-mono-tabular text-[var(--expense-color)]">
-                        -{formatearMonto(resumenMes.gastosMesUsd, 'USD', locale)}
+                        -{displayMonto(resumenMes.gastosMesUsd, 'USD', locale)}
                       </div>
                       <div className="text-xs font-mono-tabular text-[var(--text-secondary)] mt-0.5 flex items-center justify-between">
                         <span>
@@ -3312,7 +4228,7 @@ export function App() {
                             }
                           >
                             {resumenMes.balanceNetoMensualUsd >= 0 ? '+' : ''}
-                            {formatearMonto(
+                            {displayMonto(
                               resumenMes.balanceNetoMensualUsd,
                               'USD',
                               locale
@@ -3321,7 +4237,7 @@ export function App() {
                         </span>
                         {resumenMes.gastosPendientesMesUsd > 0 && (
                           <span className="text-[var(--warning-color)]">
-                            Pend: -{formatearMonto(resumenMes.gastosPendientesMesUsd, 'USD', locale)}
+                            Pend: -{displayMonto(resumenMes.gastosPendientesMesUsd, 'USD', locale)}
                           </span>
                         )}
                       </div>
@@ -3348,11 +4264,11 @@ export function App() {
                   <span className="text-[11px] font-mono-tabular text-[var(--text-secondary)] hidden sm:inline">
                     Proyectado total:{' '}
                     <strong className="text-[var(--lavender-accent)]">
-                      {formatearMonto(resumenMes.saldoProyectadoUsd, 'USD', locale)}
+                      {displayMonto(resumenMes.saldoProyectadoUsd, 'USD', locale)}
                     </strong>{' '}
                     · Ahorros:{' '}
                     <strong className="text-[var(--rose-gold)]">
-                      {formatearMonto(resumenMes.totalAhorradoUsd, 'USD', locale)}
+                      {displayMonto(resumenMes.totalAhorradoUsd, 'USD', locale)}
                     </strong>
                   </span>
                 </div>
@@ -3370,7 +4286,7 @@ export function App() {
                           🏦 En Cuentas / Digital:
                         </span>
                         <strong className="text-[var(--text-primary)]">
-                          {formatearMonto(
+                          {displayMonto(
                             resumenMes.enCuentasDolaresUsd,
                             'USD',
                             locale
@@ -3382,7 +4298,7 @@ export function App() {
                           💵 En Efectivo ($):
                         </span>
                         <strong className="text-[var(--income-color)]">
-                          {formatearMonto(
+                          {displayMonto(
                             resumenMes.enEfectivoDolaresUsd,
                             'USD',
                             locale
@@ -3394,7 +4310,7 @@ export function App() {
                           Proyectado USD:
                         </span>
                         <strong className="text-[var(--lavender-accent)]">
-                          {formatearMonto(
+                          {displayMonto(
                             resumenMes.proyectadoSoloDolaresUsd,
                             'USD',
                             locale
@@ -3413,7 +4329,7 @@ export function App() {
                           🏦 En Bancos (Bs):
                         </span>
                         <strong className="text-[var(--text-primary)]">
-                          {formatearMonto(
+                          {displayMonto(
                             resumenMes.enCuentasBolivaresVes,
                             'VES',
                             locale
@@ -3425,7 +4341,7 @@ export function App() {
                           💵 En Efectivo (Bs):
                         </span>
                         <strong className="text-[var(--income-color)]">
-                          {formatearMonto(
+                          {displayMonto(
                             resumenMes.enEfectivoBolivaresVes,
                             'VES',
                             locale
@@ -3437,7 +4353,7 @@ export function App() {
                           Proyectado Bs:
                         </span>
                         <strong className="text-[var(--lavender-accent)]">
-                          {formatearMonto(
+                          {displayMonto(
                             resumenMes.proyectadoSoloBolivaresVes,
                             'VES',
                             locale
@@ -3456,7 +4372,7 @@ export function App() {
                           Saldo proyectado total:
                         </span>
                         <strong className="text-[var(--lavender-accent)]">
-                          {formatearMonto(
+                          {displayMonto(
                             resumenMes.saldoProyectadoUsd,
                             'USD',
                             locale
@@ -3468,7 +4384,7 @@ export function App() {
                           Ahorro acumulado:
                         </span>
                         <strong className="text-[var(--rose-gold)]">
-                          {formatearMonto(
+                          {displayMonto(
                             resumenMes.totalAhorradoUsd,
                             'USD',
                             locale
@@ -3480,7 +4396,7 @@ export function App() {
                           Patrimonio total:
                         </span>
                         <strong className="text-[var(--text-primary)]">
-                          {formatearMonto(
+                          {displayMonto(
                             resumenMes.patrimonioFinancieroUsd,
                             'USD',
                             locale
@@ -3491,6 +4407,418 @@ export function App() {
                   </div>
                 )}
               </div>
+
+              {/* 2B. PULSO FINANCIERO DEL MES: SALDO REAL LIBRE + COMPARATIVA Y RITMO DIARIO */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {/* Opción 1: Saldo Real Libre (Disponible - Compromisos pendientes del mes) */}
+                <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)] flex flex-col justify-between gap-4">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        Saldo real libre hoy
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 font-medium ${
+                          pulsoDashboard.saldoRealLibreUsd >= 0
+                            ? 'text-[var(--income-color)]'
+                            : 'text-[var(--expense-color)]'
+                        }`}
+                      >
+                        {pulsoDashboard.saldoRealLibreUsd >= 0 ? (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        ) : (
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {pulsoDashboard.saldoRealLibreUsd >= 0
+                            ? 'Margen cubierto'
+                            : 'Compromisos superan disponible'}
+                        </span>
+                      </span>
+                    </div>
+
+                    <div>
+                      <div
+                        className={`text-2xl sm:text-3xl font-bold font-mono-tabular ${
+                          pulsoDashboard.saldoRealLibreUsd >= 0
+                            ? 'text-[var(--text-primary)]'
+                            : 'text-[var(--expense-color)]'
+                        }`}
+                      >
+                        {displayMonto(pulsoDashboard.saldoRealLibreUsd, 'USD', locale)}
+                      </div>
+                      {effectiveConversionRate && (
+                        <div className="text-xs font-mono-tabular text-[var(--text-secondary)] mt-0.5">
+                          ≈{' '}
+                          {displayMonto(
+                            pulsoDashboard.saldoRealLibreUsd * effectiveConversionRate,
+                            'VES',
+                            locale
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 pt-3 border-t border-[var(--border-divider)] text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[var(--text-secondary)]">Disponible actual:</span>
+                      <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                        {displayMonto(pulsoDashboard.saldoDisponibleUsd, 'USD', locale)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[var(--text-secondary)]">
+                        Compromisos pendientes de {formatearNombreMes(selectedMonth)}:
+                      </span>
+                      <span
+                        className={`font-mono-tabular font-semibold ${
+                          pulsoDashboard.compromisosMesUsd > 0
+                            ? 'text-[var(--expense-color)]'
+                            : 'text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        -{displayMonto(pulsoDashboard.compromisosMesUsd, 'USD', locale)}
+                      </span>
+                    </div>
+
+                    {pulsoDashboard.compromisosMesUsd > 0 && (
+                      <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        {pulsoDashboard.cuotasBnplMesUsd > 0 && (
+                          <span>
+                            Cuotas BNPL: {displayMonto(pulsoDashboard.cuotasBnplMesUsd, 'USD', locale)}
+                          </span>
+                        )}
+                        {pulsoDashboard.cuotasAppsMesUsd > 0 && (
+                          <span>
+                            Apps crédito: {displayMonto(pulsoDashboard.cuotasAppsMesUsd, 'USD', locale)}
+                          </span>
+                        )}
+                        {pulsoDashboard.suscripcionesMesUsd > 0 && (
+                          <span>
+                            Suscripciones: {displayMonto(pulsoDashboard.suscripcionesMesUsd, 'USD', locale)}
+                          </span>
+                        )}
+                        {pulsoDashboard.gastosPendientesMesUsd > 0 && (
+                          <span>
+                            Gastos pend.: {displayMonto(pulsoDashboard.gastosPendientesMesUsd, 'USD', locale)}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {pulsoDashboard.ingresosPendientesMesUsd > 0 && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[var(--text-secondary)]">
+                          Ingresos por cobrar del mes:
+                        </span>
+                        <span className="font-mono-tabular font-semibold text-[var(--income-color)]">
+                          +{displayMonto(pulsoDashboard.ingresosPendientesMesUsd, 'USD', locale)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="pt-2.5 border-t border-[var(--border-divider)] flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[var(--text-secondary)]">
+                      {pulsoDashboard.compromisosCount === 0
+                        ? 'Sin pagos pendientes hasta fin de mes.'
+                        : `${pulsoDashboard.compromisosCount} ${pulsoDashboard.compromisosCount === 1 ? 'pago pendiente' : 'pagos pendientes'} en agenda`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('upcoming_payments')}
+                      className="text-[var(--pink-primary)] font-semibold hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                    >
+                      <span>Ver agenda</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Opción 4: Comparativa al mismo corte vs. mes pasado y Ritmo Diario */}
+                <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)] flex flex-col justify-between gap-4">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        Ritmo diario y comparativa
+                      </span>
+                      <span className="font-mono-tabular text-[var(--text-secondary)]">
+                        {pulsoDashboard.diasTranscurridos === 0
+                          ? 'Mes futuro'
+                          : pulsoDashboard.diasRestantes === 0
+                            ? `Mes cerrado (${pulsoDashboard.diasTotalesMes}d)`
+                            : `Día ${pulsoDashboard.cutoffDay} de ${pulsoDashboard.diasTotalesMes}`}
+                      </span>
+                    </div>
+
+                    {pulsoDashboard.diasTranscurridos > 0 ? (
+                      <div>
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-2xl sm:text-3xl font-bold font-mono-tabular text-[var(--text-primary)]">
+                            {displayMonto(pulsoDashboard.gastoPromedioDiarioUsd, 'USD', locale)}
+                          </span>
+                          <span className="text-xs font-medium text-[var(--text-secondary)]">
+                            / día gastado en promedio
+                          </span>
+                        </div>
+
+                        <div className="text-xs mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          {pulsoDashboard.variacionGastosCortePct !== null ? (
+                            <span
+                              className={`font-semibold font-mono-tabular inline-flex items-center gap-1 ${
+                                pulsoDashboard.variacionGastosCortePct <= 0
+                                  ? 'text-[var(--income-color)]'
+                                  : 'text-[var(--expense-color)]'
+                              }`}
+                            >
+                              {pulsoDashboard.variacionGastosCortePct <= 0 ? (
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              ) : (
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              )}
+                              <span>
+                                {pulsoDashboard.variacionGastosCortePct > 0 ? '+' : ''}
+                                {formatearPorcentaje(
+                                  pulsoDashboard.variacionGastosCortePct,
+                                  1,
+                                  locale
+                                )}{' '}
+                                vs. días 1–{pulsoDashboard.cutoffDay} de{' '}
+                                {formatearNombreMes(pulsoDashboard.prevMonthKey)}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="text-[var(--text-secondary)]">
+                              Sin gastos registrados al día {pulsoDashboard.cutoffDay} de{' '}
+                              {formatearNombreMes(pulsoDashboard.prevMonthKey)}
+                            </span>
+                          )}
+                          <span className="font-mono-tabular text-[var(--text-secondary)]">
+                            ({displayMonto(pulsoDashboard.gastosMesHastaCorteUsd, 'USD', locale)} vs.{' '}
+                            {displayMonto(pulsoDashboard.gastosMesAnteriorMismoCorteUsd, 'USD', locale)})
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-xs text-[var(--text-secondary)] py-2">
+                        Aún no inicia el mes seleccionado para calcular el ritmo de gasto diario.
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2 pt-3 border-t border-[var(--border-divider)] text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[var(--text-secondary)]">
+                        {pulsoDashboard.diasRestantes > 0
+                          ? `Margen diario sugerido (${pulsoDashboard.diasRestantes}d rest.):`
+                          : 'Gasto acumulado del mes:'}
+                      </span>
+                      {pulsoDashboard.margenDiarioSugeridoUsd !== null ? (
+                        pulsoDashboard.margenDiarioSugeridoUsd >= 0 ? (
+                          <span className="font-mono-tabular font-semibold text-[var(--income-color)]">
+                            {displayMonto(pulsoDashboard.margenDiarioSugeridoUsd, 'USD', locale)} / día
+                            <span className="font-sans font-normal text-[11px] text-[var(--text-secondary)] ml-1">
+                              ({pulsoDashboard.baseMargenTipo === 'budget' ? 'según presupuesto' : 'según ingresos'})
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="font-mono-tabular font-semibold text-[var(--expense-color)]">
+                            Excedido por{' '}
+                            {displayMonto(Math.abs(pulsoDashboard.margenRestanteUsd), 'USD', locale)}
+                          </span>
+                        )
+                      ) : pulsoDashboard.diasRestantes === 0 && pulsoDashboard.diasTranscurridos > 0 ? (
+                        <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                          {displayMonto(pulsoDashboard.gastosMesHastaCorteUsd, 'USD', locale)}
+                        </span>
+                      ) : (
+                        <span className="text-[var(--text-secondary)]">
+                          Sin presupuesto o ingresos base
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[var(--text-secondary)]">
+                        Ingresos al día {pulsoDashboard.cutoffDay}:
+                      </span>
+                      <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                        +{displayMonto(pulsoDashboard.ingresosMesHastaCorteUsd, 'USD', locale)}
+                        {pulsoDashboard.variacionIngresosCortePct !== null && (
+                          <span
+                            className={`ml-1.5 text-[11px] ${
+                              pulsoDashboard.variacionIngresosCortePct >= 0
+                                ? 'text-[var(--income-color)]'
+                                : 'text-[var(--warning-color)]'
+                            }`}
+                          >
+                            ({pulsoDashboard.variacionIngresosCortePct >= 0 ? '+' : ''}
+                            {formatearPorcentaje(
+                              pulsoDashboard.variacionIngresosCortePct,
+                              1,
+                              locale
+                            )})
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="pt-2.5 border-t border-[var(--border-divider)] flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+                    <span>
+                      Total {formatearNombreMes(pulsoDashboard.prevMonthKey)}:
+                    </span>
+                    <span className="font-mono-tabular">
+                      Gastos -{displayMonto(pulsoDashboard.gastosMesAnteriorTotalUsd, 'USD', locale)} · Ingresos +
+                      {displayMonto(pulsoDashboard.ingresosMesAnteriorTotalUsd, 'USD', locale)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Aviso discreto de Matas pendientes por regar o abonar hoy */}
+              {plantsDueTodayList.length > 0 && (
+                <div className="bg-[var(--surface)] px-5 py-3.5 rounded-2xl border border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start sm:items-center gap-3 min-w-0">
+                    <Sprout className="w-5 h-5 text-[var(--income-color)] shrink-0 mt-0.5 sm:mt-0" />
+                    <div className="min-w-0 text-xs">
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        {plantsDueTodayList.length === 1
+                          ? 'Hoy toca cuidar 1 mata:'
+                          : `Hoy toca cuidar ${plantsDueTodayList.length} matas:`}
+                      </span>{' '}
+                      <span className="text-[var(--text-secondary)]">
+                        {plantsDueTodayList
+                          .slice(0, 3)
+                          .map((ev) => {
+                            const needsWater =
+                              ev.wateringUrgency === 'overdue' ||
+                              ev.wateringUrgency === 'today';
+                            const needsFert =
+                              ev.fertilizingUrgency === 'overdue' ||
+                              ev.fertilizingUrgency === 'today';
+                            const tag =
+                              needsWater && needsFert
+                                ? 'riego y abono'
+                                : needsWater
+                                  ? 'riego'
+                                  : 'abono';
+                            return `${ev.plant.name} (${tag})`;
+                          })
+                          .join(' · ')}
+                        {plantsDueTodayList.length > 3
+                          ? ` · +${plantsDueTodayList.length - 3} más`
+                          : ''}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {(plantsDueTodayList[0].wateringUrgency === 'overdue' ||
+                      plantsDueTodayList[0].wateringUrgency === 'today') && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleQuickWaterFromDashboard(
+                            plantsDueTodayList[0].plant.id
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      >
+                        <Droplets className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
+                        <span>Regar {plantsDueTodayList[0].plant.name}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('plants')}
+                      className="px-3 py-1.5 rounded-xl text-xs font-semibold text-[var(--pink-primary)] hover:underline inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                    >
+                      <span>Ver Mis Matas</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Aviso discreto de Tareas pendientes para hoy o atrasadas */}
+              {tasksDueTodayList.length > 0 && (() => {
+                const todayIsoDash = obtenerFechaLocalIso();
+                const overdueTasksCount = tasksDueTodayList.filter(
+                  (t) =>
+                    t.dueDate &&
+                    getDaysDiffFromToday(t.dueDate, todayIsoDash) < 0
+                ).length;
+                const todayTasksCount =
+                  tasksDueTodayList.length - overdueTasksCount;
+                const headline =
+                  overdueTasksCount > 0 && todayTasksCount > 0
+                    ? `Tienes ${overdueTasksCount} tarea(s) atrasada(s) y ${todayTasksCount} para hoy:`
+                    : overdueTasksCount > 0
+                      ? overdueTasksCount === 1
+                        ? 'Tienes 1 tarea atrasada:'
+                        : `Tienes ${overdueTasksCount} tareas atrasadas:`
+                      : todayTasksCount === 1
+                        ? 'Tienes 1 tarea para hoy:'
+                        : `Tienes ${todayTasksCount} tareas para hoy:`;
+                const firstTask = tasksDueTodayList[0];
+
+                return (
+                  <div className="bg-[var(--surface)] px-5 py-3.5 rounded-2xl border border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start sm:items-center gap-3 min-w-0">
+                      <ListTodo
+                        className={`w-5 h-5 shrink-0 mt-0.5 sm:mt-0 ${
+                          overdueTasksCount > 0
+                            ? 'text-[var(--expense-color)]'
+                            : 'text-[var(--pink-primary)]'
+                        }`}
+                      />
+                      <div className="min-w-0 text-xs">
+                        <span className="font-semibold text-[var(--text-primary)]">
+                          {headline}
+                        </span>{' '}
+                        <span className="text-[var(--text-secondary)]">
+                          {tasksDueTodayList
+                            .slice(0, 3)
+                            .map((t) =>
+                              t.dueTime ? `${t.title} (${t.dueTime})` : t.title
+                            )
+                            .join(' · ')}
+                          {tasksDueTodayList.length > 3
+                            ? ` · +${tasksDueTodayList.length - 3} más`
+                            : ''}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleQuickCompleteTaskFromDashboard(firstTask.id)
+                        }
+                        className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] inline-flex items-center gap-1.5 whitespace-nowrap max-w-[210px] cursor-pointer"
+                        title={`Completar "${firstTask.title}"`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[var(--income-color)] shrink-0" />
+                        <span className="truncate">
+                          Hecha: {firstTask.title}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('tasks')}
+                        className="px-3 py-1.5 rounded-xl text-xs font-semibold text-[var(--pink-primary)] hover:underline inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                      >
+                        <span>Ver Tareas</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* 3. MITAD INFERIOR ORGANIZADA POR PESTAÑAS (Movimientos · Consultar Cuenta · Gráficas) */}
               <div className="space-y-4">
@@ -3680,7 +5008,7 @@ export function App() {
                                     >
                                       <div>
                                         {txn.type === 'income' ? '+' : '-'}
-                                        {formatearMonto(
+                                        {displayMonto(
                                           txn.amount,
                                           txn.currency,
                                           locale
@@ -3689,12 +5017,12 @@ export function App() {
                                       <div className="text-[10px] font-normal text-[var(--text-secondary)]">
                                         ≈{' '}
                                         {txn.currency === 'VES'
-                                          ? formatearMonto(
+                                          ? displayMonto(
                                               txn.amountUsd,
                                               'USD',
                                               locale
                                             )
-                                          : formatearMonto(
+                                          : displayMonto(
                                               txn.amountUsd *
                                                 (txn.exchangeRate ||
                                                   effectiveConversionRate ||
@@ -3857,7 +5185,7 @@ export function App() {
                                       value={wb.wallet.id}
                                     >
                                       {idx + 1}º {wb.wallet.name} ({wb.wallet.currency}) —{' '}
-                                      {formatearMonto(
+                                      {displayMonto(
                                         bal,
                                         isV ? 'VES' : 'USD',
                                         locale
@@ -3975,18 +5303,28 @@ export function App() {
                                 ? wb.saldoActualUsd * effectiveConversionRate
                                 : wb.saldoActualVes;
 
-                            if (isThirdParty) {
+                            const isPassThrough = Boolean(
+                              wb.wallet.isPassThroughAccount
+                            );
+
+                            if (isThirdParty || isPassThrough) {
                               return (
-                                <div className="p-5 rounded-2xl bg-[var(--surface-subtle)] border border-amber-500/40 space-y-4">
+                                <div
+                                  className={`p-5 rounded-2xl bg-[var(--surface-subtle)] border space-y-4 ${
+                                    isPassThrough
+                                      ? 'border-violet-500/40'
+                                      : 'border-amber-500/40'
+                                  }`}
+                                >
                                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                                     <div>
                                       <h4 className="text-base font-bold text-[var(--text-primary)]">
                                         {wb.wallet.name}
                                       </h4>
                                       <p className="text-xs text-[var(--text-secondary)]">
-                                        Uso de{' '}
-                                        {wb.wallet.beneficiaryName || 'Tercero'}{' '}
-                                        · No suma a disponible
+                                        {isPassThrough
+                                          ? `Cuenta de terceros (${wb.wallet.beneficiaryName || 'Dinero de paso'}) · Aislada de tus ingresos y saldo`
+                                          : `Uso de ${wb.wallet.beneficiaryName || 'Tercero'} · No suma a disponible`}
                                       </p>
                                     </div>
                                     <button
@@ -3994,18 +5332,28 @@ export function App() {
                                       onClick={() =>
                                         openThirdPartyReloadModal(wb.wallet)
                                       }
-                                      className="px-4 py-2 text-xs font-semibold rounded-xl bg-[var(--pink-primary)] text-white"
+                                      className="px-4 py-2 text-xs font-semibold rounded-xl bg-[var(--pink-primary)] text-white cursor-pointer whitespace-nowrap shrink-0"
                                     >
-                                      + Pasar dinero
+                                      {isPassThrough
+                                        ? '+ Depositar / Pasar'
+                                        : '+ Pasar dinero'}
                                     </button>
                                   </div>
                                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                     <div className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)]">
                                       <span className="text-xs text-[var(--text-secondary)] block">
-                                        Pasado este mes
+                                        {isPassThrough
+                                          ? 'Depositado este mes'
+                                          : 'Pasado este mes'}
                                       </span>
-                                      <div className="text-xl font-bold font-mono-tabular text-[var(--expense-color)] mt-1">
-                                        {formatearMonto(
+                                      <div
+                                        className={`text-xl font-bold font-mono-tabular mt-1 ${
+                                          isPassThrough
+                                            ? 'text-violet-500 dark:text-violet-300'
+                                            : 'text-[var(--expense-color)]'
+                                        }`}
+                                      >
+                                        {displayMonto(
                                           isVes
                                             ? wb.pasadoMesVes
                                             : wb.pasadoMesUsd,
@@ -4019,7 +5367,7 @@ export function App() {
                                         Acumulado histórico
                                       </span>
                                       <div className="text-xl font-bold font-mono-tabular text-[var(--text-primary)] mt-1">
-                                        {formatearMonto(
+                                        {displayMonto(
                                           isVes
                                             ? wb.acumuladoHistoricoVes
                                             : wb.acumuladoHistoricoUsdHistorico,
@@ -4120,7 +5468,7 @@ export function App() {
                                           : 'text-[var(--expense-color)]'
                                       }`}
                                     >
-                                      {formatearMonto(
+                                      {displayMonto(
                                         primaryBalance,
                                         isVes ? 'VES' : 'USD',
                                         locale
@@ -4128,7 +5476,7 @@ export function App() {
                                     </div>
                                     <div className="text-xs font-mono-tabular text-[var(--text-secondary)] mt-0.5">
                                       ≈{' '}
-                                      {formatearMonto(
+                                      {displayMonto(
                                         secondaryBalance,
                                         isVes ? 'USD' : 'VES',
                                         locale
@@ -4141,7 +5489,7 @@ export function App() {
                                       Saldo proyectado
                                     </span>
                                     <div className="text-xl font-bold font-mono-tabular text-[var(--lavender-accent)] mt-1">
-                                      {formatearMonto(
+                                      {displayMonto(
                                         isVes
                                           ? wb.saldoProyectadoVes
                                           : wb.saldoProyectadoUsd,
@@ -4151,7 +5499,7 @@ export function App() {
                                     </div>
                                     <div className="text-xs font-mono-tabular text-[var(--text-secondary)] mt-0.5">
                                       ≈{' '}
-                                      {formatearMonto(
+                                      {displayMonto(
                                         isVes
                                           ? wb.saldoProyectadoUsd
                                           : wb.saldoProyectadoVes,
@@ -4401,8 +5749,8 @@ export function App() {
               setFilterType={setFilterType}
               filterStatus={filterStatus}
               setFilterStatus={setFilterStatus}
-              filterWallet={filterWallet}
-              setFilterWallet={setFilterWallet}
+              filterWallets={filterWallets}
+              setFilterWallets={setFilterWallets}
               filterExpenseKind={filterExpenseKind}
               setFilterExpenseKind={setFilterExpenseKind}
               sortBy={sortBy}
@@ -4544,6 +5892,74 @@ export function App() {
               locale={locale}
               onOpenQuickCalculator={() => setCalcModalOpen(true)}
               onNavigateToSection={(sec) => setActiveSection(sec)}
+              onSaveWalletFeePct={(walletId, feePct) => {
+                setAppData((prev) => ({
+                  ...prev,
+                  wallets: prev.wallets.map((w) =>
+                    w.id === walletId
+                      ? {
+                          ...w,
+                          comisionTransferenciaTipo: 'percent',
+                          comisionTransferencia: feePct,
+                        }
+                      : w
+                  ),
+                }));
+                showToast(
+                  `Comisión del ${feePct.toFixed(2)}% guardada en tu billetera.`,
+                  'success'
+                );
+              }}
+              onSaveHistoricalRate={(isoDate, rate, source = 'manual') => {
+                setAppData((prev) => ({
+                  ...prev,
+                  rateHistory: registrarTasaDelDiaEnHistorial(
+                    prev.rateHistory || [],
+                    isoDate,
+                    rate,
+                    source,
+                    '12:00:00',
+                    true
+                  ),
+                }));
+                showToast(
+                  `Tasa ${formatearTasa(rate, locale)} Bs guardada para ${isoDate}.`,
+                  'success'
+                );
+              }}
+              onDeleteHistoricalRate={(isoDate) => {
+                setAppData((prev) => ({
+                  ...prev,
+                  rateHistory: (prev.rateHistory || []).filter((entry) => {
+                    const entryIso =
+                      normalizarFechaHistorica(entry.fetchedAt) ||
+                      normalizarFechaHistorica(entry.apiDate);
+                    return entryIso !== isoDate;
+                  }),
+                }));
+                showToast(
+                  `Tasa del ${isoDate} eliminada del historial.`,
+                  'info'
+                );
+              }}
+              onEditPriceObservation={(observation, updates) => {
+                setAppData((prev) =>
+                  editarObservacionPrecioEnAppData(prev, observation, updates)
+                );
+                showToast(
+                  `Registro "${updates.name}" actualizado en tu historial de precios.`,
+                  'success'
+                );
+              }}
+              onRenameTrackedProductGroup={(oldProductKey, newDisplayName) => {
+                setAppData((prev) =>
+                  renombrarProductoEnAppData(prev, oldProductKey, newDisplayName)
+                );
+                showToast(
+                  `Producto renombrado y unificado como "${newDisplayName}".`,
+                  'success'
+                );
+              }}
               onRegisterExpense={(preset) => {
                 setEditingTxn(null);
                 setPendingWishlistPurchase(null);
@@ -4588,6 +6004,8 @@ export function App() {
           {activeSection === 'statistics' && (
             <StatisticsModuleView
               appData={appData}
+              resumenBilleteras={resumenBilleteras.billeteras}
+              effectiveRate={effectiveConversionRate ?? 0}
               selectedMonth={selectedMonth}
               dateRangeStart={dateRangeStart}
               setDateRangeStart={setDateRangeStart}
@@ -4660,10 +6078,39 @@ export function App() {
           )}
 
           {/* ========================================================= */}
+          {/* 10G. SECCIÓN: MIS MATAS Y JARDÍN                          */}
+          {/* ========================================================= */}
+          {activeSection === 'plants' && (
+            <PlantsCareView
+              appData={appData}
+              setAppData={setAppData}
+              effectiveConversionRate={effectiveConversionRate}
+              locale={locale}
+              isPrivacyMode={isPrivacyMode}
+              showToast={showToast}
+              onOpenPushCenter={() => setPushCenterOpen(true)}
+            />
+          )}
+
+          {/* ========================================================= */}
+          {/* 10H. SECCIÓN: TAREAS Y PENDIENTES DEL HOGAR               */}
+          {/* ========================================================= */}
+          {activeSection === 'tasks' && (
+            <TasksView
+              appData={appData}
+              setAppData={setAppData}
+              showToast={showToast}
+              setConfirmDialog={setConfirmDialog}
+              onOpenPushCenter={() => setPushCenterOpen(true)}
+              onRegisterTaskAsExpense={handleRegisterTaskAsExpense}
+            />
+          )}
+
+          {/* ========================================================= */}
           {/* 11. SECCIÓN: CONFIGURACIÓN Y RESPALDO JSON                */}
           {/* ========================================================= */}
           {activeSection === 'settings' && (
-            <SettingsAndBackupView
+            <SettingsView
               appData={appData}
               setAppData={setAppData}
               officialRate={officialRate}
@@ -4676,6 +6123,14 @@ export function App() {
               setConfirmDialog={setConfirmDialog}
               showToast={showToast}
               locale={locale}
+              cloudUser={cloudUser}
+              cloudSyncStatus={cloudSyncStatus}
+              cloudLastSyncedAt={cloudLastSyncedAt}
+              cloudSyncError={cloudSyncError}
+              cloudAuthBusy={cloudAuthBusy}
+              onCloudSignIn={handleCloudSignIn}
+              onCloudSignOut={handleCloudSignOut}
+              onForceCloudSync={handleForceCloudSyncNow}
             />
           )}
         </main>
@@ -5016,6 +6471,7 @@ export function App() {
         preferManualByDefault={appData.settings.preferManualRateByDefault}
         rateHistory={appData.rateHistory}
         existingTransactions={appData.transactions}
+        marketLists={appData.marketLists}
         locale={locale}
         onClose={() => {
           setTxnModalOpen(false);
@@ -5026,8 +6482,12 @@ export function App() {
         onSave={handleSaveTransaction}
       />
 
-      {/* Modal Directo: Pasar dinero / Recargar Cuenta de Gastos de Familiar (Desde mi cuenta Mercantil o Depósito directo) */}
-      {thirdPartyReloadWallet && (
+      {/* Modal Directo: Pasar dinero / Depósito directo (Cuenta Familiar o Cuenta de Terceros / Dinero de Paso) */}
+      {thirdPartyReloadWallet && (() => {
+        const isPassThroughModal = Boolean(
+          thirdPartyReloadWallet.isPassThroughAccount
+        );
+        return (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto"
           onClick={() => setThirdPartyReloadWallet(null)}
@@ -5044,10 +6504,14 @@ export function App() {
                 />
                 <div>
                   <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                    Pasar dinero a {thirdPartyReloadWallet.name}
+                    {isPassThroughModal
+                      ? `Depositar en ${thirdPartyReloadWallet.name}`
+                      : `Pasar dinero a ${thirdPartyReloadWallet.name}`}
                   </h2>
                   <p className="text-[11px] text-[var(--text-secondary)]">
-                    Uso de {thirdPartyReloadWallet.beneficiaryName || 'Familiar / Tercero'} · Elige si sale de tu banco o si es depósito directo
+                    {isPassThroughModal
+                      ? `Cuenta de terceros (${thirdPartyReloadWallet.beneficiaryName || 'Dinero de paso'}) · Historial aislado sin alterar tus ingresos ni gastos`
+                      : `Uso de ${thirdPartyReloadWallet.beneficiaryName || 'Familiar / Tercero'} · Elige si sale de tu banco o si es depósito directo`}
                   </p>
                 </div>
               </div>
@@ -5061,66 +6525,121 @@ export function App() {
             </div>
 
             <form onSubmit={handleSaveThirdPartyReload} className="p-5 space-y-4">
-              {/* Selector de Modalidad: 1) Desde una de mis cuentas (Mercantil) vs 2) Ingreso directo sin descontar */}
+              {/* Selector de Modalidad */}
               <div className="space-y-2">
                 <label className="block text-xs font-semibold text-[var(--text-primary)]">
                   ¿De dónde viene este dinero? *
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setTpFundingMode('from_my_wallet')}
-                    className={`p-3 rounded-xl border text-left transition-all ${
-                      tpFundingMode === 'from_my_wallet'
-                        ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)] shadow-xs'
-                        : 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border-[var(--border-hairline)] hover:border-[var(--pink-primary)]/50'
-                    }`}
-                  >
-                    <div className="text-xs font-bold flex items-center gap-1.5">
-                      <span>🏦 Pasar de mi cuenta</span>
-                    </div>
-                    <p
-                      className={`text-[10px] mt-0.5 leading-snug ${
-                        tpFundingMode === 'from_my_wallet'
-                          ? 'text-white/90'
-                          : 'text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      Yo le transfiero (ej. desde Mercantil Bs). <strong>Me lo debita a mí</strong> y entra a su cuenta.
-                    </p>
-                  </button>
+                  {isPassThroughModal ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTpFundingMode('external_direct');
+                          setTpFeeMode('none');
+                        }}
+                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                          tpFundingMode === 'external_direct'
+                            ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
+                            : 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border-[var(--border-hairline)] hover:border-violet-500/50'
+                        }`}
+                      >
+                        <div className="text-xs font-bold">
+                          Depósito directo (Avila / Ubii / Externo)
+                        </div>
+                        <p
+                          className={`text-[10px] mt-0.5 leading-snug ${
+                            tpFundingMode === 'external_direct'
+                              ? 'text-white/90'
+                              : 'text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          Préstamo de app o dinero externo directo a esta cuenta. <strong>No descuenta</strong> de tus billeteras.
+                        </p>
+                      </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTpFundingMode('external_direct');
-                      setTpFeeMode('none');
-                    }}
-                    className={`p-3 rounded-xl border text-left transition-all ${
-                      tpFundingMode === 'external_direct'
-                        ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
-                        : 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border-[var(--border-hairline)] hover:border-amber-500/50'
-                    }`}
-                  >
-                    <div className="text-xs font-bold flex items-center gap-1.5">
-                      <span>🏢 Depósito directo</span>
-                    </div>
-                    <p
-                      className={`text-[10px] mt-0.5 leading-snug ${
-                        tpFundingMode === 'external_direct'
-                          ? 'text-white/90'
-                          : 'text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      Lo deposita la empresa / externo ahí. <strong>No descuenta</strong> de ninguna de mis cuentas.
-                    </p>
-                  </button>
+                      <button
+                        type="button"
+                        onClick={() => setTpFundingMode('from_my_wallet')}
+                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                          tpFundingMode === 'from_my_wallet'
+                            ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)] shadow-xs'
+                            : 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border-[var(--border-hairline)] hover:border-[var(--pink-primary)]/50'
+                        }`}
+                      >
+                        <div className="text-xs font-bold">
+                          Pasar desde mi cuenta
+                        </div>
+                        <p
+                          className={`text-[10px] mt-0.5 leading-snug ${
+                            tpFundingMode === 'from_my_wallet'
+                              ? 'text-white/90'
+                              : 'text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          Sale de una billetera propia (ej. Mercantil) hacia esta cuenta de terceros.
+                        </p>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setTpFundingMode('from_my_wallet')}
+                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                          tpFundingMode === 'from_my_wallet'
+                            ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)] shadow-xs'
+                            : 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border-[var(--border-hairline)] hover:border-[var(--pink-primary)]/50'
+                        }`}
+                      >
+                        <div className="text-xs font-bold flex items-center gap-1.5">
+                          <span>Pasar de mi cuenta</span>
+                        </div>
+                        <p
+                          className={`text-[10px] mt-0.5 leading-snug ${
+                            tpFundingMode === 'from_my_wallet'
+                              ? 'text-white/90'
+                              : 'text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          Yo le transfiero (ej. desde Mercantil Bs). <strong>Me lo debita a mí</strong> y entra a su cuenta.
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTpFundingMode('external_direct');
+                          setTpFeeMode('none');
+                        }}
+                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                          tpFundingMode === 'external_direct'
+                            ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                            : 'bg-[var(--surface-subtle)] text-[var(--text-primary)] border-[var(--border-hairline)] hover:border-amber-500/50'
+                        }`}
+                      >
+                        <div className="text-xs font-bold flex items-center gap-1.5">
+                          <span>Depósito directo</span>
+                        </div>
+                        <p
+                          className={`text-[10px] mt-0.5 leading-snug ${
+                            tpFundingMode === 'external_direct'
+                              ? 'text-white/90'
+                              : 'text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          Lo deposita la empresa / externo ahí. <strong>No descuenta</strong> de ninguna de mis cuentas.
+                        </p>
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
 
               {/* Si elige "Pasar de mi cuenta": Selector de Billetera Origen + Comisión Bancaria */}
               {tpFundingMode === 'from_my_wallet' ? (
-                <div className="p-3.5 rounded-xl bg-[var(--surface-subtle)] border-2 border-[var(--pink-primary)]/40 space-y-3">
+                <div className="p-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--pink-primary)]/40 space-y-3">
                   <div>
                     <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1">
                       ¿De cuál de tus billeteras sale el dinero? (Se te debitará a ti) *
@@ -5149,6 +6668,9 @@ export function App() {
                           (w) =>
                             w.active &&
                             !w.isThirdPartyExpenseAccount &&
+                            !w.isPassThroughAccount &&
+                            !w.isCreditCard &&
+                            w.type !== 'credit_card' &&
                             w.id !== thirdPartyReloadWallet.id
                         )
                         .sort((a, b) =>
@@ -5271,10 +6793,48 @@ export function App() {
                     );
                   })()}
                 </div>
+              ) : isPassThroughModal ? (
+                <div className="p-3.5 rounded-xl bg-[var(--surface-subtle)] border border-violet-500/45 text-[11px] text-[var(--text-primary)] space-y-2.5">
+                  <div className="space-y-1">
+                    <div className="font-semibold text-violet-600 dark:text-violet-300">
+                      Depósito directo en cuenta de terceros
+                    </div>
+                    <p className="text-[var(--text-secondary)] leading-relaxed">
+                      Se registra directo en el historial de{' '}
+                      <strong className="text-[var(--text-primary)]">
+                        {thirdPartyReloadWallet.name}
+                      </strong>{' '}
+                      sin descontar de tus billeteras ni sumar a tus ingresos o gastos personales.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--border-divider)]">
+                    <span className="text-[10px] text-[var(--text-secondary)] mr-0.5">
+                      Origen rápido:
+                    </span>
+                    {[
+                      'Préstamo Avila Pay',
+                      'Préstamo Ubii App',
+                      'Depósito externo',
+                    ].map((presetLabel) => (
+                      <button
+                        key={presetLabel}
+                        type="button"
+                        onClick={() => setTpReloadNotes(presetLabel)}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-medium border transition-colors cursor-pointer ${
+                          tpReloadNotes === presetLabel
+                            ? 'bg-violet-600 text-white border-violet-600'
+                            : 'bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-hairline)]'
+                        }`}
+                      >
+                        {presetLabel}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ) : (
-                <div className="p-3 rounded-xl bg-[var(--surface-subtle)] border-2 border-amber-500/60 text-[11px] text-[var(--text-primary)] space-y-1">
+                <div className="p-3 rounded-xl bg-[var(--surface-subtle)] border border-amber-500/50 text-[11px] text-[var(--text-primary)] space-y-1">
                   <div className="font-bold text-amber-600">
-                    🏢 Modo Depósito Directo (Empresa / Externo)
+                    Modo Depósito Directo (Empresa / Externo)
                   </div>
                   <p className="text-[var(--text-secondary)]">
                     • Entra directo a <strong className="text-[var(--text-primary)]">{thirdPartyReloadWallet.name}</strong> sin descontar de tu cuenta Mercantil ni de ninguna otra billetera tuya.
@@ -5415,26 +6975,80 @@ export function App() {
                   </div>
                 </div>
               ) : (
-                <div className="p-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] flex items-center justify-between text-xs font-mono-tabular">
-                  <span className="text-[var(--text-secondary)]">
-                    Equivalente en Bolívares:
-                  </span>
-                  <strong className="text-[var(--text-primary)]">
-                    ≈{' '}
-                    {formatearMonto(
-                      (Number(tpReloadAmountStr.replace(',', '.')) || 0) *
-                        (effectiveConversionRate || 450),
-                      'VES',
-                      locale
-                    )}
-                  </strong>
+                <div className="p-3 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--text-primary)]">
+                      Tasa para registro en Bolívares (Bs)
+                    </span>
+                    <div className="inline-flex rounded-lg bg-[var(--surface)] p-0.5 border border-[var(--border-hairline)] text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() => setTpReloadRateSource('bcv')}
+                        className={`px-2 py-0.5 rounded-md font-semibold ${
+                          tpReloadRateSource === 'bcv'
+                            ? 'bg-[var(--pink-primary)] text-white'
+                            : 'text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        BCV {officialRate ? `(${formatearTasa(officialRate, locale)})` : ''}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTpReloadRateSource('manual')}
+                        className={`px-2 py-0.5 rounded-md font-semibold ${
+                          tpReloadRateSource === 'manual'
+                            ? 'bg-[var(--pink-primary)] text-white'
+                            : 'text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        Manual
+                      </button>
+                    </div>
+                  </div>
+
+                  {tpReloadRateSource === 'manual' && (
+                    <div>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        value={tpReloadCustomRateStr}
+                        onChange={(e) => setTpReloadCustomRateStr(e.target.value)}
+                        placeholder="Ej. 600.00"
+                        className="w-full px-3 py-1.5 text-xs font-mono-tabular bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between text-xs font-mono-tabular pt-1 border-t border-[var(--border-divider)]">
+                    <span className="text-[var(--text-secondary)]">
+                      Equivalente en Bolívares:
+                    </span>
+                    <strong className="text-[var(--text-primary)]">
+                      ≈{' '}
+                      {(() => {
+                        const amt = Number(tpReloadAmountStr.replace(',', '.')) || 0;
+                        const r =
+                          tpReloadRateSource === 'bcv' && officialRate
+                            ? officialRate
+                            : Number(tpReloadCustomRateStr.replace(',', '.')) ||
+                              effectiveConversionRate ||
+                              450;
+                        return formatearMonto(amt * r, 'VES', locale);
+                      })()}
+                    </strong>
+                  </div>
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div
+                className={`grid gap-2.5 ${
+                  isPassThroughModal ? 'grid-cols-1' : 'grid-cols-2'
+                }`}
+              >
                 <div>
                   <label className="block text-xs font-medium text-[var(--text-primary)] mb-1">
-                    Fecha del envío *
+                    {isPassThroughModal ? 'Fecha del depósito *' : 'Fecha del envío *'}
                   </label>
                   <input
                     type="date"
@@ -5444,24 +7058,26 @@ export function App() {
                     className="w-full px-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-[var(--text-primary)] mb-1">
-                    Categoría de gasto
-                  </label>
-                  <select
-                    value={tpReloadCategoryId}
-                    onChange={(e) => setTpReloadCategoryId(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-                  >
-                    {appData.categories
-                      .filter((c) => c.type === 'expense' && c.active)
-                      .map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                  </select>
-                </div>
+                {!isPassThroughModal && (
+                  <div>
+                    <label className="block text-xs font-medium text-[var(--text-primary)] mb-1">
+                      Categoría de gasto
+                    </label>
+                    <select
+                      value={tpReloadCategoryId}
+                      onChange={(e) => setTpReloadCategoryId(e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
+                    >
+                      {appData.categories
+                        .filter((c) => c.type === 'expense' && c.active)
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -5472,7 +7088,11 @@ export function App() {
                   type="text"
                   value={tpReloadNotes}
                   onChange={(e) => setTpReloadNotes(e.target.value)}
-                  placeholder={`Ej. Mesada / Gastos de ${thirdPartyReloadWallet.beneficiaryName || 'Mamá'}...`}
+                  placeholder={
+                    isPassThroughModal
+                      ? `Ej. Préstamo Avila Pay / Ubii para ${thirdPartyReloadWallet.beneficiaryName || 'amigo'}...`
+                      : `Ej. Mesada / Gastos de ${thirdPartyReloadWallet.beneficiaryName || 'Mamá'}...`
+                  }
                   className="w-full px-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
                 />
               </div>
@@ -5481,21 +7101,24 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setThirdPartyReloadWallet(null)}
-                  className="px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)] rounded-xl"
+                  className="px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)] rounded-xl cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 text-xs font-semibold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] rounded-xl transition-colors"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] rounded-xl transition-colors cursor-pointer"
                 >
-                  Registrar dinero pasado
+                  {isPassThroughModal && tpFundingMode === 'external_direct'
+                    ? 'Registrar depósito directo'
+                    : 'Registrar dinero pasado'}
                 </button>
               </div>
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Modal Especializado: Tarjeta de Bonos / Todoticket Integral (Opción 1: Cargar Bono + Pasar/Vaciar a mi Banco con comisión en % o Bs) */}
       {bonusCardModalWallet && (
@@ -5859,7 +7482,10 @@ export function App() {
                             {(appData.wallets || [])
                               .filter(
                                 (w) =>
-                                  w.active && w.id !== bonusCardModalWallet.id
+                                  w.active &&
+                                  w.id !== bonusCardModalWallet.id &&
+                                  (w.currency === 'VES') ===
+                                    (bonusCardModalWallet.currency === 'VES')
                               )
                               .map((w) => (
                                 <option key={w.id} value={w.id}>
@@ -6215,6 +7841,197 @@ export function App() {
         defaultYear={Number(selectedMonth.slice(0, 4)) || 2026}
         locale={locale}
       />
+
+      {/* Modal Personalizar Favoritos del Menú Lateral */}
+      {favoritesModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+          onClick={() => setFavoritesModalOpen(false)}
+        >
+          <div
+            className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl max-w-lg w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3 bg-[var(--surface-subtle)]/50">
+              <div className="flex items-center gap-2.5">
+                <Star className="w-4 h-4 text-amber-500 fill-amber-500 shrink-0" />
+                <div>
+                  <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                    Personalizar Favoritos
+                  </h3>
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    Fija arriba en el menú lateral los módulos que más utilizas.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFavoritesModalOpen(false)}
+                className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto flex-1">
+              {/* Lista ordenada actual */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--text-secondary)]">
+                  <span>Tus accesos fijados ({favoriteNavItems.length})</span>
+                  {favoriteNavItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setFavoriteSections([])}
+                      className="text-[var(--expense-color)] hover:underline font-medium"
+                    >
+                      Vaciar lista
+                    </button>
+                  )}
+                </div>
+
+                {favoriteNavItems.length === 0 ? (
+                  <p className="text-xs text-[var(--text-secondary)] py-3 px-3 rounded-xl bg-[var(--surface-subtle)] border border-dashed border-[var(--border-hairline)]">
+                    No has agregado favoritos todavía. Selecciona cualquiera de
+                    los módulos de abajo.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/40 overflow-hidden">
+                    {favoriteNavItems.map((fav, idx) => {
+                      const FavIcon = fav.icon;
+                      return (
+                        <div
+                          key={`modal_fav_${fav.id}`}
+                          className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <FavIcon className="w-4 h-4 text-[var(--pink-primary)] shrink-0" />
+                            <span className="font-medium text-[var(--text-primary)] truncate">
+                              {fav.label}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveFavoriteSection(fav.id, 'up')}
+                              className="p-1 rounded hover:bg-[var(--surface)] text-[var(--text-secondary)] disabled:opacity-30"
+                              title="Subir"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === favoriteNavItems.length - 1}
+                              onClick={() =>
+                                moveFavoriteSection(fav.id, 'down')
+                              }
+                              className="p-1 rounded hover:bg-[var(--surface)] text-[var(--text-secondary)] disabled:opacity-30"
+                              title="Bajar"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => toggleFavoriteSection(fav.id)}
+                              className="p-1 rounded hover:bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--expense-color)]"
+                              title="Quitar de Favoritos"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Catálogo completo para agregar/quitar */}
+              <div className="space-y-2 pt-2 border-t border-[var(--border-hairline)]">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={favoritesSearch}
+                    onChange={(e) => setFavoritesSearch(e.target.value)}
+                    placeholder="Buscar sección (ej. Compras por Cuota, Billeteras, P2P...)"
+                    className="w-full pl-8 pr-3 py-2 text-xs rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
+                  />
+                </div>
+
+                <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] max-h-60 overflow-y-auto">
+                  {navItems
+                    .filter((item) => {
+                      const q = favoritesSearch.trim().toLowerCase();
+                      return !q || item.label.toLowerCase().includes(q);
+                    })
+                    .map((item) => {
+                      const ItemIcon = item.icon;
+                      const isPinned = favoriteSections.includes(item.id);
+                      return (
+                        <button
+                          key={`pick_${item.id}`}
+                          type="button"
+                          onClick={() => toggleFavoriteSection(item.id)}
+                          className={`w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left text-xs transition-colors ${
+                            isPinned
+                              ? 'bg-[var(--pink-light)]/35 text-[var(--text-primary)]'
+                              : 'hover:bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <ItemIcon className="w-4 h-4 shrink-0 text-[var(--pink-primary)]" />
+                            <span className="truncate font-medium">
+                              {item.label}
+                            </span>
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 text-[11px] font-semibold shrink-0 ${
+                              isPinned
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-[var(--text-secondary)]'
+                            }`}
+                          >
+                            <Star
+                              className={`w-3.5 h-3.5 ${
+                                isPinned
+                                  ? 'fill-amber-500 text-amber-500'
+                                  : ''
+                              }`}
+                            />
+                            <span>{isPinned ? 'Fijado' : 'Agregar'}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            </div>
+
+            <div className="px-5 py-3 border-t border-[var(--border-hairline)] bg-[var(--surface-subtle)]/40 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setFavoriteSections(['movements', 'wallets', 'installments'])
+                }
+                className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                Restablecer sugeridos
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFavoritesModalOpen(false);
+                  setFavoritesSearch('');
+                }}
+                className="px-4 py-2 rounded-xl bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] text-white text-xs font-semibold"
+              >
+                Listo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal: Sala de Trofeos y Logros (Mis Logros) */}
       <TrophyRoomModal
@@ -6621,6 +8438,164 @@ export function App() {
         </div>
       )}
 
+      {/* Modal Opción 2: Decisión ante actualización vespertina BCV (>= 17:00 VET o fecha valor siguiente) */}
+      {bcvRatePrompt && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          onClick={() => setBcvRatePrompt(null)}
+        >
+          <div
+            className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-3xl w-full max-w-lg p-5 sm:p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
+                  <CalendarClock className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)]">
+                    Nueva tasa BCV detectada ({bcvRatePrompt.caracasTimeStr} VET)
+                  </h3>
+                  <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+                    El BCV suele publicar en la tarde la tasa válida para el siguiente día hábil. Elige si quieres guardarla para mañana o aplicarla desde hoy.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBcvRatePrompt(null)}
+                className="p-1.5 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] shrink-0"
+                aria-label="Cerrar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-3 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
+                <span className="text-[11px] text-[var(--text-secondary)] block">
+                  Vigente hoy ({formatearFechaDisplayDesdeIso(bcvRatePrompt.todayIso)})
+                </span>
+                <strong className="text-base font-mono-tabular font-bold text-[var(--text-primary)]">
+                  {bcvRatePrompt.todayRateExisting
+                    ? `${formatearTasa(bcvRatePrompt.todayRateExisting, locale)} Bs`
+                    : '—'}
+                </strong>
+              </div>
+              <div className="p-3 rounded-2xl bg-[var(--pink-light)]/70 border border-[var(--pink-primary)]/35">
+                <span className="text-[11px] font-semibold text-[var(--pink-primary)] block">
+                  Nueva publicada BCV
+                </span>
+                <strong className="text-base font-mono-tabular font-bold text-[var(--text-primary)]">
+                  {formatearTasa(bcvRatePrompt.resultado.tasa, locale)} Bs
+                </strong>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-[var(--text-primary)]">
+                  Fecha para guardar la nueva tasa:
+                </label>
+                <input
+                  type="date"
+                  value={bcvRatePrompt.targetNextDate}
+                  min={bcvRatePrompt.tomorrowIso}
+                  onChange={(e) => {
+                    if (!e.target.value) return;
+                    setBcvRatePrompt((prev) =>
+                      prev ? { ...prev, targetNextDate: e.target.value } : null
+                    );
+                  }}
+                  className="px-2.5 py-1.5 text-xs font-mono-tabular rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
+                />
+              </div>
+              {bcvRatePrompt.tomorrowIso !== bcvRatePrompt.nextBusinessDayIso && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="text-[var(--text-secondary)]">Atajos:</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBcvRatePrompt((prev) =>
+                        prev ? { ...prev, targetNextDate: prev.tomorrowIso } : null
+                      )
+                    }
+                    className={`px-2 py-0.5 rounded-lg font-semibold border transition-colors ${
+                      bcvRatePrompt.targetNextDate === bcvRatePrompt.tomorrowIso
+                        ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
+                        : 'bg-[var(--surface)] text-[var(--text-primary)] border-[var(--border-hairline)]'
+                    }`}
+                  >
+                    Mañana ({formatearFechaDisplayDesdeIso(bcvRatePrompt.tomorrowIso)})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBcvRatePrompt((prev) =>
+                        prev
+                          ? { ...prev, targetNextDate: prev.nextBusinessDayIso }
+                          : null
+                      )
+                    }
+                    className={`px-2 py-0.5 rounded-lg font-semibold border transition-colors ${
+                      bcvRatePrompt.targetNextDate === bcvRatePrompt.nextBusinessDayIso
+                        ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
+                        : 'bg-[var(--surface)] text-[var(--text-primary)] border-[var(--border-hairline)]'
+                    }`}
+                  >
+                    Próx. día hábil ({formatearFechaDisplayDesdeIso(bcvRatePrompt.nextBusinessDayIso)})
+                  </button>
+                </div>
+              )}
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Si eliges guardarla para el{' '}
+                <strong className="font-mono-tabular text-[var(--text-primary)]">
+                  {formatearFechaDisplayDesdeIso(bcvRatePrompt.targetNextDate)}
+                </strong>
+                , hoy se mantendrá en{' '}
+                <strong className="font-mono-tabular text-[var(--text-primary)]">
+                  {bcvRatePrompt.todayRateExisting
+                    ? `${formatearTasa(bcvRatePrompt.todayRateExisting, locale)} Bs`
+                    : 'su tasa actual'}
+                </strong>{' '}
+                y mañana cambiará automáticamente al abrir la app.
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleConfirmBcvNextDay}
+                className="w-full py-2.5 px-4 text-xs sm:text-sm font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-colors cursor-pointer"
+              >
+                Guardar para {formatearFechaDisplayDesdeIso(bcvRatePrompt.targetNextDate)} (mantener hoy en{' '}
+                {bcvRatePrompt.todayRateExisting
+                  ? `${formatearTasa(bcvRatePrompt.todayRateExisting, locale)} Bs`
+                  : 'tasa actual'}
+                )
+              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleConfirmBcvApplyToday}
+                  className="py-2 px-3 text-xs font-semibold rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border border-amber-500/35 transition-colors cursor-pointer"
+                >
+                  Usar desde hoy ({formatearFechaDisplayDesdeIso(bcvRatePrompt.todayIso)})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBcvRatePrompt(null)}
+                  className="py-2 px-3 text-xs font-medium rounded-xl border border-[var(--border-input)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Modal del Centro de Notificaciones Push (Service Worker PWA) */}
       <PushNotificationModal
         isOpen={pushCenterOpen}
@@ -6630,6 +8605,34 @@ export function App() {
         onNavigateSection={(sec) => setActiveSection(sec)}
         showToast={showToast}
       />
+
+      {/* Modal de Cuenta y Sincronización en la Nube */}
+      <CloudAccountModal
+        open={cloudAccountModalOpen}
+        onClose={() => setCloudAccountModalOpen(false)}
+        user={cloudUser}
+        syncStatus={cloudSyncStatus}
+        lastSyncedAt={cloudLastSyncedAt}
+        syncError={cloudSyncError}
+        authBusy={cloudAuthBusy}
+        onSignIn={handleCloudSignIn}
+        onSignOut={handleCloudSignOut}
+        onForceSyncNow={handleForceCloudSyncNow}
+      />
+
+      {/* Modal de Resolución de Conflictos Nube vs Local */}
+      {cloudConflictState && (
+        <CloudSyncConflictModal
+          open={true}
+          userEmail={cloudUser?.email || null}
+          info={cloudConflictState.info}
+          busy={cloudAuthBusy}
+          onUseCloud={() => handleResolveCloudConflict('cloud')}
+          onUploadLocal={() => handleResolveCloudConflict('local')}
+          onMergeBoth={() => handleResolveCloudConflict('merge')}
+          onCancelSignOut={handleCloudSignOut}
+        />
+      )}
     </div>
   );
 }
@@ -6637,4670 +8640,6 @@ export function App() {
 /* ============================================================================
  * SUBCOMPONENTES DE MÓDULOS
  * ============================================================================ */
-
-interface TransactionsModuleViewProps {
-  mode: 'incomes' | 'expenses' | 'movements';
-  transactions: Transaction[];
-  categories: Category[];
-  wallets: WalletAccount[];
-  effectiveConversionRate: number | null;
-  locale: 'es-VE' | 'en-US';
-  searchQuery: string;
-  setSearchQuery: (v: string) => void;
-  filterMonth: string;
-  setFilterMonth: (v: string) => void;
-  filterYear: string;
-  setFilterYear: (v: string) => void;
-  filterCategory: string;
-  setFilterCategory: (v: string) => void;
-  filterCurrency: 'all' | CurrencyCode;
-  setFilterCurrency: (v: 'all' | CurrencyCode) => void;
-  filterType: 'all' | TransactionType;
-  setFilterType: (v: 'all' | TransactionType) => void;
-  filterStatus: 'all' | TransactionStatus;
-  setFilterStatus: (v: 'all' | TransactionStatus) => void;
-  filterWallet: string;
-  setFilterWallet: (v: string) => void;
-  filterExpenseKind: 'all' | 'fixed' | 'variable' | 'recurring';
-  setFilterExpenseKind: (v: 'all' | 'fixed' | 'variable' | 'recurring') => void;
-  sortBy: 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc';
-  setSortBy: (
-    v: 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc'
-  ) => void;
-  onAdd: (type: TransactionType) => void;
-  onAddItemizedPurchase?: () => void;
-  onEdit: (txn: Transaction) => void;
-  onToggleStatus: (txn: Transaction) => void;
-  onDuplicate: (txn: Transaction) => void;
-  onDelete: (txn: Transaction) => void;
-  onOpenImportSharedModal?: () => void;
-}
-
-const TransactionsModuleView: React.FC<TransactionsModuleViewProps> = ({
-  mode,
-  transactions,
-  categories,
-  wallets,
-  effectiveConversionRate,
-  locale,
-  searchQuery,
-  setSearchQuery,
-  filterMonth,
-  setFilterMonth,
-  filterYear,
-  setFilterYear,
-  filterCategory,
-  setFilterCategory,
-  filterCurrency,
-  setFilterCurrency,
-  filterType,
-  setFilterType,
-  filterStatus,
-  setFilterStatus,
-  filterWallet,
-  setFilterWallet,
-  filterExpenseKind,
-  setFilterExpenseKind,
-  sortBy,
-  setSortBy,
-  onAdd,
-  onAddItemizedPurchase,
-  onEdit,
-  onToggleStatus,
-  onDuplicate,
-  onDelete,
-  onOpenImportSharedModal,
-}) => {
-  const [visibleCount, setVisibleCount] = useState(25);
-  const [filterItemizedOnly, setFilterItemizedOnly] = useState(false);
-  const [expandedTxnIds, setExpandedTxnIds] = useState<Record<string, boolean>>({});
-  const activeRate = effectiveConversionRate || 450;
-
-  const toggleExpandTxn = (id: string) => {
-    setExpandedTxnIds((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
-
-  const yearsAvailable = useMemo(() => {
-    const set = new Set<string>([String(new Date().getFullYear())]);
-    transactions.forEach((t) => set.add(t.date.slice(0, 4)));
-    return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [transactions]);
-
-  const filtered = useMemo(() => {
-    return transactions
-      .filter((t) => {
-        if (mode === 'incomes' && t.type !== 'income') return false;
-        if (mode === 'expenses' && t.type !== 'expense') return false;
-        if (mode === 'movements' && filterType !== 'all' && t.type !== filterType)
-          return false;
-
-        if (filterItemizedOnly) {
-          const hasItems =
-            Array.isArray(t.purchasedItems) && t.purchasedItems.length > 0;
-          if (!hasItems && !t.storeName) return false;
-        }
-
-        const txnStatus: TransactionStatus = esTransaccionCompletada(t)
-          ? 'completed'
-          : 'pending';
-        if (filterStatus !== 'all' && txnStatus !== filterStatus) return false;
-
-        if (filterWallet !== 'all' && t.walletId !== filterWallet) return false;
-
-        if (filterYear !== 'all' && t.date.slice(0, 4) !== filterYear) return false;
-        if (filterMonth !== 'all' && t.date.slice(5, 7) !== filterMonth)
-          return false;
-        if (filterCategory !== 'all' && t.categoryId !== filterCategory)
-          return false;
-        if (filterCurrency !== 'all' && t.currency !== filterCurrency)
-          return false;
-
-        if (mode === 'expenses' && filterExpenseKind !== 'all') {
-          if (filterExpenseKind === 'recurring' && !t.isRecurring) return false;
-          if (filterExpenseKind === 'fixed' && t.expenseType !== 'fixed')
-            return false;
-          if (filterExpenseKind === 'variable' && t.expenseType !== 'variable')
-            return false;
-        }
-
-        if (searchQuery.trim()) {
-          const q = searchQuery.toLowerCase();
-          const matchDesc = t.description.toLowerCase().includes(q);
-          const matchNotes = (t.notes || '').toLowerCase().includes(q);
-          const matchSource = (t.source || '').toLowerCase().includes(q);
-          const matchStore = (t.storeName || '').toLowerCase().includes(q);
-          const matchItems = Array.isArray(t.purchasedItems)
-            ? t.purchasedItems.some((it) => it.name.toLowerCase().includes(q))
-            : false;
-          if (!matchDesc && !matchNotes && !matchSource && !matchStore && !matchItems)
-            return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        if (sortBy === 'date_desc') return compararTransaccionesRecientesPrimero(a, b);
-        if (sortBy === 'date_asc') return compararTransaccionesPorFechaYHoraProceso(a, b);
-        if (sortBy === 'amount_desc') return b.amountUsd - a.amountUsd;
-        return a.amountUsd - b.amountUsd;
-      });
-  }, [
-    transactions,
-    mode,
-    filterType,
-    filterStatus,
-    filterWallet,
-    filterYear,
-    filterMonth,
-    filterCategory,
-    filterCurrency,
-    filterExpenseKind,
-    filterItemizedOnly,
-    searchQuery,
-    sortBy,
-  ]);
-
-  // Solo Completados afectan el saldo real; los Pendientes van al saldo proyectado
-  const totalCompletedFilteredUsd = useMemo(
-    () =>
-      filtered
-        .filter((t) => esTransaccionCompletada(t))
-        .reduce(
-          (acc, t) =>
-            acc +
-            (t.type === 'income'
-              ? t.amountUsd
-              : mode === 'movements'
-                ? -t.amountUsd
-                : t.amountUsd),
-          0
-        ),
-    [filtered, mode]
-  );
-
-  // Desglose separado de Completados: Todo lo que fue en USD vs Todo lo que fue en Bolívares (VES)
-  const completedBreakdown = useMemo(() => {
-    let soloUsd = 0;
-    let soloVesNominal = 0;
-    let soloVesEquivUsd = 0;
-    for (const t of filtered) {
-      if (!esTransaccionCompletada(t)) continue;
-      const sign = t.type === 'income' ? 1 : mode === 'movements' ? -1 : 1;
-      if (t.currency === 'VES') {
-        soloVesNominal += sign * t.amount;
-        soloVesEquivUsd += sign * t.amountUsd;
-      } else {
-        soloUsd += sign * t.amountUsd;
-      }
-    }
-    return { soloUsd, soloVesNominal, soloVesEquivUsd };
-  }, [filtered, mode]);
-
-  const totalPendingFilteredUsd = useMemo(
-    () =>
-      filtered
-        .filter((t) => !esTransaccionCompletada(t))
-        .reduce(
-          (acc, t) =>
-            acc +
-            (t.type === 'income'
-              ? t.amountUsd
-              : mode === 'movements'
-                ? -t.amountUsd
-                : t.amountUsd),
-          0
-        ),
-    [filtered, mode]
-  );
-
-  const totalProjectedFilteredUsd =
-    totalCompletedFilteredUsd + totalPendingFilteredUsd;
-
-  const relevantCategories = categories.filter((c) => {
-    if (mode === 'incomes') return c.type === 'income';
-    if (mode === 'expenses') return c.type === 'expense';
-    return c.type === 'income' || c.type === 'expense';
-  });
-
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[var(--surface-subtle)] p-6 rounded-2xl border border-[var(--border-hairline)]">
-        <div>
-          <h1 className="text-2xl font-semibold text-[var(--text-primary)]">
-            {mode === 'incomes'
-              ? 'Mis ingresos personales'
-              : mode === 'expenses'
-                ? 'Mis gastos personales'
-                : 'Todos mis movimientos'}
-          </h1>
-          <p className="text-xs text-[var(--text-secondary)] mt-1">
-            {mode === 'incomes' &&
-              'Controla tus ingresos Completados (afectan saldo real) y Pendientes (afectan saldo proyectado) por billetera.'}
-            {mode === 'expenses' &&
-              'Administra tus gastos Completados y Pendientes por billetera conservando su tasa histórica.'}
-            {mode === 'movements' &&
-              'Historial cronológico unificado con filtro por estado (Completado / Pendiente) y billetera.'}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {mode !== 'incomes' && onOpenImportSharedModal && (
-            <button
-              type="button"
-              onClick={onOpenImportSharedModal}
-              className="px-3.5 py-2 text-xs font-semibold text-[var(--lavender-text)] bg-[var(--lavender-soft)] hover:opacity-90 rounded-xl transition-opacity flex items-center gap-1.5 whitespace-nowrap"
-              title="Importar archivo .json con gastos compartidos de Finanzas en Pareja"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Importar Gastos Compartidos</span>
-            </button>
-          )}
-          {mode !== 'expenses' && (
-            <button
-              type="button"
-              onClick={() => onAdd('income')}
-              className="px-4 py-2 text-xs font-medium text-white bg-[var(--income-color)] hover:opacity-90 rounded-xl transition-opacity whitespace-nowrap"
-            >
-              + Registrar ingreso
-            </button>
-          )}
-          {mode !== 'incomes' && onAddItemizedPurchase && (
-            <button
-              type="button"
-              onClick={onAddItemizedPurchase}
-              className="px-4 py-2 text-xs font-semibold text-white bg-gradient-to-r from-[var(--pink-primary)] to-[var(--lavender-accent)] hover:opacity-95 rounded-xl transition-opacity flex items-center gap-1.5 shadow-xs whitespace-nowrap"
-              title="Registrar una compra pagada de una vez detallando cada artículo que compraste (ej. Farmatodo, Locatel, Supermercado)"
-            >
-              <ShoppingBag className="w-3.5 h-3.5" />
-              <span>🛍️ Compra con Desglose (Ej. Farmatodo)</span>
-            </button>
-          )}
-          {mode !== 'incomes' && (
-            <button
-              type="button"
-              onClick={() => onAdd('expense')}
-              className="px-4 py-2 text-xs font-medium text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] rounded-xl transition-colors whitespace-nowrap"
-            >
-              + Registrar gasto
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Tarjetas de Resumen del Módulo (Completado vs Pendiente vs Proyectado con equivalentes bimonetarios) */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)] space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-[var(--text-secondary)]">
-              {mode === 'movements'
-                ? 'Saldo real (Completados)'
-                : 'Total completado (Saldo real)'}
-            </span>
-            <CheckCircle2 className="w-4 h-4 text-[var(--income-color)]" />
-          </div>
-          <div>
-            <div
-              className={`text-xl font-bold font-mono-tabular ${
-                mode === 'incomes'
-                  ? 'text-[var(--income-color)]'
-                  : mode === 'expenses'
-                    ? 'text-[var(--expense-color)]'
-                    : totalCompletedFilteredUsd >= 0
-                      ? 'text-[var(--income-color)]'
-                      : 'text-[var(--expense-color)]'
-              }`}
-            >
-              {formatearMonto(totalCompletedFilteredUsd, 'USD', locale)}
-            </div>
-            <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-              ≈{' '}
-              {formatearMonto(
-                totalCompletedFilteredUsd * activeRate,
-                'VES',
-                locale
-              )}
-            </div>
-          </div>
-          <div className="p-2 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[11px] font-mono-tabular space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[var(--text-secondary)]">En USD:</span>
-              <span className="font-semibold text-[var(--text-primary)]">
-                {formatearMonto(completedBreakdown.soloUsd, 'USD', locale)}
-                <span className="text-[10px] text-[var(--text-secondary)] ml-1">
-                  (≈ {formatearMonto(completedBreakdown.soloUsd * activeRate, 'VES', locale)})
-                </span>
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-[var(--text-secondary)]">En Bs:</span>
-              <span className="font-semibold text-[var(--text-primary)]">
-                {formatearMonto(completedBreakdown.soloVesNominal, 'VES', locale)}
-                <span className="text-[10px] text-[var(--text-secondary)] ml-1">
-                  (≈ {formatearMonto(completedBreakdown.soloVesEquivUsd, 'USD', locale)})
-                </span>
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)] space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-[var(--text-secondary)]">
-              En estado Pendiente
-            </span>
-            <Clock className="w-4 h-4 text-[var(--lavender-accent)]" />
-          </div>
-          <div className="text-xl font-bold font-mono-tabular text-[var(--lavender-accent)]">
-            {formatearMonto(totalPendingFilteredUsd, 'USD', locale)}
-          </div>
-          <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-            ≈{' '}
-            {formatearMonto(
-              totalPendingFilteredUsd * activeRate,
-              'VES',
-              locale
-            )}
-          </div>
-          <p className="text-[11px] text-[var(--text-secondary)] pt-1">
-            {filtered.filter((t) => !esTransaccionCompletada(t)).length} registros pendientes (no afectan saldo actual)
-          </p>
-        </div>
-
-        <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)] space-y-1.5">
-          <span className="text-xs text-[var(--text-secondary)] block">
-            {mode === 'movements'
-              ? 'Balance proyectado de selección'
-              : 'Total proyectado (Completado + Pendiente)'}
-          </span>
-          <div className="text-xl font-bold font-mono-tabular text-[var(--text-primary)]">
-            {formatearMonto(totalProjectedFilteredUsd, 'USD', locale)}
-          </div>
-          <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-            ≈{' '}
-            {formatearMonto(
-              totalProjectedFilteredUsd * activeRate,
-              'VES',
-              locale
-            )}
-          </div>
-          <p className="text-[11px] text-[var(--text-secondary)] pt-1">
-            Haz clic en el estado de cualquier fila para alternar
-          </p>
-        </div>
-      </div>
-
-      {/* Barra de Filtros y Búsqueda */}
-      <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)] space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
-          <div className="lg:col-span-2 relative">
-            <Search className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-2.5" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar por descripción, fuente o nota..."
-              className="w-full pl-9 pr-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
-            />
-          </div>
-
-          <select
-            value={filterWallet}
-            onChange={(e) => setFilterWallet(e.target.value)}
-            className="px-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-          >
-            <option value="all">Todas las billeteras</option>
-            {wallets.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name} ({w.currency})
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={filterMonth}
-            onChange={(e) => setFilterMonth(e.target.value)}
-            className="px-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-          >
-            <option value="all">Todos los meses</option>
-            <option value="01">Enero</option>
-            <option value="02">Febrero</option>
-            <option value="03">Marzo</option>
-            <option value="04">Abril</option>
-            <option value="05">Mayo</option>
-            <option value="06">Junio</option>
-            <option value="07">Julio</option>
-            <option value="08">Agosto</option>
-            <option value="09">Septiembre</option>
-            <option value="10">Octubre</option>
-            <option value="11">Noviembre</option>
-            <option value="12">Diciembre</option>
-          </select>
-
-          <select
-            value={filterCategory}
-            onChange={(e) => setFilterCategory(e.target.value)}
-            className="px-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-          >
-            <option value="all">Todas las categorías</option>
-            {relevantCategories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={sortBy}
-            onChange={(e) =>
-              setSortBy(
-                e.target.value as
-                  | 'date_desc'
-                  | 'date_asc'
-                  | 'amount_desc'
-                  | 'amount_asc'
-              )
-            }
-            className="px-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-          >
-            <option value="date_desc">Más recientes primero</option>
-            <option value="date_asc">Más antiguos primero</option>
-            <option value="amount_desc">Mayor importe (USD)</option>
-            <option value="amount_asc">Menor importe (USD)</option>
-          </select>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border-divider)]">
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Filtro de Estado: Todos / Completados / Pendientes */}
-            <span className="text-xs text-[var(--text-secondary)]">Estado:</span>
-            {(
-              [
-                { id: 'all', label: 'Todos' },
-                { id: 'completed', label: 'Completados' },
-                { id: 'pending', label: 'Pendientes' },
-              ] as const
-            ).map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => setFilterStatus(st.id)}
-                className={`px-2.5 py-1 text-xs rounded-lg transition-colors ${
-                  filterStatus === st.id
-                    ? 'bg-[var(--pink-primary)] text-white'
-                    : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {st.label}
-              </button>
-            ))}
-
-            <span className="text-xs text-[var(--text-secondary)] ml-2">Moneda:</span>
-            {(['all', 'USD', 'VES'] as const).map((cur) => (
-              <button
-                key={cur}
-                type="button"
-                onClick={() => setFilterCurrency(cur)}
-                className={`px-2.5 py-1 text-xs rounded-lg transition-colors ${
-                  filterCurrency === cur
-                    ? 'bg-[var(--pink-primary)] text-white'
-                    : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {cur === 'all' ? 'Todas' : cur === 'USD' ? 'Solo USD' : 'Solo Bs (VES)'}
-              </button>
-            ))}
-
-            {mode === 'movements' && (
-              <>
-                <span className="text-xs text-[var(--text-secondary)] ml-2">Tipo:</span>
-                {(['all', 'income', 'expense'] as const).map((tp) => (
-                  <button
-                    key={tp}
-                    type="button"
-                    onClick={() => setFilterType(tp)}
-                    className={`px-2.5 py-1 text-xs rounded-lg transition-colors ${
-                      filterType === tp
-                        ? 'bg-[var(--lavender-accent)] text-white'
-                        : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    {tp === 'all'
-                      ? 'Todos'
-                      : tp === 'income'
-                        ? 'Ingresos'
-                        : 'Gastos'}
-                  </button>
-                ))}
-              </>
-            )}
-
-            {mode === 'expenses' && (
-              <>
-                <span className="text-xs text-[var(--text-secondary)] ml-2">Clasificación:</span>
-                {(
-                  [
-                    { id: 'all', label: 'Todos' },
-                    { id: 'fixed', label: 'Fijos' },
-                    { id: 'variable', label: 'Variables' },
-                    { id: 'recurring', label: 'Recurrentes' },
-                  ] as const
-                ).map((k) => (
-                  <button
-                    key={k.id}
-                    type="button"
-                    onClick={() => setFilterExpenseKind(k.id)}
-                    className={`px-2.5 py-1 text-xs rounded-lg transition-colors ${
-                      filterExpenseKind === k.id
-                        ? 'bg-[var(--rose-gold)] text-white'
-                        : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    {k.label}
-                  </button>
-                ))}
-              </>
-            )}
-            {mode !== 'incomes' && (
-              <button
-                type="button"
-                onClick={() => setFilterItemizedOnly((prev) => !prev)}
-                className={`ml-2 px-2.5 py-1 text-xs rounded-lg transition-colors inline-flex items-center gap-1 font-medium ${
-                  filterItemizedOnly
-                    ? 'bg-[var(--pink-primary)] text-white'
-                    : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)]'
-                }`}
-              >
-                <ShoppingBag className="w-3 h-3" />
-                <span>🛍️ Con desglose de compra</span>
-              </button>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setSearchQuery('');
-              setFilterMonth('all');
-              setFilterYear('all');
-              setFilterCategory('all');
-              setFilterCurrency('all');
-              setFilterType('all');
-              setFilterStatus('all');
-              setFilterWallet('all');
-              setFilterExpenseKind('all');
-              setFilterItemizedOnly(false);
-            }}
-            className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline"
-          >
-            Limpiar filtros
-          </button>
-        </div>
-      </div>
-
-      {/* Tabla de Registros */}
-      <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden">
-        {filtered.length === 0 ? (
-          <div className="p-10 text-center space-y-2">
-            <p className="text-sm font-medium text-[var(--text-primary)]">
-              No se encontraron movimientos con los filtros seleccionados.
-            </p>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Prueba ajustando la búsqueda o registra un nuevo movimiento.
-            </p>
-          </div>
-        ) : (
-          <>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[11px] font-semibold text-[var(--text-secondary)]">
-                    <th className="py-3 px-4">Fecha y Hora</th>
-                    <th className="py-3 px-4">Descripción · Billetera</th>
-                    <th className="py-3 px-4">Categoría</th>
-                    <th className="py-3 px-4">Estado</th>
-                    <th className="py-3 px-4 text-right">Importe y equivalente</th>
-                    <th className="py-3 px-4 text-right">Consolidado USD</th>
-                    <th className="py-3 px-4 text-right">Acciones</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border-divider)] text-xs">
-                  {filtered.slice(0, visibleCount).map((txn) => {
-                    const cat = categories.find((c) => c.id === txn.categoryId);
-                    const wallet = wallets.find((w) => w.id === txn.walletId);
-                    const isCompleted = esTransaccionCompletada(txn);
-                    const rateForRow = txn.exchangeRate || activeRate;
-                    const timeInfo = obtenerInfoHoraProcesoTransaccion(txn, locale);
-                    return (
-                      <tr
-                        key={txn.id}
-                        className="hover:bg-[var(--surface-subtle)]/60 transition-colors"
-                      >
-                        <td className="py-3 px-4 font-mono-tabular text-[var(--text-secondary)] whitespace-nowrap">
-                          <div className="font-semibold text-[var(--text-primary)]">
-                            {txn.date}
-                          </div>
-                          <div className="text-[10px] text-[var(--text-secondary)]">
-                            Hora: {timeInfo.timeFormatted}
-                          </div>
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-medium text-[var(--text-primary)]">
-                              {txn.description}
-                            </span>
-                            {(txn.storeName ||
-                              (txn.purchasedItems &&
-                                txn.purchasedItems.length > 0)) && (
-                              <button
-                                type="button"
-                                onClick={() => toggleExpandTxn(txn.id)}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--pink-light)] text-[var(--pink-primary)] border border-[var(--pink-primary)]/30 hover:opacity-90 transition-opacity"
-                                title="Haz clic para ver u ocultar qué compraste en esta oportunidad"
-                              >
-                                <ShoppingBag className="w-3 h-3" />
-                                <span>
-                                  {txn.storeName || 'Compra detallada'}
-                                  {txn.purchasedItems &&
-                                  txn.purchasedItems.length > 0
-                                    ? ` · ${txn.purchasedItems.reduce((acc, it) => acc + (it.quantity || 1), 0)} art.`
-                                    : ''}
-                                </span>
-                                <span className="underline ml-0.5">
-                                  {expandedTxnIds[txn.id] ? 'Ocultar' : 'Ver detalle'}
-                                </span>
-                              </button>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-[var(--text-secondary)] flex flex-wrap items-center gap-1.5 mt-0.5">
-                            {wallet && (
-                              <span className="inline-flex items-center gap-1 font-medium text-[var(--text-primary)]">
-                                <span
-                                  className="w-2 h-2 rounded-full"
-                                  style={{ backgroundColor: wallet.color }}
-                                />
-                                {wallet.name}
-                                <span>·</span>
-                              </span>
-                            )}
-                            <span>
-                              {txn.type === 'income' ? 'Ingreso' : 'Gasto'}
-                            </span>
-                            {txn.expenseType && (
-                              <>
-                                <span>·</span>
-                                <span>
-                                  {txn.expenseType === 'fixed'
-                                    ? 'Gasto fijo'
-                                    : 'Gasto variable'}
-                                </span>
-                              </>
-                            )}
-                            {txn.isRecurring && (
-                              <>
-                                <span>·</span>
-                                <span className="text-[var(--lavender-accent)]">Recurrente</span>
-                              </>
-                            )}
-                            {txn.source && (
-                              <>
-                                <span>·</span>
-                                <span>Fuente: {txn.source}</span>
-                              </>
-                            )}
-                            {txn.paymentMethod && (
-                              <>
-                                <span>·</span>
-                                <span>{txn.paymentMethod}</span>
-                              </>
-                            )}
-                          </div>
-
-                          {/* Desglose de artículos comprados (Tipo Farmatodo) */}
-                          {txn.purchasedItems &&
-                            txn.purchasedItems.length > 0 && (
-                              <div className="mt-2">
-                                {!expandedTxnIds[txn.id] ? (
-                                  <div
-                                    onClick={() => toggleExpandTxn(txn.id)}
-                                    className="flex flex-wrap items-center gap-1 cursor-pointer"
-                                  >
-                                    {txn.purchasedItems.slice(0, 4).map((item) => (
-                                      <span
-                                        key={item.id}
-                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[10px] text-[var(--text-primary)]"
-                                      >
-                                        <strong className="text-[var(--pink-primary)] font-mono-tabular">
-                                          {item.quantity}x
-                                        </strong>{' '}
-                                        {item.name}
-                                      </span>
-                                    ))}
-                                    {txn.purchasedItems.length > 4 && (
-                                      <span className="text-[10px] font-semibold text-[var(--pink-primary)] underline">
-                                        +{txn.purchasedItems.length - 4} más...
-                                      </span>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <div className="p-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--pink-primary)]/30 space-y-1.5">
-                                    <div className="flex items-center justify-between text-[10px] font-semibold text-[var(--text-secondary)] border-b border-[var(--border-hairline)] pb-1">
-                                      <span>
-                                        🛍️ Desglose de compra
-                                        {txn.storeName ? ` en ${txn.storeName}` : ''} (
-                                        {txn.purchasedItems.length} productos)
-                                      </span>
-                                      <span className="font-mono-tabular text-[var(--text-primary)]">
-                                        Total pagado:{' '}
-                                        {formatearMonto(
-                                          txn.amount,
-                                          txn.currency,
-                                          locale
-                                        )}
-                                      </span>
-                                    </div>
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
-                                      {txn.purchasedItems.map((item) => (
-                                        <div
-                                          key={item.id}
-                                          className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] text-[11px]"
-                                        >
-                                          <span className="text-[var(--text-primary)] truncate">
-                                            <strong className="text-[var(--pink-primary)] font-mono-tabular mr-1">
-                                              {item.quantity}x
-                                            </strong>
-                                            {item.name}
-                                          </span>
-                                          {item.unitPrice != null &&
-                                            item.unitPrice > 0 && (
-                                              <span className="font-mono-tabular text-[10px] text-[var(--text-secondary)] shrink-0">
-                                                {formatearMonto(
-                                                  item.unitPrice * item.quantity,
-                                                  txn.currency,
-                                                  locale
-                                                )}
-                                              </span>
-                                            )}
-                                        </div>
-                                      ))}
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                        </td>
-                        <td className="py-3 px-4 text-[var(--text-primary)] whitespace-nowrap">
-                          <span className="inline-flex items-center gap-1.5">
-                            <span
-                              className="w-2.5 h-2.5 rounded-xs shrink-0"
-                              style={{
-                                backgroundColor: cat?.color || '#C86D85',
-                              }}
-                            />
-                            {cat?.name || 'General'}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => onToggleStatus(txn)}
-                            title="Haz clic para cambiar entre Completado y Pendiente"
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-opacity hover:opacity-85 ${
-                              isCompleted
-                                ? 'bg-[var(--income-bg)] text-[var(--income-color)]'
-                                : 'bg-[var(--lavender-soft)] text-[var(--lavender-text)]'
-                            }`}
-                          >
-                            {isCompleted ? (
-                              <>
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Completado</span>
-                              </>
-                            ) : (
-                              <>
-                                <Clock className="w-3.5 h-3.5" />
-                                <span>Pendiente</span>
-                              </>
-                            )}
-                          </button>
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono-tabular text-[var(--text-primary)] whitespace-nowrap">
-                          <div className="font-semibold">
-                            {formatearMonto(txn.amount, txn.currency, locale)}
-                          </div>
-                          <div className="text-[11px] text-[var(--text-secondary)]">
-                            ≈{' '}
-                            {txn.currency === 'VES'
-                              ? formatearMonto(txn.amountUsd, 'USD', locale)
-                              : formatearMonto(txn.amountUsd * rateForRow, 'VES', locale)}
-                          </div>
-                          {txn.currency === 'VES' && txn.exchangeRate && (
-                            <div className="text-[10px] text-[var(--text-secondary)]">
-                              Tasa {txn.exchangeRateSource === 'bcv' ? 'BCV' : 'Manual'}:{' '}
-                              {formatearTasa(txn.exchangeRate, locale)} Bs
-                            </div>
-                          )}
-                        </td>
-                        <td
-                          className={`py-3 px-4 text-right font-mono-tabular font-semibold whitespace-nowrap ${
-                            !isCompleted
-                              ? 'text-[var(--text-secondary)]'
-                              : txn.type === 'income'
-                                ? 'text-[var(--income-color)]'
-                                : 'text-[var(--expense-color)]'
-                          }`}
-                        >
-                          <div>
-                            {txn.type === 'income' ? '+' : '-'}
-                            {formatearMonto(txn.amountUsd, 'USD', locale)}
-                          </div>
-                          <div className="text-[10px] font-normal text-[var(--text-secondary)]">
-                            ≈ {formatearMonto(txn.amountUsd * activeRate, 'VES', locale)}
-                          </div>
-                        </td>
-                        <td className="py-3 px-4 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => onEdit(txn)}
-                              className="p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg"
-                              title="Editar registro"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDuplicate(txn)}
-                              className="p-1.5 text-[var(--text-secondary)] hover:text-[var(--lavender-accent)] rounded-lg"
-                              title="Duplicar registro"
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDelete(txn)}
-                              className="p-1.5 text-[var(--text-secondary)] hover:text-[var(--expense-color)] rounded-lg"
-                              title="Eliminar registro"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            {filtered.length > visibleCount && (
-              <div className="p-4 border-t border-[var(--border-hairline)] text-center">
-                <button
-                  type="button"
-                  onClick={() => setVisibleCount((prev) => prev + 25)}
-                  className="px-4 py-2 text-xs font-medium text-[var(--pink-primary)] hover:text-[var(--pink-dark)] underline"
-                >
-                  Mostrar más movimientos ({filtered.length - visibleCount}{' '}
-                  restantes)
-                </button>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    </div>
-  );
-};
-
-/* ============================================================================
- * 1B. MÓDULO DE BILLETERAS Y SEGMENTACIÓN DE CUENTAS (WALLETS)
- * ============================================================================ */
-const WalletsModuleView: React.FC<{
-  appData: AppDataSchema;
-  setAppData: React.Dispatch<React.SetStateAction<AppDataSchema>>;
-  resumenBilleteras: ResumenBilleteraItem[];
-  resumenMes: ReturnType<typeof calcularResumenFinanciero>;
-  selectedMonth: string;
-  effectiveConversionRate: number | null;
-  locale: 'es-VE' | 'en-US';
-  showToast: (t: string, k?: 'success' | 'error' | 'info') => void;
-  onNewTransaction: (walletId?: string, type?: TransactionType) => void;
-  onOpenThirdPartyReload: (wallet: WalletAccount) => void;
-  onOpenBonusCard: (
-    wallet: WalletAccount,
-    tab?: 'load_bonus' | 'transfer_to_bank'
-  ) => void;
-}> = ({
-  appData,
-  setAppData,
-  resumenBilleteras,
-  resumenMes,
-  selectedMonth,
-  effectiveConversionRate,
-  locale,
-  showToast,
-  onNewTransaction,
-  onOpenThirdPartyReload,
-  onOpenBonusCard,
-}) => {
-  const [editingWallet, setEditingWallet] = useState<WalletAccount | null>(null);
-  const [name, setName] = useState('');
-  const [banco, setBanco] = useState('');
-  const [walletType, setWalletType] = useState<WalletKind>('digital_usd');
-  const [currency, setCurrency] = useState<CurrencyCode>('USD');
-  const [initialBalanceStr, setInitialBalanceStr] = useState('0');
-  const [comisionPagoMovilStr, setComisionPagoMovilStr] = useState('0.3');
-  const [comisionTransferenciaTipo, setComisionTransferenciaTipo] = useState<
-    'fixed_ves' | 'percent'
-  >('fixed_ves');
-  const [comisionTransferenciaStr, setComisionTransferenciaStr] = useState('54');
-  const [color, setColor] = useState('#7C6A96');
-  const [notes, setNotes] = useState('');
-  const [isThirdPartyExpenseAccount, setIsThirdPartyExpenseAccount] =
-    useState<boolean>(false);
-  const [isPassThroughAccount, setIsPassThroughAccount] =
-    useState<boolean>(false);
-  const [hidePassThroughHistory, setHidePassThroughHistory] =
-    useState<boolean>(false);
-  const [beneficiaryName, setBeneficiaryName] = useState<string>('');
-  const [isBonusCard, setIsBonusCard] = useState<boolean>(false);
-  const [isCash, setIsCash] = useState<boolean>(false);
-
-  // Vista activa para no saturar: 'single' (Explorar 1 cuenta seleccionada), 'reorder' (Ordenar cuentas), 'transfer' (Transferir entre cuentas), 'form' (Crear/Editar cuenta)
-  const [activeViewTab, setActiveViewTab] = useState<
-    'single' | 'reorder' | 'transfer' | 'form'
-  >('single');
-  const [showInactiveWallets, setShowInactiveWallets] =
-    useState<boolean>(false);
-  const [dragOverWalletId, setDragOverWalletId] = useState<string | null>(null);
-
-  const moveWalletToPosition = (
-    walletId: string,
-    targetIndex: number,
-    notify: boolean = false
-  ) => {
-    setAppData((prev) => {
-      const list = [...(prev.wallets || INITIAL_WALLETS)].sort((a, b) => {
-        const oa =
-          typeof a.sortOrder === 'number'
-            ? a.sortOrder
-            : Number.MAX_SAFE_INTEGER;
-        const ob =
-          typeof b.sortOrder === 'number'
-            ? b.sortOrder
-            : Number.MAX_SAFE_INTEGER;
-        return oa - ob;
-      });
-      const fromIdx = list.findIndex((w) => w.id === walletId);
-      const boundedTarget = Math.max(
-        0,
-        Math.min(list.length - 1, targetIndex)
-      );
-      if (fromIdx < 0 || fromIdx === boundedTarget) return prev;
-      const [moved] = list.splice(fromIdx, 1);
-      list.splice(boundedTarget, 0, moved);
-      const normalized = list.map((w, idx) => ({
-        ...w,
-        sortOrder: idx,
-      }));
-      if (notify) {
-        showToast(
-          `"${moved.name}" colocada en la posición ${boundedTarget + 1}º.`,
-          'info'
-        );
-      }
-      return {
-        ...prev,
-        wallets: normalized,
-      };
-    });
-  };
-
-  const moveWalletBeforeOrAfterTarget = (
-    draggedId: string,
-    targetId: string
-  ) => {
-    if (!draggedId || !targetId || draggedId === targetId) return;
-    setAppData((prev) => {
-      const list = [...(prev.wallets || INITIAL_WALLETS)].sort((a, b) => {
-        const oa =
-          typeof a.sortOrder === 'number'
-            ? a.sortOrder
-            : Number.MAX_SAFE_INTEGER;
-        const ob =
-          typeof b.sortOrder === 'number'
-            ? b.sortOrder
-            : Number.MAX_SAFE_INTEGER;
-        return oa - ob;
-      });
-      const fromIdx = list.findIndex((w) => w.id === draggedId);
-      const toIdx = list.findIndex((w) => w.id === targetId);
-      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return prev;
-      const [moved] = list.splice(fromIdx, 1);
-      list.splice(toIdx, 0, moved);
-      const normalized = list.map((w, idx) => ({
-        ...w,
-        sortOrder: idx,
-      }));
-      showToast(
-        `"${moved.name}" movida a la posición ${toIdx + 1}º.`,
-        'info'
-      );
-      return {
-        ...prev,
-        wallets: normalized,
-      };
-    });
-  };
-
-  const selectableWallets = useMemo(() => {
-    const filtered = showInactiveWallets
-      ? resumenBilleteras
-      : resumenBilleteras.filter((wb) => wb.wallet.active);
-    return filtered.length > 0 ? filtered : resumenBilleteras;
-  }, [resumenBilleteras, showInactiveWallets]);
-
-  const [selectedWalletInspect, setSelectedWalletInspect] = useState<string>(
-    () =>
-      resumenBilleteras.find((w) => w.wallet.active)?.wallet.id ||
-      resumenBilleteras[0]?.wallet.id ||
-      ''
-  );
-
-  const selectedWalletEntry = useMemo(() => {
-    return (
-      selectableWallets.find((wb) => wb.wallet.id === selectedWalletInspect) ||
-      selectableWallets[0] ||
-      null
-    );
-  }, [selectableWallets, selectedWalletInspect]);
-
-  const effectiveSelectedWalletId = selectedWalletEntry?.wallet.id || '';
-
-  const activeRate =
-    effectiveConversionRate ||
-    appData.settings.lastOfficialRate ||
-    appData.settings.defaultExchangeRate ||
-    450;
-
-  const parsedInitialNumber = useMemo(() => {
-    const n = Number(initialBalanceStr.replace(',', '.'));
-    return Number.isFinite(n) ? n : 0;
-  }, [initialBalanceStr]);
-
-  const resetForm = () => {
-    setEditingWallet(null);
-    setName('');
-    setBanco('');
-    setWalletType('digital_usd');
-    setCurrency('USD');
-    setInitialBalanceStr('0');
-    setComisionPagoMovilStr('0.3');
-    setComisionTransferenciaTipo('fixed_ves');
-    setComisionTransferenciaStr('54');
-    setColor('#7C6A96');
-    setNotes('');
-    setIsThirdPartyExpenseAccount(false);
-    setIsPassThroughAccount(false);
-    setHidePassThroughHistory(false);
-    setBeneficiaryName('');
-    setIsBonusCard(false);
-    setIsCash(false);
-  };
-
-  const handleStartEditWallet = (wb: ResumenBilleteraItem) => {
-    const wBonus =
-      Boolean(wb.wallet.isBonusCard) ||
-      (wb.wallet.banco || '').toLowerCase().includes('todoticket') ||
-      wb.wallet.name.toLowerCase().includes('todoticket');
-    const wCash = esBilleteraEfectivo(wb.wallet);
-    const nextTrTipo =
-      wb.wallet.comisionTransferenciaTipo || (wBonus ? 'percent' : 'fixed_ves');
-    setEditingWallet(wb.wallet);
-    setName(wb.wallet.name);
-    setBanco(wb.wallet.banco || '');
-    setWalletType(wb.wallet.type);
-    setCurrency(wb.wallet.currency);
-    setInitialBalanceStr(
-      String(
-        wb.wallet.currency === 'VES'
-          ? Number(wb.initialBalanceNominal.toFixed(2))
-          : Number(wb.wallet.initialBalanceUsd.toFixed(2))
-      )
-    );
-    setComisionPagoMovilStr(
-      wb.wallet.comisionPagoMovil != null
-        ? String(wb.wallet.comisionPagoMovil)
-        : wb.wallet.currency === 'VES'
-          ? '0.3'
-          : '0'
-    );
-    setComisionTransferenciaTipo(nextTrTipo);
-    setComisionTransferenciaStr(
-      wb.wallet.comisionTransferencia != null
-        ? String(
-            nextTrTipo === 'fixed_ves' &&
-              wb.wallet.comisionTransferencia < 1 &&
-              wb.wallet.comisionTransferencia > 0
-              ? 54
-              : wb.wallet.comisionTransferencia
-          )
-        : nextTrTipo === 'percent'
-          ? '1.5'
-          : wb.wallet.currency === 'VES'
-            ? '54'
-            : '0'
-    );
-    setColor(wb.wallet.color);
-    setNotes(wb.wallet.notes || '');
-    setIsThirdPartyExpenseAccount(Boolean(wb.wallet.isThirdPartyExpenseAccount));
-    setIsPassThroughAccount(Boolean(wb.wallet.isPassThroughAccount));
-    setHidePassThroughHistory(Boolean(wb.wallet.hidePassThroughHistory));
-    setBeneficiaryName(wb.wallet.beneficiaryName || '');
-    setIsBonusCard(wBonus);
-    setIsCash(wCash);
-    setActiveViewTab('form');
-  };
-
-  const handleSaveWallet = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) {
-      showToast('Escribe el nombre de la billetera o cuenta.', 'error');
-      return;
-    }
-
-    const parsedInitial = Number(initialBalanceStr.replace(',', '.')) || 0;
-    const parsedComisionPagoMovil = isCash
-      ? 0
-      : Math.max(0, Number(comisionPagoMovilStr.replace(',', '.')) || 0);
-    const parsedComisionTransferencia = isCash
-      ? 0
-      : Math.max(0, Number(comisionTransferenciaStr.replace(',', '.')) || 0);
-
-    const isVes = currency === 'VES';
-    const effectiveType: WalletKind = isCash
-      ? isVes
-        ? 'cash_ves'
-        : 'cash_usd'
-      : walletType === 'cash_ves' || walletType === 'cash_usd'
-        ? isVes
-          ? 'bank_ves'
-          : 'digital_usd'
-        : walletType;
-
-    const initialBalanceVes = isVes
-      ? Number(parsedInitial.toFixed(2))
-      : Number((parsedInitial * activeRate).toFixed(2));
-    const initialBalanceUsd = isVes
-      ? activeRate > 0
-        ? Number((parsedInitial / activeRate).toFixed(6))
-        : 0
-      : Number(parsedInitial.toFixed(6));
-
-    const newWallet: WalletAccount = {
-      id: editingWallet
-        ? editingWallet.id
-        : `wallet_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name: name.trim(),
-      banco: isCash ? undefined : banco.trim() || undefined,
-      type: effectiveType,
-      currency,
-      initialBalanceUsd,
-      initialBalanceVes,
-      comisionPagoMovil: parsedComisionPagoMovil,
-      comisionTransferenciaTipo,
-      comisionTransferencia: parsedComisionTransferencia,
-      color,
-      active: editingWallet ? editingWallet.active : true,
-      notes: notes.trim() || undefined,
-      isThirdPartyExpenseAccount: Boolean(
-        isThirdPartyExpenseAccount && !isPassThroughAccount
-      ),
-      isPassThroughAccount: Boolean(isPassThroughAccount),
-      hidePassThroughHistory: Boolean(
-        isPassThroughAccount && hidePassThroughHistory
-      ),
-      beneficiaryName:
-        (isThirdPartyExpenseAccount || isPassThroughAccount) &&
-        beneficiaryName.trim()
-          ? beneficiaryName.trim()
-          : undefined,
-      isBonusCard: Boolean(isBonusCard && !isCash),
-      isCash: Boolean(isCash),
-      sortOrder: editingWallet?.sortOrder,
-    };
-
-    setAppData((prev) => {
-      const currentWallets = prev.wallets || INITIAL_WALLETS;
-      const exists = currentWallets.some((w) => w.id === newWallet.id);
-      const nextList = exists
-        ? currentWallets.map((w) =>
-            w.id === newWallet.id
-              ? { ...newWallet, sortOrder: w.sortOrder }
-              : w
-          )
-        : [
-            ...currentWallets,
-            { ...newWallet, sortOrder: currentWallets.length },
-          ];
-      return {
-        ...prev,
-        wallets: nextList,
-      };
-    });
-
-    showToast(
-      editingWallet
-        ? `Billetera "${newWallet.name}" actualizada.`
-        : `Billetera "${newWallet.name}" creada con saldo inicial en ${isVes ? 'Bolívares (Bs)' : currency}.`,
-      'success'
-    );
-    setSelectedWalletInspect(newWallet.id);
-    resetForm();
-    setActiveViewTab('single');
-  };
-
-  const kindLabels: Record<WalletKind, string> = {
-    digital_usd: 'Zelle / Billetera Digital USD',
-    bank_ves: 'Banco Nacional (Bs / Pago Móvil)',
-    bank_usd: 'Cuenta Bancaria en USD',
-    cash_usd: 'Efectivo USD ($)',
-    cash_ves: 'Efectivo Bolívares (Bs)',
-    other: 'Otra cuenta',
-  };
-
-  const [walletStatementScope, setWalletStatementScope] = useState<
-    'all' | 'month'
-  >('all');
-  const [walletStatementTypeFilter, setWalletStatementTypeFilter] = useState<
-    'all' | 'DEBITO' | 'CREDITO'
-  >('all');
-  const [walletStatementSearch, setWalletStatementSearch] =
-    useState<string>('');
-  const [showStatementEquiv, setShowStatementEquiv] = useState<boolean>(false);
-  const [confirmClearPassThroughId, setConfirmClearPassThroughId] = useState<
-    string | null
-  >(null);
-  const [editingStatementRow, setEditingStatementRow] = useState<{
-    rowId: string;
-    rawId: string;
-    sourceKind: 'txn' | 'tr' | 'sav' | 'rom';
-    descriptionInput: string;
-    amountInput: string;
-    currencyInput: CurrencyCode;
-    dateInput: string;
-    exchangeRateInput: string;
-  } | null>(null);
-
-  const walletTransactions = useMemo(() => {
-    if (!effectiveSelectedWalletId) return [];
-    return appData.transactions
-      .filter(
-        (t) =>
-          t.walletId === effectiveSelectedWalletId ||
-          t.thirdPartyTargetWalletId === effectiveSelectedWalletId
-      )
-      .sort((a, b) => compararTransaccionesRecientesPrimero(a, b));
-  }, [appData.transactions, effectiveSelectedWalletId]);
-
-  const handleStartEditStatementRow = (row: {
-    id: string;
-    rawId: string;
-    sourceKind: 'txn' | 'tr' | 'sav' | 'rom';
-    date: string;
-    description: string;
-    amountNominal: number;
-  }) => {
-    const isVesWallet = selectedWalletEntry?.wallet.currency === 'VES';
-    if (row.sourceKind === 'txn') {
-      const found = (appData.transactions || []).find((t) => t.id === row.rawId);
-      if (found) {
-        const cur: CurrencyCode = isVesWallet ? 'VES' : found.currency || 'USD';
-        const nominalToEdit =
-          cur === 'VES'
-            ? found.currency === 'VES' && Number.isFinite(found.amount)
-              ? found.amount
-              : Number(
-                  (
-                    (Number(found.amountUsd) || 0) *
-                    (found.exchangeRate && found.exchangeRate > 0
-                      ? found.exchangeRate
-                      : activeRate)
-                  ).toFixed(2)
-                )
-            : Number((Number(found.amountUsd) || found.amount || 0).toFixed(2));
-        setEditingStatementRow({
-          rowId: row.id,
-          rawId: row.rawId,
-          sourceKind: 'txn',
-          descriptionInput: found.description || row.description,
-          amountInput: String(nominalToEdit),
-          currencyInput: cur,
-          dateInput: found.date || row.date,
-          exchangeRateInput: String(
-            found.exchangeRate && found.exchangeRate > 0
-              ? found.exchangeRate
-              : activeRate || 450
-          ),
-        });
-        return;
-      }
-    }
-    setEditingStatementRow({
-      rowId: row.id,
-      rawId: row.rawId,
-      sourceKind: row.sourceKind,
-      descriptionInput: row.description,
-      amountInput: String(row.amountNominal),
-      currencyInput: isVesWallet ? 'VES' : 'USD',
-      dateInput: row.date,
-      exchangeRateInput: String(activeRate || 450),
-    });
-  };
-
-  const handleSaveEditedStatementRow = () => {
-    if (!editingStatementRow) return;
-    const parsedAmt = Number(editingStatementRow.amountInput);
-    if (!Number.isFinite(parsedAmt) || parsedAmt < 0) {
-      showToast('Ingresa un monto válido (mayor o igual a 0).', 'error');
-      return;
-    }
-    const cleanAmt = Number(parsedAmt.toFixed(2));
-    const cur = editingStatementRow.currencyInput;
-    const rateVal =
-      Number(editingStatementRow.exchangeRateInput) > 0
-        ? Number(editingStatementRow.exchangeRateInput)
-        : activeRate > 0
-          ? activeRate
-          : 450;
-    const computedUsd =
-      cur === 'USD'
-        ? cleanAmt
-        : rateVal > 0
-          ? Number((cleanAmt / rateVal).toFixed(6))
-          : 0;
-    const cleanDesc = editingStatementRow.descriptionInput.trim();
-    const cleanDate = editingStatementRow.dateInput;
-
-    if (editingStatementRow.sourceKind === 'txn') {
-      setAppData((prev) => {
-        const nextTransactions = (prev.transactions || []).map((t) => {
-          if (t.id !== editingStatementRow.rawId) return t;
-          return {
-            ...t,
-            date: cleanDate || t.date,
-            description: cleanDesc || t.description,
-            amount: cleanAmt,
-            currency: cur,
-            exchangeRate: cur === 'VES' ? rateVal : null,
-            amountUsd: computedUsd,
-          };
-        });
-
-        const nextAppCredits = (prev.appCredits || []).map((cred) => {
-          if (cred.depositTransactionId === editingStatementRow.rawId) {
-            return {
-              ...cred,
-              depositCurrency: cur,
-              depositAmountNominal: cleanAmt,
-              depositGrossAmountNominal: cleanAmt,
-              depositExchangeRate: cur === 'VES' ? rateVal : null,
-            };
-          }
-          return cred;
-        });
-
-        return {
-          ...prev,
-          transactions: nextTransactions,
-          appCredits: nextAppCredits,
-        };
-      });
-      setEditingStatementRow(null);
-      showToast(
-        `Movimiento actualizado a ${formatearMonto(cleanAmt, cur, locale)}.`,
-        'success'
-      );
-      return;
-    }
-
-    if (editingStatementRow.sourceKind === 'tr') {
-      setAppData((prev) => ({
-        ...prev,
-        walletTransfers: (prev.walletTransfers || []).map((tr) => {
-          if (tr.id !== editingStatementRow.rawId) return tr;
-          const isSrc = tr.sourceWalletId === selectedWalletEntry?.wallet.id;
-          const isDst = tr.destinationWalletId === selectedWalletEntry?.wallet.id;
-          return {
-            ...tr,
-            date: cleanDate || tr.date,
-            notes: cleanDesc || tr.notes,
-            amountOut: isSrc ? cleanAmt : tr.amountOut,
-            amountIn: isDst ? cleanAmt : tr.amountIn,
-          };
-        }),
-      }));
-      setEditingStatementRow(null);
-      showToast('Transferencia actualizada.', 'success');
-      return;
-    }
-
-    if (editingStatementRow.sourceKind === 'sav') {
-      setAppData((prev) => ({
-        ...prev,
-        savings: (prev.savings || []).map((sav) =>
-          sav.id === editingStatementRow.rawId
-            ? {
-                ...sav,
-                date: cleanDate || sav.date,
-                description: cleanDesc || sav.description,
-                amountUsd: computedUsd,
-                originalCurrency: cur,
-                originalAmountVes: cur === 'VES' ? cleanAmt : null,
-                exchangeRateUsed: cur === 'VES' ? rateVal : sav.exchangeRateUsed,
-              }
-            : sav
-        ),
-      }));
-      setEditingStatementRow(null);
-      showToast('Movimiento de ahorro actualizado.', 'success');
-      return;
-    }
-
-    if (editingStatementRow.sourceKind === 'rom') {
-      setAppData((prev) => ({
-        ...prev,
-        romanceFund: prev.romanceFund
-          ? {
-              ...prev.romanceFund,
-              movements: (prev.romanceFund.movements || []).map((mov) =>
-                mov.id === editingStatementRow.rawId
-                  ? {
-                      ...mov,
-                      date: cleanDate || mov.date,
-                      planName: cleanDesc || mov.planName,
-                      amount: cleanAmt,
-                      currency: cur,
-                      exchangeRate: cur === 'VES' ? rateVal : null,
-                      amountUsd: computedUsd,
-                    }
-                  : mov
-              ),
-            }
-          : prev.romanceFund,
-      }));
-      setEditingStatementRow(null);
-      showToast('Movimiento del fondo de citas actualizado.', 'success');
-    }
-  };
-
-  const handleDeleteStatementRow = (row: {
-    id: string;
-    rawId: string;
-    sourceKind: 'txn' | 'tr' | 'sav' | 'rom';
-    description: string;
-  }) => {
-    if (row.sourceKind === 'txn') {
-      setAppData((prev) => {
-        const nextTransactions = (prev.transactions || []).filter(
-          (t) => t.id !== row.rawId && t.parentTransactionId !== row.rawId
-        );
-        const nextAppCredits = (prev.appCredits || []).map((cred) => {
-          if (cred.depositTransactionId === row.rawId) {
-            return {
-              ...cred,
-              depositTransactionId: null,
-              depositAmountNominal: null,
-              depositGrossAmountNominal: null,
-            };
-          }
-          return cred;
-        });
-        return {
-          ...prev,
-          transactions: nextTransactions,
-          appCredits: nextAppCredits,
-        };
-      });
-      if (editingStatementRow?.rowId === row.id) {
-        setEditingStatementRow(null);
-      }
-      showToast('Movimiento eliminado del estado de cuenta.', 'info');
-      return;
-    }
-
-    if (row.sourceKind === 'tr') {
-      setAppData((prev) => ({
-        ...prev,
-        walletTransfers: (prev.walletTransfers || []).filter(
-          (tr) => tr.id !== row.rawId
-        ),
-      }));
-      showToast('Transferencia eliminada de la cuenta.', 'info');
-      return;
-    }
-
-    if (row.sourceKind === 'sav') {
-      setAppData((prev) => ({
-        ...prev,
-        savings: (prev.savings || []).filter((s) => s.id !== row.rawId),
-      }));
-      showToast('Movimiento de ahorro eliminado.', 'info');
-      return;
-    }
-
-    if (row.sourceKind === 'rom') {
-      setAppData((prev) => ({
-        ...prev,
-        romanceFund: prev.romanceFund
-          ? {
-              ...prev.romanceFund,
-              movements: (prev.romanceFund.movements || []).filter(
-                (m) => m.id !== row.rawId
-              ),
-            }
-          : prev.romanceFund,
-      }));
-      showToast('Movimiento eliminado.', 'info');
-    }
-  };
-
-  const handleClearPassThroughWallet = (walletIdToClear: string, walletName: string) => {
-    setAppData((prev) => {
-      const removedTxnIds = new Set(
-        (prev.transactions || [])
-          .filter(
-            (t) =>
-              t.walletId === walletIdToClear ||
-              t.thirdPartyTargetWalletId === walletIdToClear
-          )
-          .map((t) => t.id)
-      );
-      const nextTransactions = (prev.transactions || []).filter(
-        (t) => !removedTxnIds.has(t.id) && (!t.parentTransactionId || !removedTxnIds.has(t.parentTransactionId))
-      );
-      const nextWalletTransfers = (prev.walletTransfers || []).filter(
-        (tr) =>
-          tr.sourceWalletId !== walletIdToClear &&
-          tr.destinationWalletId !== walletIdToClear
-      );
-      const nextWallets = (prev.wallets || INITIAL_WALLETS).map((w) =>
-        w.id === walletIdToClear
-          ? { ...w, initialBalanceUsd: 0, initialBalanceVes: 0 }
-          : w
-      );
-      const nextAppCredits = (prev.appCredits || []).map((cred) => {
-        if (
-          cred.depositWalletId === walletIdToClear ||
-          (cred.depositTransactionId && removedTxnIds.has(cred.depositTransactionId))
-        ) {
-          return {
-            ...cred,
-            depositTransactionId: null,
-            depositAmountNominal: null,
-            depositGrossAmountNominal: null,
-          };
-        }
-        return cred;
-      });
-      return {
-        ...prev,
-        wallets: nextWallets,
-        transactions: nextTransactions,
-        walletTransfers: nextWalletTransfers,
-        appCredits: nextAppCredits,
-      };
-    });
-    setConfirmClearPassThroughId(null);
-    setEditingStatementRow(null);
-    showToast(
-      `La cuenta "${walletName}" quedó limpia en 0,00.`,
-      'success'
-    );
-  };
-
-  const handleFixDoubleConvertedTxn = (txn: Transaction) => {
-    const rateUsed =
-      txn.exchangeRate && Number.isFinite(txn.exchangeRate) && txn.exchangeRate > 1
-        ? txn.exchangeRate
-        : activeRate > 1
-          ? activeRate
-          : 450;
-    // El usuario ingresó el monto en Bolívares pero quedó guardado como USD (o multiplicado dos veces).
-    // El valor original en Bolívares es txn.amount (si era p.ej. 17759.60 guardado con currency: 'USD')
-    // o bien (txn.amount / rateUsed) si ya estaba multiplicado.
-    const correctedVes =
-      txn.currency === 'USD' && txn.amount > 500
-        ? Number(txn.amount.toFixed(2))
-        : Number(((txn.amount || txn.amountUsd * rateUsed) / rateUsed).toFixed(2));
-    const correctedUsd = Number((correctedVes / rateUsed).toFixed(6));
-
-    setAppData((prev) => {
-      const nextWallets = (prev.wallets || INITIAL_WALLETS).map((w) =>
-        w.id === selectedWalletEntry?.wallet.id && w.isPassThroughAccount
-          ? { ...w, currency: 'VES' as CurrencyCode }
-          : w
-      );
-      const nextTransactions = (prev.transactions || []).map((t) =>
-        t.id === txn.id
-          ? {
-              ...t,
-              amount: correctedVes,
-              currency: 'VES' as CurrencyCode,
-              exchangeRate: rateUsed,
-              amountUsd: correctedUsd,
-            }
-          : t
-      );
-      const nextAppCredits = (prev.appCredits || []).map((cred) => {
-        if (cred.depositTransactionId === txn.id) {
-          return {
-            ...cred,
-            depositCurrency: 'VES' as CurrencyCode,
-            depositAmountNominal: correctedVes,
-            depositGrossAmountNominal: correctedVes,
-            depositExchangeRate: rateUsed,
-          };
-        }
-        return cred;
-      });
-      return {
-        ...prev,
-        wallets: nextWallets,
-        transactions: nextTransactions,
-        appCredits: nextAppCredits,
-      };
-    });
-    showToast(
-      `Monto corregido a ${formatearMonto(correctedVes, 'VES', locale)} (≈ ${formatearMonto(correctedUsd, 'USD', locale)}).`,
-      'success'
-    );
-  };
-
-  const walletBankStatement = useMemo(() => {
-    if (!selectedWalletEntry) {
-      return {
-        rows: [] as Array<{
-          id: string;
-          rawId: string;
-          sourceKind: 'txn' | 'tr' | 'sav' | 'rom';
-          date: string;
-          formattedDateTime: string;
-          reference: string;
-          description: string;
-          subtitle?: string;
-          dcType: 'DEBITO' | 'CREDITO';
-          amountNominal: number;
-          signedDelta: number;
-          saldoAfter: number;
-          secondaryEquiv: number;
-          timestampMs: number;
-          parentId?: string;
-        }>,
-        pendingRows: [] as Transaction[],
-      };
-    }
-
-    const wb = selectedWalletEntry;
-    const wId = wb.wallet.id;
-    const isVesWallet = wb.wallet.currency === 'VES';
-    const isAccumulatingWallet = Boolean(
-      wb.wallet.isThirdPartyExpenseAccount || wb.wallet.isPassThroughAccount
-    );
-
-    const formatBankDateTime24h = (
-      dateIso: string,
-      record: {
-        date: string;
-        processedAt?: string;
-        createdAt?: string;
-        id?: string;
-        parentTransactionId?: string;
-      }
-    ): { formatted: string; timestampMs: number } => {
-      const parts = (dateIso || '').split('-');
-      const yyyy = parts[0] || '2026';
-      const mm = parts[1] || '01';
-      const dd = parts[2] || '01';
-      const ddmmyyyy = `${dd}-${mm}-${yyyy}`;
-
-      let extracted: Date | null = null;
-      const isoCand = record.processedAt || record.createdAt;
-      if (typeof isoCand === 'string' && (isoCand.includes('T') || isoCand.includes(':'))) {
-        const parsed = new Date(isoCand);
-        if (!Number.isNaN(parsed.getTime())) {
-          extracted = parsed;
-        }
-      }
-      if (!extracted) {
-        const cands = [record.id, record.parentTransactionId].filter(Boolean) as string[];
-        for (const c of cands) {
-          const m = c.match(/(\d{13})/);
-          if (m) {
-            const ms = Number(m[1]);
-            if (Number.isFinite(ms) && ms >= 1577836800000 && ms <= 4102444800000) {
-              extracted = new Date(ms);
-              break;
-            }
-          }
-        }
-      }
-
-      const yNum = Number(yyyy) || 2026;
-      const mNum = (Number(mm) || 1) - 1;
-      const dNum = Number(dd) || 1;
-
-      if (extracted) {
-        const hh = String(extracted.getHours()).padStart(2, '0');
-        const min = String(extracted.getMinutes()).padStart(2, '0');
-        const combined = new Date(
-          yNum,
-          mNum,
-          dNum,
-          extracted.getHours(),
-          extracted.getMinutes(),
-          extracted.getSeconds(),
-          extracted.getMilliseconds()
-        );
-        return {
-          formatted: `${ddmmyyyy} ${hh}:${min}`,
-          timestampMs: combined.getTime(),
-        };
-      }
-
-      const fallback = new Date(yNum, mNum, dNum, 12, 0, 0, 0);
-      return {
-        formatted: `${ddmmyyyy} 12:00`,
-        timestampMs: fallback.getTime(),
-      };
-    };
-
-    const buildReferenceNumber = (idStr: string, dateIso: string, desc: string): string => {
-      const explicitMatch = desc.match(/(?:ref(?:erencia)?[:.\s#-]*)(\d{5,15})/i) || desc.match(/\b(\d{8,14})\b/);
-      if (explicitMatch && explicitMatch[1]) {
-        return explicitMatch[1];
-      }
-      const parts = (dateIso || '').split('-');
-      const ddmmyyyy = `${parts[2] || '01'}${parts[1] || '01'}${parts[0] || '2026'}`;
-      let hash = 0;
-      for (let i = 0; i < idStr.length; i++) {
-        hash = (hash * 31 + idStr.charCodeAt(i)) % 90000;
-      }
-      const prefix5 = String(Math.abs(hash) + 10000).slice(0, 5);
-      return `${prefix5}${ddmmyyyy}`;
-    };
-
-    const rawEntries: Array<{
-      id: string;
-      rawId: string;
-      sourceKind: 'txn' | 'tr' | 'sav' | 'rom';
-      parentId?: string;
-      date: string;
-      formattedDateTime: string;
-      timestampMs: number;
-      reference: string;
-      description: string;
-      subtitle?: string;
-      dcType: 'DEBITO' | 'CREDITO';
-      amountNominal: number;
-      signedDelta: number;
-      secondaryEquiv: number;
-    }> = [];
-
-    const pendingRows: Transaction[] = [];
-
-    // 1. Movimientos en appData.transactions
-    for (const txn of appData.transactions || []) {
-      const isDirectWallet = txn.walletId === wId;
-      const isTargetThirdParty =
-        txn.thirdPartyTargetWalletId === wId &&
-        txn.thirdPartyTargetWalletId !== txn.walletId;
-
-      if (!isDirectWallet && !isTargetThirdParty) continue;
-
-      if (!esTransaccionCompletada(txn)) {
-        pendingRows.push(txn);
-        continue;
-      }
-
-      const valUsd = Number.isFinite(txn.amountUsd) ? txn.amountUsd : 0;
-      const rateUsed =
-        txn.exchangeRate && Number.isFinite(txn.exchangeRate) && txn.exchangeRate > 0
-          ? txn.exchangeRate
-          : activeRate;
-      const valVes =
-        txn.currency === 'VES'
-          ? Number.isFinite(txn.amount)
-            ? txn.amount
-            : valUsd * rateUsed
-          : valUsd * rateUsed;
-
-      const amountNominal = isVesWallet ? valVes : valUsd;
-      const secondaryEquiv = isVesWallet ? valUsd : valVes;
-
-      let dcType: 'DEBITO' | 'CREDITO' = 'DEBITO';
-      if (isAccumulatingWallet) {
-        dcType = 'CREDITO';
-      } else if (isDirectWallet) {
-        dcType = txn.type === 'income' ? 'CREDITO' : 'DEBITO';
-      }
-
-      const signedDelta = dcType === 'CREDITO' ? amountNominal : -amountNominal;
-      const dtInfo = formatBankDateTime24h(txn.date, txn);
-      const originWalletName =
-        isTargetThirdParty && txn.walletId
-          ? (appData.wallets || []).find((w) => w.id === txn.walletId)?.name
-          : undefined;
-
-      rawEntries.push({
-        id: `txn_${txn.id}`,
-        rawId: txn.id,
-        sourceKind: 'txn',
-        parentId: txn.parentTransactionId,
-        date: txn.date,
-        formattedDateTime: dtInfo.formatted,
-        timestampMs: dtInfo.timestampMs,
-        reference: buildReferenceNumber(txn.id, txn.date, txn.description || ''),
-        description: (txn.description || 'OPERACION REGISTRADA').toUpperCase(),
-        subtitle: originWalletName
-          ? `Desde ${originWalletName}`
-          : undefined,
-        dcType,
-        amountNominal: Number(amountNominal.toFixed(2)),
-        signedDelta,
-        secondaryEquiv: Number(secondaryEquiv.toFixed(2)),
-      });
-    }
-
-    // 2. Transferencias entre cuentas (appData.walletTransfers)
-    for (const tr of appData.walletTransfers || []) {
-      const isSource = tr.sourceWalletId === wId;
-      const isDest = tr.destinationWalletId === wId;
-      if (!isSource && !isDest) continue;
-
-      const outAmt =
-        typeof tr.amountOut === 'number' && Number.isFinite(tr.amountOut) && tr.amountOut > 0
-          ? tr.amountOut
-          : 0;
-      const inAmt =
-        typeof tr.amountIn === 'number' && Number.isFinite(tr.amountIn) && tr.amountIn > 0
-          ? tr.amountIn
-          : 0;
-      const rateUsed =
-        typeof tr.exchangeRate === 'number' && Number.isFinite(tr.exchangeRate) && tr.exchangeRate > 0
-          ? tr.exchangeRate
-          : activeRate;
-
-      const srcWallet = (appData.wallets || []).find((w) => w.id === tr.sourceWalletId);
-      const dstWallet = (appData.wallets || []).find((w) => w.id === tr.destinationWalletId);
-      const isSrcVes = (srcWallet?.currency || tr.sourceCurrency) === 'VES';
-      const isDstVes = (dstWallet?.currency || tr.destinationCurrency) === 'VES';
-      const effectiveUsdRate =
-        isSrcVes && isDstVes && rateUsed <= 1.05 ? activeRate : rateUsed;
-
-      const dtInfo = formatBankDateTime24h(tr.date, tr);
-
-      if (isSource && !isAccumulatingWallet) {
-        const outVes = isSrcVes
-          ? outAmt
-          : !isSrcVes && !isDstVes && rateUsed <= 1.05
-            ? outAmt * activeRate
-            : outAmt * rateUsed;
-        const outUsd = isSrcVes
-          ? effectiveUsdRate > 0
-            ? outAmt / effectiveUsdRate
-            : 0
-          : outAmt;
-        const amountNominal = isVesWallet ? outVes : outUsd;
-        const secondaryEquiv = isVesWallet ? outUsd : outVes;
-
-        rawEntries.push({
-          id: `tr_out_${tr.id}`,
-          rawId: tr.id,
-          sourceKind: 'tr',
-          date: tr.date,
-          formattedDateTime: dtInfo.formatted,
-          timestampMs: dtInfo.timestampMs,
-          reference: buildReferenceNumber(tr.id, tr.date, tr.notes || ''),
-          description: (
-            tr.notes?.trim()
-              ? `TRANSFERENCIA A ${dstWallet?.name || 'CUENTA'} · ${tr.notes.trim()}`
-              : `OPERACION TRANSFERENCIA A ${dstWallet?.name || 'CUENTA PROPIA'}`
-          ).toUpperCase(),
-          subtitle: `Transferencia enviada → ${dstWallet?.name || 'Otra cuenta'}`,
-          dcType: 'DEBITO',
-          amountNominal: Number(amountNominal.toFixed(2)),
-          signedDelta: -amountNominal,
-          secondaryEquiv: Number(secondaryEquiv.toFixed(2)),
-        });
-      }
-
-      if (isDest) {
-        const inVes = isDstVes
-          ? inAmt
-          : !isSrcVes && !isDstVes && rateUsed <= 1.05
-            ? inAmt * activeRate
-            : inAmt * rateUsed;
-        const inUsd = isDstVes
-          ? effectiveUsdRate > 0
-            ? inAmt / effectiveUsdRate
-            : 0
-          : inAmt;
-        const amountNominal = isVesWallet ? inVes : inUsd;
-        const secondaryEquiv = isVesWallet ? inUsd : inVes;
-
-        rawEntries.push({
-          id: `tr_in_${tr.id}`,
-          rawId: tr.id,
-          sourceKind: 'tr',
-          date: tr.date,
-          formattedDateTime: dtInfo.formatted,
-          timestampMs: dtInfo.timestampMs,
-          reference: buildReferenceNumber(tr.id, tr.date, tr.notes || ''),
-          description: (
-            tr.notes?.trim()
-              ? `TRANSFERENCIA RECIBIDA DE ${srcWallet?.name || 'CUENTA'} · ${tr.notes.trim()}`
-              : `ABONO POR TRANSFERENCIA DESDE ${srcWallet?.name || 'CUENTA PROPIA'}`
-          ).toUpperCase(),
-          subtitle: `Transferencia recibida ← ${srcWallet?.name || 'Otra cuenta'}`,
-          dcType: 'CREDITO',
-          amountNominal: Number(amountNominal.toFixed(2)),
-          signedDelta: amountNominal,
-          secondaryEquiv: Number(secondaryEquiv.toFixed(2)),
-        });
-      }
-    }
-
-    // 3. Movimientos de Ahorro (appData.savings) en cuentas personales
-    if (!isAccumulatingWallet) {
-      for (const sav of appData.savings || []) {
-        if (sav.walletId !== wId) continue;
-        const valUsd =
-          Number.isFinite(sav.amountUsd) && sav.amountUsd > 0 ? sav.amountUsd : 0;
-        const rateUsed =
-          sav.exchangeRateUsed && Number.isFinite(sav.exchangeRateUsed) && sav.exchangeRateUsed > 0
-            ? sav.exchangeRateUsed
-            : activeRate;
-        const valVes =
-          sav.originalCurrency === 'VES' &&
-          sav.originalAmountVes != null &&
-          Number.isFinite(sav.originalAmountVes) &&
-          sav.originalAmountVes > 0
-            ? sav.originalAmountVes
-            : valUsd * rateUsed;
-
-        const amountNominal = isVesWallet ? valVes : valUsd;
-        const secondaryEquiv = isVesWallet ? valUsd : valVes;
-        const isDeposit = sav.type === 'deposit';
-        const dcType: 'DEBITO' | 'CREDITO' = isDeposit ? 'DEBITO' : 'CREDITO';
-        const dtInfo = formatBankDateTime24h(sav.date, sav);
-
-        rawEntries.push({
-          id: `sav_${sav.id}`,
-          rawId: sav.id,
-          sourceKind: 'sav',
-          date: sav.date,
-          formattedDateTime: dtInfo.formatted,
-          timestampMs: dtInfo.timestampMs,
-          reference: buildReferenceNumber(
-            sav.id,
-            sav.date,
-            sav.description || sav.notes || ''
-          ),
-          description: (
-            sav.description?.trim()
-              ? sav.description.trim()
-              : isDeposit
-                ? `APORTE A META DE AHORRO${sav.notes ? ` · ${sav.notes}` : ''}`
-                : `RETIRO DE META DE AHORRO${sav.notes ? ` · ${sav.notes}` : ''}`
-          ).toUpperCase(),
-          dcType,
-          amountNominal: Number(amountNominal.toFixed(2)),
-          signedDelta: isDeposit ? -amountNominal : amountNominal,
-          secondaryEquiv: Number(secondaryEquiv.toFixed(2)),
-        });
-      }
-
-      // 4. Movimientos de Fondo de Citas (appData.romanceFund.movements)
-      for (const mov of appData.romanceFund?.movements || []) {
-        if (mov.walletId !== wId) continue;
-        const valUsd =
-          Number.isFinite(mov.amountUsd) && mov.amountUsd > 0 ? mov.amountUsd : 0;
-        const rateUsed =
-          mov.exchangeRate && Number.isFinite(mov.exchangeRate) && mov.exchangeRate > 0
-            ? mov.exchangeRate
-            : activeRate;
-        const valVes =
-          mov.currency === 'VES' && Number.isFinite(mov.amount) && mov.amount > 0
-            ? mov.amount
-            : valUsd * rateUsed;
-
-        const amountNominal = isVesWallet ? valVes : valUsd;
-        const secondaryEquiv = isVesWallet ? valUsd : valVes;
-        const isAllocate = mov.type === 'allocate';
-        const dcType: 'DEBITO' | 'CREDITO' = isAllocate ? 'DEBITO' : 'CREDITO';
-        const dtInfo = formatBankDateTime24h(mov.date, mov);
-        const movLabel = mov.planName || mov.notes || '';
-
-        rawEntries.push({
-          id: `rom_${mov.id}`,
-          rawId: mov.id,
-          sourceKind: 'rom',
-          date: mov.date,
-          formattedDateTime: dtInfo.formatted,
-          timestampMs: dtInfo.timestampMs,
-          reference: buildReferenceNumber(mov.id, mov.date, movLabel),
-          description: (
-            isAllocate
-              ? `RESERVA FONDO DE CITAS · ${movLabel || 'ASIGNACION'}`
-              : `LIBERACION RESERVA CITAS · ${movLabel || 'REINTEGRO'}`
-          ).toUpperCase(),
-          dcType,
-          amountNominal: Number(amountNominal.toFixed(2)),
-          signedDelta: isAllocate ? -amountNominal : amountNominal,
-          secondaryEquiv: Number(secondaryEquiv.toFixed(2)),
-        });
-      }
-    }
-
-    // Ordenar del MÁS RECIENTE al MÁS ANTIGUO (igual que en el extracto bancario de la imagen)
-    rawEntries.sort((a, b) => {
-      const dateCmp = (b.date || '').localeCompare(a.date || '');
-      if (dateCmp !== 0) return dateCmp;
-      if (a.parentId && a.parentId === b.rawId) return 1;
-      if (b.parentId && b.parentId === a.rawId) return -1;
-      if (b.timestampMs !== a.timestampMs) return b.timestampMs - a.timestampMs;
-      return (b.id || '').localeCompare(a.id || '');
-    });
-
-    // Calcular Saldo progresivo exacto después de cada movimiento partiendo del saldo actual real de la cuenta
-    let runningSaldo = isVesWallet ? wb.saldoActualVes : wb.saldoActualUsd;
-    const rowsWithSaldo = rawEntries.map((entry) => {
-      const saldoAfter = Number(runningSaldo.toFixed(2));
-      runningSaldo = Number((runningSaldo - entry.signedDelta).toFixed(2));
-      return {
-        ...entry,
-        saldoAfter,
-      };
-    });
-
-    return {
-      rows: rowsWithSaldo,
-      pendingRows: pendingRows.sort((a, b) =>
-        compararTransaccionesRecientesPrimero(a, b)
-      ),
-    };
-  }, [
-    selectedWalletEntry,
-    appData.transactions,
-    appData.walletTransfers,
-    appData.savings,
-    appData.romanceFund,
-    appData.wallets,
-    activeRate,
-  ]);
-
-  const filteredWalletStatementRows = useMemo(() => {
-    const q = walletStatementSearch.trim().toLowerCase();
-    return walletBankStatement.rows.filter((row) => {
-      if (
-        walletStatementScope === 'month' &&
-        !row.date.startsWith(selectedMonth)
-      ) {
-        return false;
-      }
-      if (
-        walletStatementTypeFilter !== 'all' &&
-        row.dcType !== walletStatementTypeFilter
-      ) {
-        return false;
-      }
-      if (q) {
-        const matchDesc = row.description.toLowerCase().includes(q);
-        const matchRef = row.reference.toLowerCase().includes(q);
-        const matchDate = row.formattedDateTime.toLowerCase().includes(q);
-        if (!matchDesc && !matchRef && !matchDate) return false;
-      }
-      return true;
-    });
-  }, [
-    walletBankStatement.rows,
-    walletStatementScope,
-    selectedMonth,
-    walletStatementTypeFilter,
-    walletStatementSearch,
-  ]);
-
-  const thirdPartyWalletIdSet = useMemo(
-    () =>
-      new Set(
-        (appData.wallets || [])
-          .filter((w) => w.isThirdPartyExpenseAccount)
-          .map((w) => w.id)
-      ),
-    [appData.wallets]
-  );
-
-  const inactiveCount = useMemo(
-    () => resumenBilleteras.filter((wb) => !wb.wallet.active).length,
-    [resumenBilleteras]
-  );
-
-  return (
-    <div className="space-y-6">
-      {/* Cabecera limpia con Pestañas de Modo (Explorar Cuenta · Transferir · Nueva Cuenta) */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-[var(--surface-subtle)] p-6 rounded-2xl border border-[var(--border-hairline)]">
-        <div>
-          <h1 className="text-2xl font-semibold text-[var(--text-primary)]">
-            Mis Cuentas y Billeteras (Wallets)
-          </h1>
-          <p className="text-xs text-[var(--text-secondary)] mt-1">
-            Selecciona una cuenta para consultar su saldo bimonetario, configuración y movimientos sin saturar la vista.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex flex-wrap rounded-xl bg-[var(--surface)] p-1 border border-[var(--border-hairline)] gap-1">
-            <button
-              type="button"
-              onClick={() => setActiveViewTab('single')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
-                activeViewTab === 'single'
-                  ? 'bg-[var(--pink-primary)] text-white'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              🏦 Ver Cuenta Seleccionada
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveViewTab('reorder')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
-                activeViewTab === 'reorder'
-                  ? 'bg-[var(--pink-primary)] text-white'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              ↕️ Ordenar Cuentas
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveViewTab('transfer')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
-                activeViewTab === 'transfer'
-                  ? 'bg-[var(--pink-primary)] text-white'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              🔄 Transferir entre Cuentas
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                resetForm();
-                setActiveViewTab('form');
-              }}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
-                activeViewTab === 'form'
-                  ? 'bg-[var(--pink-primary)] text-white'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {editingWallet ? '✏️ Editando Cuenta' : '+ Nueva Cuenta'}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Resumen Bimonetario Global Compacto */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-[var(--surface)] p-4 rounded-2xl border border-[var(--border-hairline)] space-y-1">
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            <span className="font-semibold text-[var(--text-primary)]">
-              Total en Dólares (USD)
-            </span>
-            <CheckCircle2 className="w-4 h-4 text-[var(--income-color)]" />
-          </div>
-          <div className="text-xl font-bold font-mono-tabular text-[var(--text-primary)]">
-            {formatearMonto(resumenMes.balanceSoloDolaresUsd, 'USD', locale)}
-          </div>
-          <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-            ≈ {formatearMonto(resumenMes.balanceSoloDolaresUsd * activeRate, 'VES', locale)} · Cuentas: {formatearMonto(resumenMes.enCuentasDolaresUsd, 'USD', locale)} · Efectivo: {formatearMonto(resumenMes.enEfectivoDolaresUsd, 'USD', locale)}
-          </div>
-        </div>
-
-        <div className="bg-[var(--surface)] p-4 rounded-2xl border border-[var(--border-hairline)] space-y-1">
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            <span className="font-semibold text-[var(--text-primary)]">
-              Total en Bolívares (Bs)
-            </span>
-            <Landmark className="w-4 h-4 text-[var(--pink-primary)]" />
-          </div>
-          <div className="text-xl font-bold font-mono-tabular text-[var(--pink-primary)]">
-            {formatearMonto(resumenMes.balanceSoloBolivaresVes, 'VES', locale)}
-          </div>
-          <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-            ≈{' '}
-            {formatearMonto(
-              activeRate > 0
-                ? resumenMes.balanceSoloBolivaresVes / activeRate
-                : resumenMes.balanceSoloBolivaresEquivUsd,
-              'USD',
-              locale
-            )}{' '}
-            · Cuentas: {formatearMonto(resumenMes.enCuentasBolivaresVes, 'VES', locale)}
-          </div>
-        </div>
-
-        <div className="bg-[var(--surface)] p-4 rounded-2xl border border-[var(--border-hairline)] space-y-1">
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            <span>Consolidado disponible ($ + Bs)</span>
-            <CheckCircle2 className="w-4 h-4 text-[var(--income-color)]" />
-          </div>
-          <div className="text-xl font-bold font-mono-tabular text-[var(--text-primary)]">
-            {formatearMonto(resumenMes.dineroDisponibleEstimadoUsd, 'USD', locale)}
-          </div>
-          <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-            ≈ {formatearMonto(resumenMes.dineroDisponibleEstimadoUsd * activeRate, 'VES', locale)}
-          </div>
-        </div>
-
-        <div className="bg-[var(--surface)] p-4 rounded-2xl border border-[var(--pink-primary)]/40 space-y-1">
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            <span className="font-semibold text-[var(--text-primary)]">
-              Saldo proyectado total
-            </span>
-            <Sparkles className="w-4 h-4 text-[var(--lavender-accent)]" />
-          </div>
-          <div className="text-xl font-bold font-mono-tabular text-[var(--lavender-accent)]">
-            {formatearMonto(resumenMes.saldoProyectadoUsd, 'USD', locale)}
-          </div>
-          <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-            ≈ {formatearMonto(resumenMes.saldoProyectadoUsd * activeRate, 'VES', locale)}
-          </div>
-        </div>
-      </div>
-
-      {/* ===================================================================== */}
-      {/* VISTA DE ORDENAMIENTO PERSONALIZADO DE CUENTAS                        */}
-      {/* ===================================================================== */}
-      {activeViewTab === 'reorder' && (
-        <div className="bg-[var(--surface)] p-6 rounded-2xl border border-[var(--border-hairline)] space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[var(--border-hairline)]">
-            <div>
-              <h2 className="text-lg font-bold text-[var(--text-primary)] flex items-center gap-2">
-                <span>↕️ Orden Personalizado de tus Cuentas</span>
-              </h2>
-              <p className="text-xs text-[var(--text-secondary)] mt-1">
-                Arrastra cualquier tarjeta o toca directamente el número de posición (<strong className="text-[var(--text-primary)]">1º, 2º, 3º...</strong>) para elegir cuál cuenta quieres ver primero en tu Dashboard, Cuentas, formularios de pago y Estado de Cuenta.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveViewTab('single')}
-              className="px-4 py-2 text-xs font-semibold rounded-xl bg-[var(--pink-primary)] text-white hover:bg-[var(--pink-dark)] transition-colors shrink-0"
-            >
-              ✓ Listo, volver a mis cuentas
-            </button>
-          </div>
-
-          <div className="space-y-2.5">
-            {resumenBilleteras.map((wb, index) => {
-              const isVes = wb.wallet.currency === 'VES';
-              const isThirdParty = Boolean(
-                wb.wallet.isThirdPartyExpenseAccount
-              );
-              const isPassThrough = Boolean(wb.wallet.isPassThroughAccount);
-              const shownAmt = isThirdParty
-                ? isVes
-                  ? wb.pasadoMesVes
-                  : wb.pasadoMesUsd
-                : isVes
-                  ? wb.saldoActualVes
-                  : wb.saldoActualUsd;
-              const isDragTarget = dragOverWalletId === wb.wallet.id;
-              const rankBadgeClass =
-                index === 0
-                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                  : index === 1
-                    ? 'bg-slate-400/20 text-slate-200 border-slate-400/40'
-                    : index === 2
-                      ? 'bg-orange-500/20 text-orange-300 border-orange-500/40'
-                      : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)]';
-
-              return (
-                <div
-                  key={wb.wallet.id}
-                  draggable
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData('text/plain', wb.wallet.id);
-                    e.dataTransfer.effectAllowed = 'move';
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = 'move';
-                    if (dragOverWalletId !== wb.wallet.id) {
-                      setDragOverWalletId(wb.wallet.id);
-                    }
-                  }}
-                  onDragLeave={() => {
-                    if (dragOverWalletId === wb.wallet.id) {
-                      setDragOverWalletId(null);
-                    }
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setDragOverWalletId(null);
-                    const draggedId = e.dataTransfer.getData('text/plain');
-                    moveWalletBeforeOrAfterTarget(draggedId, wb.wallet.id);
-                  }}
-                  className={`p-4 rounded-2xl border transition-all flex flex-col lg:flex-row lg:items-center justify-between gap-4 cursor-grab active:cursor-grabbing ${
-                    isDragTarget
-                      ? 'border-[var(--pink-primary)] bg-[var(--pink-light)]/20 scale-[1.005]'
-                      : 'border-[var(--border-hairline)] bg-[var(--surface-subtle)] hover:border-[var(--pink-primary)]/40'
-                  }`}
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    {/* Grip & Posición actual */}
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span
-                        className="text-sm text-[var(--text-secondary)] select-none px-1"
-                        title="Arrastra para mover"
-                      >
-                        ⋮⋮
-                      </span>
-                      <span
-                        className={`w-9 h-9 rounded-xl border font-mono-tabular font-bold text-xs flex items-center justify-center ${rankBadgeClass}`}
-                      >
-                        {index + 1}º
-                      </span>
-                    </div>
-
-                    {/* Color + Nombre + Etiquetas */}
-                    <span
-                      className="w-4 h-4 rounded-lg shrink-0 border border-white/25"
-                      style={{ backgroundColor: wb.wallet.color }}
-                    />
-
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-bold text-[var(--text-primary)] truncate">
-                          {wb.wallet.name}
-                        </span>
-                        <span className="text-[11px] font-mono-tabular px-2 py-0.5 rounded-md bg-[var(--surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)]">
-                          {wb.wallet.currency}
-                        </span>
-                        {isThirdParty && (
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                            👩‍👧 Familiar ({wb.wallet.beneficiaryName || 'Tercero'})
-                          </span>
-                        )}
-                        {isPassThrough && (
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-violet-500/15 text-violet-300 border border-violet-500/30">
-                            🤝 Puente Terceros
-                          </span>
-                        )}
-                        {!wb.wallet.active && (
-                          <span className="text-[11px] px-2 py-0.5 rounded-md bg-[var(--surface)] text-[var(--text-secondary)] border border-[var(--border-hairline)]">
-                            Inactiva
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-2 mt-0.5">
-                        <span>{wb.wallet.banco || kindLabels[wb.wallet.type]}</span>
-                        <span>·</span>
-                        <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
-                          {isThirdParty ? 'Pasado este mes: ' : 'Saldo: '}
-                          {formatearMonto(
-                            shownAmt,
-                            isVes ? 'VES' : 'USD',
-                            locale
-                          )}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Controles rápidos de posición: Botones directos 1º, 2º, 3º... + Subir/Bajar */}
-                  <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 pt-2 lg:pt-0 border-t lg:border-t-0 border-[var(--border-divider)]">
-                    <div className="flex items-center gap-1 flex-wrap">
-                      <span className="text-[11px] text-[var(--text-secondary)] mr-1">
-                        Poner de:
-                      </span>
-                      {resumenBilleteras.map((_, posIdx) => {
-                        const isCurrentPos = posIdx === index;
-                        return (
-                          <button
-                            key={posIdx}
-                            type="button"
-                            onClick={() =>
-                              moveWalletToPosition(wb.wallet.id, posIdx, true)
-                            }
-                            disabled={isCurrentPos}
-                            className={`w-7 h-7 rounded-lg text-[11px] font-mono-tabular font-bold border transition-all ${
-                              isCurrentPos
-                                ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)] cursor-default'
-                                : 'bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--pink-primary)] border-[var(--border-hairline)] cursor-pointer'
-                            }`}
-                            title={`Colocar "${wb.wallet.name}" en la posición ${posIdx + 1}º`}
-                          >
-                            {posIdx + 1}º
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          moveWalletToPosition(wb.wallet.id, index - 1, true)
-                        }
-                        disabled={index === 0}
-                        className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)] disabled:opacity-35 disabled:cursor-not-allowed"
-                        title="Subir una posición"
-                      >
-                        ▲ Subir
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          moveWalletToPosition(wb.wallet.id, index + 1, true)
-                        }
-                        disabled={index === resumenBilleteras.length - 1}
-                        className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)] disabled:opacity-35 disabled:cursor-not-allowed"
-                        title="Bajar una posición"
-                      >
-                        ▼ Bajar
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* ===================================================================== */}
-      {/* VISTA 1: SELECTOR DE CUENTA INDIVIDUAL Y FICHA DE LA CUENTA ELEGIDA   */}
-      {/* ===================================================================== */}
-      {activeViewTab === 'single' && (
-        <div className="space-y-6">
-          {/* Barra Selectora de Cuenta */}
-          <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)] space-y-4">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div>
-                <label className="block text-sm font-semibold text-[var(--text-primary)]">
-                  Selecciona una cuenta para cargar sus datos
-                </label>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Mostrando únicamente la información y movimientos de la cuenta activa seleccionada ({selectableWallets.length} disponible{selectableWallets.length === 1 ? '' : 's'}) · Puedes arrastrar las pestañas o tocar «↕️ Ordenar».
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setActiveViewTab('reorder')}
-                  className="px-3 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] border border-[var(--border-hairline)] rounded-xl transition-colors"
-                  title="Elegir qué cuenta va 1ra, 2da, 3ra..."
-                >
-                  ↕️ Ordenar Cuentas
-                </button>
-
-                {inactiveCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowInactiveWallets((prev) => !prev)}
-                    className="px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-xl"
-                  >
-                    {showInactiveWallets
-                      ? 'Ocultar inactivas'
-                      : `Mostrar inactivas (${inactiveCount})`}
-                  </button>
-                )}
-
-                {selectableWallets.length > 0 && (
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (selectableWallets.length <= 1) return;
-                        const idx = selectableWallets.findIndex(
-                          (w) => w.wallet.id === effectiveSelectedWalletId
-                        );
-                        const prevIdx =
-                          (idx - 1 + selectableWallets.length) %
-                          selectableWallets.length;
-                        setSelectedWalletInspect(
-                          selectableWallets[prevIdx].wallet.id
-                        );
-                      }}
-                      className="px-3 py-2 text-xs font-semibold rounded-xl bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)]"
-                      title="Cuenta anterior"
-                    >
-                      ◀ Anterior
-                    </button>
-
-                    <select
-                      value={effectiveSelectedWalletId}
-                      onChange={(e) => setSelectedWalletInspect(e.target.value)}
-                      className="px-4 py-2 text-xs font-semibold bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
-                    >
-                      {selectableWallets.map((wb, idx) => {
-                        const isV = wb.wallet.currency === 'VES';
-                        const shownAmt = wb.wallet.isThirdPartyExpenseAccount
-                          ? isV
-                            ? wb.pasadoMesVes
-                            : wb.pasadoMesUsd
-                          : isV
-                            ? wb.saldoActualVes
-                            : wb.saldoActualUsd;
-                        return (
-                          <option key={wb.wallet.id} value={wb.wallet.id}>
-                            {idx + 1}º {wb.wallet.name} ({wb.wallet.currency}) —{' '}
-                            {formatearMonto(
-                              shownAmt,
-                              isV ? 'VES' : 'USD',
-                              locale
-                            )}
-                            {!wb.wallet.active ? ' [Inactiva]' : ''}
-                          </option>
-                        );
-                      })}
-                    </select>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (selectableWallets.length <= 1) return;
-                        const idx = selectableWallets.findIndex(
-                          (w) => w.wallet.id === effectiveSelectedWalletId
-                        );
-                        const nextIdx = (idx + 1) % selectableWallets.length;
-                        setSelectedWalletInspect(
-                          selectableWallets[nextIdx].wallet.id
-                        );
-                      }}
-                      className="px-3 py-2 text-xs font-semibold rounded-xl bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)]"
-                      title="Siguiente cuenta"
-                    >
-                      Siguiente ▶
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Pestañas horizontales de selección rápida (también arrastrables) */}
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 pt-1 border-t border-[var(--border-divider)]">
-              {selectableWallets.map((wb, idx) => {
-                const isSelected = wb.wallet.id === effectiveSelectedWalletId;
-                const isVes = wb.wallet.currency === 'VES';
-                const bal = wb.wallet.isThirdPartyExpenseAccount
-                  ? isVes
-                    ? wb.pasadoMesVes
-                    : wb.pasadoMesUsd
-                  : isVes
-                    ? wb.saldoActualVes
-                    : wb.saldoActualUsd;
-                return (
-                  <button
-                    key={wb.wallet.id}
-                    type="button"
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData('text/plain', wb.wallet.id);
-                      e.dataTransfer.effectAllowed = 'move';
-                    }}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = 'move';
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      const draggedId = e.dataTransfer.getData('text/plain');
-                      moveWalletBeforeOrAfterTarget(draggedId, wb.wallet.id);
-                    }}
-                    onClick={() => setSelectedWalletInspect(wb.wallet.id)}
-                    title="Haz clic para ver o arrastra para cambiar el orden"
-                    className={`px-3.5 py-2 rounded-xl text-xs font-medium inline-flex items-center gap-2 shrink-0 border transition-all cursor-grab active:cursor-grabbing ${
-                      isSelected
-                        ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)] shadow-2xs'
-                        : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-hairline)]'
-                    }`}
-                  >
-                    <span
-                      className={`text-[10px] font-bold font-mono-tabular px-1.5 py-0.5 rounded-md ${
-                        isSelected
-                          ? 'bg-black/20 text-white'
-                          : 'bg-[var(--surface)] text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      {idx + 1}º
-                    </span>
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/40"
-                      style={{ backgroundColor: wb.wallet.color }}
-                    />
-                    <span className="font-semibold">{wb.wallet.name}</span>
-                    <span
-                      className={`text-[11px] font-mono-tabular ${
-                        isSelected
-                          ? 'text-white/90'
-                          : 'text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      {formatearMonto(bal, isVes ? 'VES' : 'USD', locale)}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Ficha Completa de la Cuenta Seleccionada */}
-          {selectedWalletEntry ? (
-            (() => {
-              const wb = selectedWalletEntry;
-              const isVes = wb.wallet.currency === 'VES';
-              const isThirdParty = Boolean(
-                wb.wallet.isThirdPartyExpenseAccount
-              );
-              const isPassThrough = Boolean(wb.wallet.isPassThroughAccount);
-              const primaryActual = isVes
-                ? wb.saldoActualVes
-                : wb.saldoActualUsd;
-              const secondaryActual = isVes
-                ? activeRate > 0
-                  ? wb.saldoActualVes / activeRate
-                  : wb.saldoActualUsd
-                : wb.saldoActualUsd * activeRate;
-
-              const primaryProjected = isVes
-                ? wb.saldoProyectadoVes
-                : wb.saldoProyectadoUsd;
-              const secondaryProjected = isVes
-                ? activeRate > 0
-                  ? wb.saldoProyectadoVes / activeRate
-                  : wb.saldoProyectadoUsd
-                : wb.saldoProyectadoUsd * activeRate;
-
-              const isBonusWallet =
-                Boolean(wb.wallet.isBonusCard) ||
-                (wb.wallet.banco || '').toLowerCase().includes('todoticket') ||
-                wb.wallet.name.toLowerCase().includes('todoticket');
-              const isCashWallet = esBilleteraEfectivo(wb.wallet);
-
-              return (
-                <div className="p-6 rounded-2xl bg-[var(--surface)] border border-[var(--border-hairline)] space-y-6">
-                  {/* Encabezado de la cuenta seleccionada + Acciones de la cuenta */}
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[var(--border-hairline)]">
-                    <div className="flex items-start gap-3.5">
-                      <span
-                        className="w-5 h-5 rounded-xl shrink-0 mt-1"
-                        style={{ backgroundColor: wb.wallet.color }}
-                      />
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="text-xl font-bold text-[var(--text-primary)]">
-                            {wb.wallet.name}
-                          </h2>
-                          <span className="text-xs text-[var(--text-secondary)]">
-                            · {wb.wallet.active ? 'Cuenta Activa' : 'Cuenta Inactiva'}
-                          </span>
-                          {isPassThrough && (
-                            <span className="inline-flex items-center gap-1 rounded-lg bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-bold text-violet-300 border border-violet-500/35">
-                              🤝 Cuenta de Terceros / Dinero de Paso (No suma a tus ingresos)
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-1.5 mt-1">
-                          <span>{kindLabels[wb.wallet.type] || 'Cuenta'}</span>
-                          <span>·</span>
-                          <strong className="text-[var(--text-primary)]">
-                            Moneda: {wb.wallet.currency}
-                          </strong>
-                          {wb.wallet.banco && !isCashWallet && (
-                            <>
-                              <span>·</span>
-                              <span>🏦 Banco: {wb.wallet.banco}</span>
-                            </>
-                          )}
-                          <span>·</span>
-                          <span>
-                            {isPassThrough
-                              ? `🤝 Dinero de Paso / Terceros (${wb.wallet.beneficiaryName || 'Amigos / Apps'}) — No afecta tu saldo personal`
-                              : isCashWallet
-                                ? '💵 Dinero en Efectivo'
-                                : isBonusWallet
-                                  ? '🎟️ Tarjeta de Bonos / Todoticket'
-                                  : isThirdParty
-                                    ? `Uso de ${wb.wallet.beneficiaryName || 'Familiar / Tercero'} (No suma a disponible)`
-                                    : '🏦 En Cuenta / Digital'}
-                          </span>
-                        </div>
-                        {wb.wallet.notes && (
-                          <p className="text-xs text-[var(--text-secondary)] mt-1">
-                            Nota: {wb.wallet.notes}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Botones de Acción de esta Cuenta */}
-                    <div className="flex flex-wrap items-center gap-2">
-                      {!isThirdParty && !isPassThrough && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onNewTransaction(wb.wallet.id, 'income')
-                            }
-                            className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--income-color)] text-white hover:opacity-90 transition-opacity"
-                          >
-                            + Ingreso en esta cuenta
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onNewTransaction(wb.wallet.id, 'expense')
-                            }
-                            className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--pink-primary)] text-white hover:bg-[var(--pink-dark)] transition-colors"
-                          >
-                            + Gasto en esta cuenta
-                          </button>
-                        </>
-                      )}
-
-                      {!isThirdParty && !isPassThrough && !isBonusWallet && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const nextCash = !isCashWallet;
-                            setAppData((prev) => ({
-                              ...prev,
-                              wallets: (prev.wallets || INITIAL_WALLETS).map(
-                                (w) =>
-                                  w.id === wb.wallet.id
-                                    ? {
-                                        ...w,
-                                        isCash: nextCash,
-                                        type: nextCash
-                                          ? w.currency === 'VES'
-                                            ? 'cash_ves'
-                                            : 'cash_usd'
-                                          : w.currency === 'VES'
-                                            ? 'bank_ves'
-                                            : 'digital_usd',
-                                      }
-                                    : w
-                              ),
-                            }));
-                            showToast(
-                              nextCash
-                                ? `"${wb.wallet.name}" marcada como Efectivo (${wb.wallet.currency === 'VES' ? 'Bs' : '$'}).`
-                                : `"${wb.wallet.name}" marcada como Cuenta Bancaria / Digital.`,
-                              'info'
-                            );
-                          }}
-                          className={`px-3 py-2 text-xs font-semibold rounded-xl border transition-colors ${
-                            isCashWallet
-                              ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
-                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-hairline)]'
-                          }`}
-                        >
-                          {isCashWallet ? '💵 Es Efectivo' : 'Marcar Efectivo'}
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => handleStartEditWallet(wb)}
-                        className="px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] border border-[var(--border-hairline)] rounded-xl"
-                      >
-                        Editar cuenta
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setAppData((prev) => ({
-                            ...prev,
-                            wallets: (prev.wallets || INITIAL_WALLETS).map(
-                              (w) =>
-                                w.id === wb.wallet.id
-                                  ? { ...w, active: !w.active }
-                                  : w
-                            ),
-                          }))
-                        }
-                        className="px-3 py-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)] rounded-xl"
-                      >
-                        {wb.wallet.active ? 'Ocultar' : 'Activar'}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Cuerpo de Datos de la Cuenta Seleccionada */}
-                  {isPassThrough ? (
-                    <div className="space-y-4">
-                      {/* Detector inteligente si un movimiento en Bs se guardó como USD y se multiplicó por la tasa BCV (ej. 7,991,821.82 Bs) */}
-                      {(() => {
-                        const suspectTxn = walletTransactions.find(
-                          (t) =>
-                            (t.currency === 'USD' && t.amount > 500) ||
-                            (Number(t.amountUsd) > 1000 &&
-                              Number(t.amountUsd) * activeRate > 400000)
-                        );
-                        if (!suspectTxn) return null;
-                        const rateToFix =
-                          suspectTxn.exchangeRate && suspectTxn.exchangeRate > 1
-                            ? suspectTxn.exchangeRate
-                            : activeRate > 1
-                              ? activeRate
-                              : 450;
-                        const realVesAmount =
-                          suspectTxn.currency === 'USD' && suspectTxn.amount > 500
-                            ? Number(suspectTxn.amount.toFixed(2))
-                            : Number(
-                                (
-                                  (suspectTxn.amount ||
-                                    suspectTxn.amountUsd * rateToFix) /
-                                  rateToFix
-                                ).toFixed(2)
-                              );
-                        const realUsdAmount = Number(
-                          (realVesAmount / rateToFix).toFixed(2)
-                        );
-                        return (
-                          <div className="rounded-2xl border-2 border-amber-500/60 bg-amber-500/15 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                            <div className="space-y-1 text-xs">
-                              <div className="font-bold text-amber-300 flex items-center gap-1.5">
-                                ⚠️ Detectamos un monto en Bolívares que se multiplicó dos veces por la tasa BCV
-                              </div>
-                              <p className="text-[var(--text-primary)]">
-                                El movimiento{' '}
-                                <strong>«{suspectTxn.description}»</strong> tiene{' '}
-                                <strong className="text-amber-300 font-mono-tabular">
-                                  {formatearMonto(
-                                    suspectTxn.amountUsd * rateToFix,
-                                    'VES',
-                                    locale
-                                  )}
-                                </strong>{' '}
-                                porque{' '}
-                                <strong className="font-mono-tabular">
-                                  {formatearMonto(realVesAmount, 'VES', locale)}
-                                </strong>{' '}
-                                quedó registrado como Dólares ($) y se volvió a multiplicar por la tasa ({formatearTasa(rateToFix, locale)} Bs/$).
-                              </p>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleFixDoubleConvertedTxn(suspectTxn)
-                                }
-                                className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-black font-bold text-xs shadow-sm transition-colors whitespace-nowrap"
-                              >
-                                ✨ Corregir a{' '}
-                                {formatearMonto(realVesAmount, 'VES', locale)} (≈{' '}
-                                {formatearMonto(realUsdAmount, 'USD', locale)})
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })()}
-
-                      <div className="rounded-2xl border border-violet-500/35 bg-violet-500/10 p-5 space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-bold uppercase tracking-wider text-violet-300">
-                            🛡️ Cuenta de Terceros / Dinero de Paso (No es tuya)
-                          </span>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const nextCur: CurrencyCode = isVes ? 'USD' : 'VES';
-                                setAppData((prev) => ({
-                                  ...prev,
-                                  wallets: (prev.wallets || INITIAL_WALLETS).map((w) =>
-                                    w.id === wb.wallet.id
-                                      ? { ...w, currency: nextCur }
-                                      : w
-                                  ),
-                                }));
-                                showToast(
-                                  `Moneda de visualización de "${wb.wallet.name}" cambiada a ${nextCur === 'VES' ? 'Bolívares (Bs)' : 'Dólares ($)'}.`,
-                                  'info'
-                                );
-                              }}
-                              className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-[var(--surface)] border border-violet-500/40 text-violet-300 hover:bg-violet-500/20"
-                            >
-                              🔄 Ver en {isVes ? 'Dólares ($)' : 'Bolívares (Bs)'}
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const nextHide = !wb.wallet.hidePassThroughHistory;
-                                setAppData((prev) => ({
-                                  ...prev,
-                                  wallets: (prev.wallets || INITIAL_WALLETS).map((w) =>
-                                    w.id === wb.wallet.id
-                                      ? { ...w, hidePassThroughHistory: nextHide }
-                                      : w
-                                  ),
-                                }));
-                                showToast(
-                                  nextHide
-                                    ? 'Historial ocultado en esta cuenta de terceros.'
-                                    : 'Historial visible en esta cuenta de terceros.',
-                                  'info'
-                                );
-                              }}
-                              className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-[var(--surface)] border border-violet-500/40 text-violet-300 hover:bg-violet-500/20"
-                            >
-                              {wb.wallet.hidePassThroughHistory
-                                ? '👁️ Mostrar historial de esta cuenta'
-                                : '🙈 No llevar / Ocultar historial'}
-                            </button>
-
-                            {confirmClearPassThroughId === wb.wallet.id ? (
-                              <div className="inline-flex items-center gap-1.5 bg-red-500/15 border border-red-500/40 px-2.5 py-1 rounded-xl">
-                                <span className="text-[11px] font-bold text-red-400">
-                                  ¿Poner en 0 y borrar movimientos?
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleClearPassThroughWallet(
-                                      wb.wallet.id,
-                                      wb.wallet.name
-                                    )
-                                  }
-                                  className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[11px] font-bold hover:bg-red-700"
-                                >
-                                  Sí, limpiar
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmClearPassThroughId(null)}
-                                  className="px-2 py-1 rounded-lg bg-[var(--surface)] text-[var(--text-secondary)] text-[11px] font-semibold"
-                                >
-                                  Cancelar
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setConfirmClearPassThroughId(wb.wallet.id)
-                                }
-                                className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-red-500/15 border border-red-500/35 text-red-400 hover:bg-red-500/25 transition-colors"
-                              >
-                                🧹 Limpiar / Poner en 0
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        <p className="text-xs text-[var(--text-secondary)]">
-                          Usa esta cuenta cuando pides dinero en una app de crédito (ej. Ubii App / Avila Pay) para un amigo o tercero y se lo pasas directo a su cuenta.{' '}
-                          <strong className="text-[var(--text-primary)]">
-                            Todo lo que pase por aquí NUNCA se suma a tus ingresos del mes ni a tu saldo disponible personal. Puedes editar o eliminar cualquier movimiento abajo en la tabla.
-                          </strong>
-                        </p>
-                      </div>
-
-                      {!wb.wallet.hidePassThroughHistory && (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div className="p-5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
-                            <span className="text-xs text-[var(--text-secondary)] block">
-                              Dinero de terceros pasado por aquí (Referencial)
-                            </span>
-                            <span className="text-2xl font-bold font-mono-tabular text-violet-300 block mt-1">
-                              {formatearMonto(
-                                isVes
-                                  ? wb.ingresosCompletadosVes
-                                  : wb.ingresosCompletadosUsd,
-                                isVes ? 'VES' : 'USD',
-                                locale
-                              )}
-                            </span>
-                            <span className="text-xs font-mono-tabular text-[var(--text-secondary)] block mt-0.5">
-                              ≈{' '}
-                              <strong className="text-[var(--text-primary)]">
-                                {formatearMonto(
-                                  isVes
-                                    ? wb.ingresosCompletadosUsd
-                                    : wb.ingresosCompletadosVes,
-                                  isVes ? 'USD' : 'VES',
-                                  locale
-                                )}
-                              </strong>
-                            </span>
-                            <span className="text-[11px] text-[var(--text-secondary)] block mt-1">
-                              Ignorado al 100% en tu Dashboard, Ingresos y Saldo Real
-                            </span>
-                          </div>
-
-                          <div className="p-5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
-                            <span className="text-xs text-[var(--text-secondary)] block">
-                              Beneficiario / Uso registrado
-                            </span>
-                            <span className="text-lg font-bold text-[var(--text-primary)] block mt-1">
-                              {wb.wallet.beneficiaryName || 'Amigos / Cuentas de Terceros'}
-                            </span>
-                            <span className="text-[11px] text-[var(--text-secondary)] block mt-1">
-                              Operaciones registradas: {walletTransactions.length} (Puedes editarlas o borrarlas abajo)
-                            </span>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ) : isThirdParty ? (
-                    <div className="space-y-4">
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div className="p-5 rounded-2xl bg-[var(--surface-subtle)] border border-amber-500/30">
-                          <span className="text-xs uppercase tracking-wider font-semibold text-[var(--expense-color)] block">
-                            Pasado este mes ({selectedMonth.slice(5, 7)}/
-                            {selectedMonth.slice(0, 4)})
-                          </span>
-                          <span className="text-2xl font-bold font-mono-tabular text-[var(--expense-color)] block mt-1">
-                            {formatearMonto(
-                              isVes ? wb.pasadoMesVes : wb.pasadoMesUsd,
-                              isVes ? 'VES' : 'USD',
-                              locale
-                            )}
-                          </span>
-                          <span className="text-xs font-mono-tabular text-[var(--text-secondary)] block mt-0.5">
-                            ≈{' '}
-                            <strong className="text-[var(--text-primary)]">
-                              {formatearMonto(
-                                isVes
-                                  ? wb.pasadoMesUsd
-                                  : wb.pasadoMesUsd * activeRate,
-                                isVes ? 'USD' : 'VES',
-                                locale
-                              )}
-                            </strong>
-                          </span>
-                          <span className="text-xs text-[var(--text-secondary)] block mt-1">
-                            {wb.pasadoMesCount} envíos registrados en el mes
-                          </span>
-                        </div>
-
-                        <div className="p-5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
-                          <span className="text-xs uppercase tracking-wider font-bold text-amber-600 block">
-                            Acumulado histórico enviado
-                          </span>
-                          <span className="text-2xl font-bold font-mono-tabular text-[var(--text-primary)] block mt-1">
-                            {formatearMonto(
-                              isVes
-                                ? wb.acumuladoHistoricoVes
-                                : wb.acumuladoHistoricoUsdHistorico,
-                              isVes ? 'VES' : 'USD',
-                              locale
-                            )}
-                          </span>
-                          <span className="text-xs font-mono-tabular text-[var(--income-color)] font-bold block mt-0.5">
-                            ≈{' '}
-                            {formatearMonto(
-                              isVes
-                                ? activeRate > 0
-                                  ? wb.acumuladoHistoricoVes / activeRate
-                                  : wb.acumuladoHistoricoUsd
-                                : wb.acumuladoHistoricoUsdHistorico,
-                              'USD',
-                              locale
-                            )}{' '}
-                            USD
-                          </span>
-                          {isVes && (
-                            <span className="text-xs font-mono-tabular text-[var(--text-secondary)] block mt-1">
-                              Suma a tasa de cada envío:{' '}
-                              {formatearMonto(
-                                wb.acumuladoHistoricoUsdHistorico,
-                                'USD',
-                                locale
-                              )}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-[var(--surface-subtle)] border border-amber-500/40 text-xs">
-                        <span className="text-[var(--text-primary)]">
-                          Cuenta dedicada a registrar envíos o recargas para{' '}
-                          <strong>
-                            {wb.wallet.beneficiaryName || wb.wallet.name}
-                          </strong>
-                          .
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onOpenThirdPartyReload(wb.wallet)}
-                          className="px-4 py-2 text-xs font-semibold rounded-xl bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] text-white whitespace-nowrap transition-colors"
-                        >
-                          + Pasar dinero / Recargar cuenta
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-4">
-                      {/* Tarjetas principales de la cuenta seleccionada */}
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <div className="p-5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
-                          <span className="text-xs text-[var(--text-secondary)] block">
-                            Saldo actual ({isVes ? 'Bolívares' : 'Dólares'})
-                          </span>
-                          <span
-                            className={`text-2xl font-bold font-mono-tabular block mt-1 ${
-                              primaryActual >= 0
-                                ? isVes
-                                  ? 'text-[var(--pink-primary)]'
-                                  : 'text-[var(--text-primary)]'
-                                : 'text-[var(--expense-color)]'
-                            }`}
-                          >
-                            {formatearMonto(
-                              primaryActual,
-                              isVes ? 'VES' : 'USD',
-                              locale
-                            )}
-                          </span>
-                          <span className="text-xs font-mono-tabular text-[var(--text-secondary)] block mt-0.5">
-                            ≈{' '}
-                            {formatearMonto(
-                              secondaryActual,
-                              isVes ? 'USD' : 'VES',
-                              locale
-                            )}
-                          </span>
-                        </div>
-
-                        <div className="p-5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
-                          <span className="text-xs text-[var(--text-secondary)] block">
-                            Saldo proyectado (con pendientes)
-                          </span>
-                          <span className="text-2xl font-bold font-mono-tabular text-[var(--lavender-accent)] block mt-1">
-                            {formatearMonto(
-                              primaryProjected,
-                              isVes ? 'VES' : 'USD',
-                              locale
-                            )}
-                          </span>
-                          <span className="text-xs font-mono-tabular text-[var(--text-secondary)] block mt-0.5">
-                            ≈{' '}
-                            {formatearMonto(
-                              secondaryProjected,
-                              isVes ? 'USD' : 'VES',
-                              locale
-                            )}
-                          </span>
-                        </div>
-
-                        <div className="p-5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-1.5 text-xs font-mono-tabular">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[var(--text-secondary)] font-sans">
-                              Saldo inicial:
-                            </span>
-                            <strong className="text-[var(--text-primary)]">
-                              {formatearMonto(
-                                wb.initialBalanceNominal,
-                                isVes ? 'VES' : 'USD',
-                                locale
-                              )}
-                            </strong>
-                          </div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-[var(--text-secondary)] font-sans">
-                              Ingresos compl.:
-                            </span>
-                            <strong className="text-[var(--income-color)]">
-                              +
-                              {formatearMonto(
-                                isVes
-                                  ? wb.ingresosCompletadosVes
-                                  : wb.ingresosCompletadosUsd,
-                                isVes ? 'VES' : 'USD',
-                                locale
-                              )}
-                            </strong>
-                          </div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-[var(--text-secondary)] font-sans">
-                              Gastos compl.:
-                            </span>
-                            <strong className="text-[var(--expense-color)]">
-                              -
-                              {formatearMonto(
-                                isVes
-                                  ? wb.gastosCompletadosVes
-                                  : wb.gastosCompletadosUsd,
-                                isVes ? 'VES' : 'USD',
-                                locale
-                              )}
-                            </strong>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Comisiones y Transferencias P2P de esta cuenta */}
-                      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[var(--surface-subtle)]/70 border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)]">
-                        <div className="flex flex-wrap items-center gap-3 font-mono-tabular">
-                          <span className="font-sans font-medium text-[var(--text-primary)]">
-                            Comisiones configuradas:
-                          </span>
-                          <span>
-                            Pago Móvil:{' '}
-                            <strong className="text-[var(--text-primary)]">
-                              {wb.wallet.comisionPagoMovil ?? (isVes ? 0.3 : 0)}% (mín. 14 Bs)
-                            </strong>
-                          </span>
-                          <span>·</span>
-                          <span>
-                            Transferencia:{' '}
-                            <strong className="text-[var(--text-primary)]">
-                              {wb.wallet.comisionTransferenciaTipo ===
-                                'percent' ||
-                              (wb.wallet.comisionTransferenciaTipo == null &&
-                                isBonusWallet)
-                                ? `${wb.wallet.comisionTransferencia ?? 1.5}%`
-                                : isVes
-                                  ? `${wb.wallet.comisionTransferencia != null && wb.wallet.comisionTransferencia >= 1 ? wb.wallet.comisionTransferencia : 54} Bs fija`
-                                  : '0 Bs'}
-                            </strong>
-                          </span>
-                        </div>
-
-                        <div className="font-mono-tabular">
-                          Movimientos registrados:{' '}
-                          <strong className="text-[var(--text-primary)]">
-                            {wb.movimientosCompletadosCount +
-                              wb.movimientosPendientesCount}
-                          </strong>
-                        </div>
-                      </div>
-
-                      {isBonusWallet && (
-                        <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-[var(--surface-subtle)] border border-indigo-500/40 text-xs">
-                          <span className="text-[var(--text-primary)] font-medium">
-                            🎟️ Acciones rápidas para Tarjeta de Bonos / Todoticket Integral
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onOpenBonusCard(wb.wallet, 'load_bonus')
-                              }
-                              className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--surface)] hover:bg-[var(--pink-primary)]/10 text-[var(--text-primary)] border border-[var(--border-hairline)] transition-colors"
-                            >
-                              + Cargar Bono Recibido
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onOpenBonusCard(wb.wallet, 'transfer_to_bank')
-                              }
-                              className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] text-white transition-colors"
-                            >
-                              💸 Pasar / Vaciar a mi Banco
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })()
-          ) : (
-            <div className="p-8 text-center bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)]">
-              No hay cuentas registradas. Haz clic en «+ Nueva Cuenta» arriba para crear la primera.
-            </div>
-          )}
-
-          {/* Estado de Cuenta Bancario exclusivo de la Cuenta Seleccionada */}
-          {selectedWalletEntry?.wallet.isPassThroughAccount &&
-          selectedWalletEntry?.wallet.hidePassThroughHistory ? (
-            <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] p-6 text-center space-y-2">
-              <p className="text-xs font-semibold text-[var(--text-primary)]">
-                🙈 Historial desactivado para «{selectedWalletEntry.wallet.name}»
-              </p>
-              <p className="text-[11px] text-[var(--text-secondary)]">
-                Elegiste no mostrar historial en esta cuenta de terceros. El dinero pasado aquí no afecta tus ingresos ni tu saldo disponible.
-              </p>
-            </div>
-          ) : (
-            <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden">
-              {/* Encabezado Estilo Estado de Cuenta Bancario */}
-              <div className="px-6 pt-6 pb-4 border-b border-[var(--border-hairline)] space-y-4">
-                <div className="text-center space-y-1">
-                  <h3 className="text-lg sm:text-xl font-bold tracking-tight text-[#0066b2] dark:text-sky-400">
-                    Cuenta:{' '}
-                    {selectedWalletEntry?.wallet.name || 'Cuenta seleccionada'}
-                    {selectedWalletEntry?.wallet.banco
-                      ? ` · ${selectedWalletEntry.wallet.banco}`
-                      : ''}
-                  </h3>
-                  <p className="text-[11px] text-[var(--text-secondary)]">
-                    Estado de cuenta detallado con saldo progresivo después de cada operación ({filteredWalletStatementRows.length} movimiento{filteredWalletStatementRows.length === 1 ? '' : 's'})
-                  </p>
-                </div>
-
-                {/* Barra de filtros y acciones del Estado de Cuenta de la Billetera */}
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {/* Filtro Período: Todo el historial vs Solo este mes */}
-                    <div className="inline-flex rounded-xl bg-[var(--surface-subtle)] p-1 border border-[var(--border-hairline)]">
-                      <button
-                        type="button"
-                        onClick={() => setWalletStatementScope('all')}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                          walletStatementScope === 'all'
-                            ? 'bg-[var(--pink-primary)] text-white'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        Todo el historial
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setWalletStatementScope('month')}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                          walletStatementScope === 'month'
-                            ? 'bg-[var(--pink-primary)] text-white'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        Mes ({selectedMonth})
-                      </button>
-                    </div>
-
-                    {/* Filtro Débito / Crédito */}
-                    <div className="inline-flex rounded-xl bg-[var(--surface-subtle)] p-1 border border-[var(--border-hairline)]">
-                      <button
-                        type="button"
-                        onClick={() => setWalletStatementTypeFilter('all')}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                          walletStatementTypeFilter === 'all'
-                            ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-2xs'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        Todos
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setWalletStatementTypeFilter('DEBITO')}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                          walletStatementTypeFilter === 'DEBITO'
-                            ? 'bg-red-500/15 text-red-500 dark:text-rose-400'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        Débitos (-)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setWalletStatementTypeFilter('CREDITO')}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                          walletStatementTypeFilter === 'CREDITO'
-                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        Créditos (+)
-                      </button>
-                    </div>
-
-                    {/* Buscador por descripción o referencia */}
-                    <div className="relative">
-                      <Search className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={walletStatementSearch}
-                        onChange={(e) =>
-                          setWalletStatementSearch(e.target.value)
-                        }
-                        placeholder="Buscar descripción o ref..."
-                        className="pl-8 pr-3 py-1.5 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)] w-48 sm:w-56"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)] cursor-pointer select-none px-2.5 py-1.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
-                      <input
-                        type="checkbox"
-                        checked={showStatementEquiv}
-                        onChange={(e) =>
-                          setShowStatementEquiv(e.target.checked)
-                        }
-                        className="rounded accent-[var(--pink-primary)]"
-                      />
-                      <span>Ver equivalente ($/Bs)</span>
-                    </label>
-
-                    {selectedWalletEntry &&
-                      !selectedWalletEntry.wallet.isPassThroughAccount && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onNewTransaction(
-                              selectedWalletEntry.wallet.id,
-                              'expense'
-                            )
-                          }
-                          className="px-3.5 py-1.5 text-xs font-semibold text-[var(--pink-primary)] bg-[var(--pink-light)] rounded-xl hover:opacity-90"
-                        >
-                          + Registrar movimiento
-                        </button>
-                      )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Editor en línea cuando el usuario hace clic en ✏️ Editar en una fila del estado de cuenta */}
-              {editingStatementRow && (
-                <div className="p-4 sm:p-5 bg-violet-500/10 border-b border-violet-500/35 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-violet-300">
-                      ✏️ Corregir / Editar Movimiento en Estado de Cuenta
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setEditingStatementRow(null)}
-                      className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    >
-                      ✕ Cerrar
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                    <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
-                        Fecha
-                      </label>
-                      <input
-                        type="date"
-                        value={editingStatementRow.dateInput}
-                        onChange={(e) =>
-                          setEditingStatementRow((prev) =>
-                            prev ? { ...prev, dateInput: e.target.value } : null
-                          )
-                        }
-                        className="w-full px-2.5 py-2 text-xs rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
-                      />
-                    </div>
-
-                    <div className="sm:col-span-4">
-                      <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
-                        Descripción
-                      </label>
-                      <input
-                        type="text"
-                        value={editingStatementRow.descriptionInput}
-                        onChange={(e) =>
-                          setEditingStatementRow((prev) =>
-                            prev
-                              ? { ...prev, descriptionInput: e.target.value }
-                              : null
-                          )
-                        }
-                        className="w-full px-3 py-2 text-xs rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
-                      />
-                    </div>
-
-                    <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
-                        Moneda
-                      </label>
-                      <select
-                        value={editingStatementRow.currencyInput}
-                        onChange={(e) =>
-                          setEditingStatementRow((prev) =>
-                            prev
-                              ? {
-                                  ...prev,
-                                  currencyInput: e.target.value as CurrencyCode,
-                                }
-                              : null
-                          )
-                        }
-                        className="w-full px-2.5 py-2 text-xs font-bold rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
-                      >
-                        <option value="VES">Bolívares (Bs)</option>
-                        <option value="USD">Dólares ($)</option>
-                      </select>
-                    </div>
-
-                    <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
-                        Monto correcto ({editingStatementRow.currencyInput === 'VES' ? 'Bs' : '$'})
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={editingStatementRow.amountInput}
-                        onChange={(e) =>
-                          setEditingStatementRow((prev) =>
-                            prev ? { ...prev, amountInput: e.target.value } : null
-                          )
-                        }
-                        className="w-full px-3 py-2 text-xs font-mono-tabular font-bold rounded-xl bg-[var(--surface)] border border-[var(--pink-primary)] text-[var(--text-primary)]"
-                      />
-                    </div>
-
-                    <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
-                        Tasa BCV (Bs/$)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        value={editingStatementRow.exchangeRateInput}
-                        onChange={(e) =>
-                          setEditingStatementRow((prev) =>
-                            prev
-                              ? { ...prev, exchangeRateInput: e.target.value }
-                              : null
-                          )
-                        }
-                        className="w-full px-2.5 py-2 text-xs font-mono-tabular rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {Number(editingStatementRow.amountInput) > 1000 &&
-                        (Number(editingStatementRow.exchangeRateInput) ||
-                          activeRate) > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const r =
-                                Number(editingStatementRow.exchangeRateInput) ||
-                                activeRate ||
-                                450;
-                              const divided = Number(
-                                (
-                                  Number(editingStatementRow.amountInput) / r
-                                ).toFixed(2)
-                              );
-                              setEditingStatementRow((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      amountInput: String(divided),
-                                      currencyInput: 'VES',
-                                    }
-                                  : null
-                              );
-                            }}
-                            className="px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-300 text-xs font-bold hover:bg-amber-500/30"
-                          >
-                            💡 ¿Se multiplicó por la tasa? Dividir ÷{' '}
-                            {formatearTasa(
-                              Number(editingStatementRow.exchangeRateInput) ||
-                                activeRate,
-                              locale
-                            )}{' '}
-                            ={' '}
-                            {(
-                              Number(editingStatementRow.amountInput) /
-                              (Number(editingStatementRow.exchangeRateInput) ||
-                                activeRate ||
-                                450)
-                            ).toFixed(2)}{' '}
-                            Bs
-                          </button>
-                        )}
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setEditingStatementRow(null)}
-                        className="px-3.5 py-2 rounded-xl border border-[var(--border-input)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleSaveEditedStatementRow}
-                        className="px-4 py-2 rounded-xl bg-[var(--pink-primary)] text-white text-xs font-bold hover:bg-[var(--pink-dark)] shadow-xs"
-                      >
-                        Guardar monto corregido
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Tabla de Estado de Cuenta Bancario: Fecha | Referencia | Descripción | Débito / Crédito | Monto | Saldo | Acciones */}
-              {filteredWalletStatementRows.length === 0 ? (
-                <div className="p-8 text-center text-xs text-[var(--text-secondary)]">
-                  No se encontraron movimientos completados para esta cuenta con el filtro actual.
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs sm:text-[13px]">
-                    <thead>
-                      <tr className="border-b border-[var(--border-hairline)] text-[var(--text-secondary)] font-normal">
-                        <th className="py-3.5 px-5 font-medium whitespace-nowrap">
-                          Fecha
-                        </th>
-                        <th className="py-3.5 px-5 font-medium whitespace-nowrap">
-                          Referencia
-                        </th>
-                        <th className="py-3.5 px-5 font-medium">
-                          Descripción
-                        </th>
-                        <th className="py-3.5 px-5 font-medium whitespace-nowrap">
-                          Débito / Crédito
-                        </th>
-                        <th className="py-3.5 px-5 font-medium text-right whitespace-nowrap">
-                          Monto
-                        </th>
-                        <th className="py-3.5 px-5 font-medium text-right whitespace-nowrap">
-                          Saldo
-                        </th>
-                        <th className="py-3.5 px-4 font-medium text-right whitespace-nowrap">
-                          Acciones
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--border-divider)]">
-                      {filteredWalletStatementRows.map((row) => {
-                        const isVesWallet =
-                          selectedWalletEntry?.wallet.currency === 'VES';
-                        const isDebit = row.dcType === 'DEBITO';
-                        const isEditingThis =
-                          editingStatementRow?.rowId === row.id;
-                        return (
-                          <tr
-                            key={row.id}
-                            className={`transition-colors ${
-                              isEditingThis
-                                ? 'bg-violet-500/15'
-                                : 'hover:bg-[var(--surface-subtle)]/60'
-                            }`}
-                          >
-                            {/* 1. Fecha (DD-MM-YYYY HH:mm) */}
-                            <td className="py-4 px-5 font-mono-tabular text-[var(--text-primary)] whitespace-nowrap">
-                              {row.formattedDateTime}
-                            </td>
-
-                            {/* 2. Referencia */}
-                            <td className="py-4 px-5 font-mono-tabular text-[var(--text-primary)] whitespace-nowrap">
-                              {row.reference}
-                            </td>
-
-                            {/* 3. Descripción */}
-                            <td className="py-4 px-5 text-[var(--text-primary)] max-w-xs sm:max-w-md">
-                              <div className="font-medium leading-snug">
-                                {row.description}
-                              </div>
-                              {row.subtitle && (
-                                <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                                  {row.subtitle}
-                                </div>
-                              )}
-                            </td>
-
-                            {/* 4. Débito / Crédito */}
-                            <td className="py-4 px-5 font-mono-tabular uppercase tracking-wide text-[var(--text-primary)] whitespace-nowrap">
-                              {row.dcType}
-                            </td>
-
-                            {/* 5. Monto */}
-                            <td
-                              className={`py-4 px-5 text-right font-mono-tabular font-semibold whitespace-nowrap ${
-                                isDebit
-                                  ? 'text-red-500 dark:text-rose-400'
-                                  : 'text-emerald-600 dark:text-emerald-400'
-                              }`}
-                            >
-                              <div>
-                                {isDebit ? '-' : '+'}
-                                {formatearMonto(
-                                  row.amountNominal,
-                                  isVesWallet ? 'VES' : 'USD',
-                                  locale
-                                )}
-                                {isVesWallet ? '.' : ''}
-                              </div>
-                              {showStatementEquiv && (
-                                <div className="text-[10px] font-normal text-[var(--text-secondary)] mt-0.5">
-                                  ≈{' '}
-                                  {formatearMonto(
-                                    row.secondaryEquiv,
-                                    isVesWallet ? 'USD' : 'VES',
-                                    locale
-                                  )}
-                                </div>
-                              )}
-                            </td>
-
-                            {/* 6. Saldo (Saldo progresivo después del movimiento) */}
-                            <td className="py-4 px-5 text-right font-mono-tabular text-[var(--text-primary)] whitespace-nowrap">
-                              <div className="font-medium">
-                                {formatearMonto(
-                                  row.saldoAfter,
-                                  isVesWallet ? 'VES' : 'USD',
-                                  locale
-                                )}
-                                {isVesWallet ? '.' : ''}
-                              </div>
-                              {showStatementEquiv && activeRate > 0 && (
-                                <div className="text-[10px] text-[var(--text-secondary)] mt-0.5">
-                                  ≈{' '}
-                                  {formatearMonto(
-                                    isVesWallet
-                                      ? row.saldoAfter / activeRate
-                                      : row.saldoAfter * activeRate,
-                                    isVesWallet ? 'USD' : 'VES',
-                                    locale
-                                  )}
-                                </div>
-                              )}
-                            </td>
-
-                            {/* 7. Acciones (Editar monto / Eliminar movimiento) */}
-                            <td className="py-4 px-4 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center justify-end gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => handleStartEditStatementRow(row)}
-                                  title="Editar monto o descripción de este movimiento"
-                                  className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--surface-subtle)] hover:bg-violet-500/20 text-[var(--text-primary)] hover:text-violet-300 border border-[var(--border-hairline)] transition-colors"
-                                >
-                                  ✏️ Editar
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteStatementRow(row)}
-                                  title="Eliminar este movimiento de la cuenta"
-                                  className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-red-500/10 hover:bg-red-500/25 text-red-400 border border-red-500/25 transition-colors"
-                                >
-                                  🗑️
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-
-                      {/* Fila final de Saldo Inicial cuando se muestra todo el historial sin filtros */}
-                      {walletStatementScope === 'all' &&
-                        walletStatementTypeFilter === 'all' &&
-                        !walletStatementSearch.trim() &&
-                        selectedWalletEntry && (
-                          <tr className="bg-[var(--surface-subtle)]/50 text-[var(--text-secondary)]">
-                            <td className="py-3 px-5 font-mono-tabular whitespace-nowrap">
-                              APERTURA
-                            </td>
-                            <td className="py-3 px-5 font-mono-tabular whitespace-nowrap">
-                              0000000000000
-                            </td>
-                            <td className="py-3 px-5 font-medium">
-                              SALDO INICIAL DE APERTURA DE CUENTA
-                            </td>
-                            <td className="py-3 px-5 font-mono-tabular">
-                              APERTURA
-                            </td>
-                            <td className="py-3 px-5 text-right font-mono-tabular">
-                              {formatearMonto(
-                                selectedWalletEntry.initialBalanceNominal,
-                                selectedWalletEntry.wallet.currency === 'VES'
-                                  ? 'VES'
-                                  : 'USD',
-                                locale
-                              )}
-                            </td>
-                            <td className="py-3 px-5 text-right font-mono-tabular font-semibold text-[var(--text-primary)]">
-                              {formatearMonto(
-                                selectedWalletEntry.initialBalanceNominal,
-                                selectedWalletEntry.wallet.currency === 'VES'
-                                  ? 'VES'
-                                  : 'USD',
-                                locale
-                              )}
-                            </td>
-                            <td className="py-3 px-4 text-right">
-                              {selectedWalletEntry.initialBalanceNominal > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setAppData((prev) => ({
-                                      ...prev,
-                                      wallets: (
-                                        prev.wallets || INITIAL_WALLETS
-                                      ).map((w) =>
-                                        w.id === selectedWalletEntry.wallet.id
-                                          ? {
-                                              ...w,
-                                              initialBalanceUsd: 0,
-                                              initialBalanceVes: 0,
-                                            }
-                                          : w
-                                      ),
-                                    }));
-                                    showToast(
-                                      'Saldo inicial de apertura puesto en 0,00.',
-                                      'info'
-                                    );
-                                  }}
-                                  className="px-2 py-1 rounded-lg text-[10px] font-semibold bg-[var(--surface)] text-[var(--text-secondary)] hover:text-red-400 border border-[var(--border-hairline)]"
-                                >
-                                  Poner en 0
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        )}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              {/* Si existen movimientos pendientes en esta cuenta, mostrarlos aparte sin alterar el Saldo Real */}
-              {walletBankStatement.pendingRows.length > 0 && (
-                <div className="p-4 border-t border-[var(--border-hairline)] bg-[var(--surface-subtle)]/40 space-y-2">
-                  <div className="text-xs font-semibold text-[var(--lavender-accent)]">
-                    ⏳ Compromisos pendientes programados en esta cuenta ({walletBankStatement.pendingRows.length}) — Aún no descontados del Saldo Real:
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {walletBankStatement.pendingRows.map((pt) => (
-                      <div
-                        key={pt.id}
-                        className="px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] flex items-center justify-between text-xs"
-                      >
-                        <div className="truncate pr-2">
-                          <span className="font-mono-tabular text-[var(--text-secondary)] mr-2">
-                            {pt.date}
-                          </span>
-                          <span className="font-medium text-[var(--text-primary)]">
-                            {pt.description}
-                          </span>
-                        </div>
-                        <span className="font-mono-tabular font-semibold text-[var(--lavender-accent)] shrink-0">
-                          {pt.type === 'income' ? '+' : '-'}
-                          {formatearMonto(pt.amount, pt.currency, locale)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ===================================================================== */}
-      {/* VISTA 2: TRANSFERENCIAS ENTRE CUENTAS (BAJO DEMANDA)                  */}
-      {/* ===================================================================== */}
-      {activeViewTab === 'transfer' && (
-        <div className="space-y-4">
-          <WalletTransferSection
-            appData={appData}
-            setAppData={setAppData}
-            resumenBilleteras={resumenBilleteras}
-            effectiveConversionRate={effectiveConversionRate}
-            locale={locale}
-            showToast={showToast}
-          />
-        </div>
-      )}
-
-      {/* ===================================================================== */}
-      {/* VISTA 3: FORMULARIO PARA CREAR O EDITAR BILLETERA (BAJO DEMANDA)      */}
-      {/* ===================================================================== */}
-      {activeViewTab === 'form' && (
-        <div className="max-w-2xl mx-auto">
-          <form
-            onSubmit={handleSaveWallet}
-            className="bg-[var(--surface)] p-6 rounded-2xl border border-[var(--border-hairline)] space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-[var(--text-primary)]">
-                {editingWallet
-                  ? `Editar cuenta: ${editingWallet.name}`
-                  : 'Nueva billetera / cuenta'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => {
-                  resetForm();
-                  setActiveViewTab('single');
-                }}
-                className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline"
-              >
-                ← Volver a la cuenta seleccionada
-              </button>
-            </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[var(--text-primary)] mb-1">
-              Nombre de la cuenta o billetera *
-            </label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Ej. Tarjeta Mamá (Bs), Banco Mercantil Bs, Zelle..."
-              className="w-full px-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-            />
-          </div>
-
-          {/* Opción: Cuenta de Terceros / Dinero de Paso (Amigos / Apps de Crédito) */}
-          <div className="p-3.5 rounded-xl bg-violet-500/10 border border-violet-500/35 space-y-2.5">
-            <label className="flex items-start gap-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={isPassThroughAccount}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  setIsPassThroughAccount(checked);
-                  if (checked) {
-                    setIsThirdPartyExpenseAccount(false);
-                    setIsCash(false);
-                    setIsBonusCard(false);
-                    if (!name.trim()) {
-                      setName('Cuenta de Terceros (Amigos / App)');
-                    }
-                    if (!beneficiaryName.trim()) {
-                      setBeneficiaryName('Amigos / Terceros');
-                    }
-                  }
-                }}
-                className="mt-0.5 rounded accent-[var(--pink-primary)]"
-              />
-              <div className="text-xs">
-                <span className="font-semibold text-violet-300 block">
-                  🤝 Cuenta de Terceros / Dinero de Paso (No es mía · No suma ingresos)
-                </span>
-                <span className="text-[11px] text-[var(--text-secondary)] block mt-0.5">
-                  Ideal cuando pides $10 en una app de crédito para un amigo y se los pasas directo a su cuenta. Como ese dinero nunca pasó por tus cuentas, <strong>no te suma un ingreso que no tienes ni altera tu saldo disponible</strong>.
-                </span>
-              </div>
-            </label>
-
-            {isPassThroughAccount && (
-              <div className="space-y-2.5 pt-1 pl-6">
-                <div>
-                  <label className="block text-[11px] font-medium text-[var(--text-primary)] mb-1">
-                    ¿Para quién es esta cuenta de paso? (Amigo / Tercero)
-                  </label>
-                  <input
-                    type="text"
-                    value={beneficiaryName}
-                    onChange={(e) => setBeneficiaryName(e.target.value)}
-                    placeholder="Ej. Amigos, Carlos, Cuenta Externa..."
-                    className="w-full px-3 py-1.5 text-xs bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-                  />
-                </div>
-                <label className="flex items-center gap-2 cursor-pointer text-xs text-[var(--text-secondary)]">
-                  <input
-                    type="checkbox"
-                    checked={hidePassThroughHistory}
-                    onChange={(e) => setHidePassThroughHistory(e.target.checked)}
-                    className="rounded accent-[var(--pink-primary)]"
-                  />
-                  <span>
-                    🙈 No mostrar historial de movimientos dentro de esta cuenta
-                  </span>
-                </label>
-              </div>
-            )}
-          </div>
-
-          {/* Opción: Cuenta de Gastos / Uso de Otra Persona (Familiar / Mamá) */}
-          <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2.5">
-            <label className="flex items-start gap-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={isThirdPartyExpenseAccount}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  setIsThirdPartyExpenseAccount(checked);
-                  if (checked) {
-                    setIsPassThroughAccount(false);
-                    if (!beneficiaryName) {
-                      setBeneficiaryName('Mamá');
-                    }
-                  }
-                }}
-                className="mt-0.5 rounded accent-[var(--pink-primary)]"
-              />
-              <div className="text-xs">
-                <span className="font-semibold text-[var(--text-primary)] block">
-                  Cuenta de gastos / uso de otra persona (Familiar)
-                </span>
-                <span className="text-[11px] text-[var(--text-secondary)] block mt-0.5">
-                  Ideal para una tarjeta que le dejaste a tu mamá o familiar. El dinero que le pases entra sin pedir cuenta de origen, no suma a tu saldo disponible, no sale para otros pagos, cuenta como gasto del mes y guarda su acumulado histórico con equivalente en USD ($).
-                </span>
-              </div>
-            </label>
-
-            {isThirdPartyExpenseAccount && (
-              <div>
-                <label className="block text-[11px] font-medium text-[var(--text-primary)] mb-1">
-                  ¿Quién usa esta tarjeta o cuenta?
-                </label>
-                <input
-                  type="text"
-                  value={beneficiaryName}
-                  onChange={(e) => setBeneficiaryName(e.target.value)}
-                  placeholder="Ej. Mamá, Papá, Abuela..."
-                  className="w-full px-3 py-1.5 text-xs bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-                />
-              </div>
-            )}
-          </div>
-
-          {/* Opción Destacada: Es Dinero en Efectivo ($ USD o Bs VES) */}
-          <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2.5">
-            <label className="flex items-start gap-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={isCash}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  setIsCash(checked);
-                  if (checked) {
-                    setIsBonusCard(false);
-                    setIsThirdPartyExpenseAccount(false);
-                    setBanco('');
-                    setComisionPagoMovilStr('0');
-                    setComisionTransferenciaStr('0');
-                    if (currency === 'VES') {
-                      setWalletType('cash_ves');
-                      if (!name || name === 'Todoticket Integral (Bs)') {
-                        setName('Efectivo en Bolívares (Bs)');
-                      }
-                    } else {
-                      setWalletType('cash_usd');
-                      if (!name || name === 'Todoticket Integral (Bs)') {
-                        setName('Efectivo en Dólares ($)');
-                      }
-                    }
-                    setColor('#10B981');
-                  } else {
-                    setWalletType(
-                      currency === 'VES' ? 'bank_ves' : 'digital_usd'
-                    );
-                  }
-                }}
-                className="mt-0.5 rounded accent-emerald-500"
-              />
-              <div className="text-xs">
-                <span className="font-semibold text-[var(--text-primary)] block">
-                  💵 Es dinero en Efectivo (Billetes en $ o Bs)
-                </span>
-                <span className="text-[11px] text-[var(--text-secondary)] block mt-0.5">
-                  Marca esta opción si es dinero físico en efectivo. El Dashboard mostrará tu saldo separado entre <strong>En Cuentas (Bancos)</strong> y <strong>En Efectivo</strong> para que tus saldos bancarios cuadren exactos.
-                </span>
-              </div>
-            </label>
-
-            {isCash && (
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCurrency('VES');
-                    setWalletType('cash_ves');
-                    if (
-                      !name ||
-                      name === 'Efectivo en Dólares ($)' ||
-                      name === 'Efectivo USD ($)'
-                    ) {
-                      setName('Efectivo en Bolívares (Bs)');
-                    }
-                  }}
-                  className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold border transition-colors ${
-                    currency === 'VES'
-                      ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
-                      : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  💵 Efectivo en Bs (VES)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCurrency('USD');
-                    setWalletType('cash_usd');
-                    if (
-                      !name ||
-                      name === 'Efectivo en Bolívares (Bs)' ||
-                      name === 'Efectivo Bs'
-                    ) {
-                      setName('Efectivo en Dólares ($)');
-                    }
-                  }}
-                  className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold border transition-colors ${
-                    currency !== 'VES'
-                      ? 'bg-emerald-600 text-white border-emerald-500'
-                      : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  💵 Efectivo en Dólares ($)
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Opción: Tarjeta de Bonos / Beneficios de Empresa (Todoticket Integral) */}
-          <div className="p-3.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 space-y-2">
-            <label className="flex items-start gap-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={isBonusCard}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  setIsBonusCard(checked);
-                  if (checked) {
-                    setIsThirdPartyExpenseAccount(false);
-                    setIsCash(false);
-                    if (!banco) setBanco('Todoticket Integral');
-                    if (!name) setName('Todoticket Integral (Bs)');
-                    setCurrency('VES');
-                    setWalletType('bank_ves');
-                    setComisionTransferenciaTipo('percent');
-                    if (
-                      comisionTransferenciaStr === '54' ||
-                      comisionTransferenciaStr === '0.12' ||
-                      comisionTransferenciaStr === '0'
-                    ) {
-                      setComisionTransferenciaStr('1.5');
-                    }
-                    setColor('#6366F1');
-                  }
-                }}
-                className="mt-0.5 rounded accent-[var(--pink-primary)]"
-              />
-              <div className="text-xs">
-                <span className="font-semibold text-[var(--text-primary)] block">
-                  🎟️ Tarjeta de Bonos / Beneficios (Todoticket Integral)
-                </span>
-                <span className="text-[11px] text-[var(--text-secondary)] block mt-0.5">
-                  Activa los botones rápidos para <strong>Cargar Bono</strong> y <strong>Pasar / Vaciar a tu Banco</strong> (ej. Mercantil) descontando comisión en porcentaje (%) o monto fijo.
-                </span>
-              </div>
-            </label>
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="block text-xs font-medium text-[var(--text-primary)]">
-                Banco o entidad financiera
-              </label>
-              <span className="text-[10px] text-[var(--text-secondary)]">Opcional</span>
-            </div>
-            <input
-              type="text"
-              value={banco}
-              onChange={(e) => setBanco(e.target.value)}
-              disabled={isCash}
-              placeholder={
-                isCash
-                  ? 'No aplica (Dinero físico en Efectivo)'
-                  : 'Ej. Todoticket Integral, Mercantil, Banesco...'
-              }
-              className="w-full px-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl disabled:opacity-50"
-            />
-            {/* Botones de selección rápida de banco o efectivo */}
-            <div className="flex flex-wrap gap-1 mt-1.5">
-              {[
-                {
-                  name: '💵 Efectivo (Bs)',
-                  rawName: '',
-                  pm: '0',
-                  tr: '0',
-                  trTipo: 'fixed_ves' as const,
-                  curr: 'VES',
-                  type: 'cash_ves' as const,
-                  bonus: false,
-                  cash: true,
-                },
-                {
-                  name: '💵 Efectivo ($)',
-                  rawName: '',
-                  pm: '0',
-                  tr: '0',
-                  trTipo: 'fixed_ves' as const,
-                  curr: 'USD',
-                  type: 'cash_usd' as const,
-                  bonus: false,
-                  cash: true,
-                },
-                {
-                  name: '🎟️ Todoticket Integral',
-                  rawName: 'Todoticket Integral',
-                  pm: '0',
-                  tr: '1.5',
-                  trTipo: 'percent' as const,
-                  curr: 'VES',
-                  type: 'bank_ves' as const,
-                  bonus: true,
-                  cash: false,
-                },
-                {
-                  name: 'Mercantil',
-                  rawName: 'Mercantil',
-                  pm: '0.3',
-                  tr: '54',
-                  trTipo: 'fixed_ves' as const,
-                  curr: 'VES',
-                  type: 'bank_ves' as const,
-                  bonus: false,
-                  cash: false,
-                },
-                {
-                  name: 'Banco de Venezuela',
-                  rawName: 'Banco de Venezuela',
-                  pm: '0.3',
-                  tr: '54',
-                  trTipo: 'fixed_ves' as const,
-                  curr: 'VES',
-                  type: 'bank_ves' as const,
-                  bonus: false,
-                  cash: false,
-                },
-                {
-                  name: 'Banesco',
-                  rawName: 'Banesco',
-                  pm: '0.3',
-                  tr: '54',
-                  trTipo: 'fixed_ves' as const,
-                  curr: 'VES',
-                  type: 'bank_ves' as const,
-                  bonus: false,
-                  cash: false,
-                },
-                {
-                  name: 'BBVA Provincial',
-                  rawName: 'BBVA Provincial',
-                  pm: '0.3',
-                  tr: '54',
-                  trTipo: 'fixed_ves' as const,
-                  curr: 'VES',
-                  type: 'bank_ves' as const,
-                  bonus: false,
-                  cash: false,
-                },
-                {
-                  name: 'Bancamiga',
-                  rawName: 'Bancamiga',
-                  pm: '0.3',
-                  tr: '54',
-                  trTipo: 'fixed_ves' as const,
-                  curr: 'VES',
-                  type: 'bank_ves' as const,
-                  bonus: false,
-                  cash: false,
-                },
-                {
-                  name: 'BNC',
-                  rawName: 'BNC',
-                  pm: '0.3',
-                  tr: '54',
-                  trTipo: 'fixed_ves' as const,
-                  curr: 'VES',
-                  type: 'bank_ves' as const,
-                  bonus: false,
-                  cash: false,
-                },
-                {
-                  name: 'Zelle / USD',
-                  rawName: 'Zelle / USD',
-                  pm: '0',
-                  tr: '0',
-                  trTipo: 'fixed_ves' as const,
-                  curr: 'USD',
-                  type: 'digital_usd' as const,
-                  bonus: false,
-                  cash: false,
-                },
-              ].map((b) => (
-                <button
-                  key={b.name}
-                  type="button"
-                  onClick={() => {
-                    setBanco(b.rawName);
-                    if (b.cash) {
-                      setName(
-                        b.curr === 'VES'
-                          ? 'Efectivo en Bolívares (Bs)'
-                          : 'Efectivo en Dólares ($)'
-                      );
-                      setColor('#10B981');
-                    } else if (!name || name === banco || isCash) {
-                      setName(
-                        `${b.rawName} ${b.curr === 'VES' ? '(Bs)' : '(USD)'}`
-                      );
-                    }
-                    setComisionPagoMovilStr(b.pm);
-                    setComisionTransferenciaTipo(b.trTipo);
-                    setComisionTransferenciaStr(b.tr);
-                    setCurrency(b.curr as CurrencyCode);
-                    setWalletType(b.type);
-                    setIsBonusCard(b.bonus);
-                    setIsCash(b.cash);
-                    if (b.bonus) setColor('#6366F1');
-                  }}
-                  className={`px-2 py-0.5 text-[10px] rounded-lg border transition-colors ${
-                    b.cash
-                      ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700 font-bold'
-                      : b.bonus
-                        ? 'bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-700 font-bold'
-                        : 'bg-[var(--surface-subtle)] hover:bg-[var(--pink-primary)]/10 hover:text-[var(--pink-primary)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
-                  }`}
-                >
-                  {b.name}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-[var(--text-primary)] mb-1">
-                Tipo de cuenta
-              </label>
-              <select
-                value={walletType}
-                onChange={(e) => {
-                  const nextType = e.target.value as WalletKind;
-                  setWalletType(nextType);
-                  if (nextType === 'cash_ves' || nextType === 'cash_usd') {
-                    setIsCash(true);
-                    setIsBonusCard(false);
-                    setComisionPagoMovilStr('0');
-                    setComisionTransferenciaStr('0');
-                  } else {
-                    setIsCash(false);
-                  }
-                  if (nextType === 'bank_ves' || nextType === 'cash_ves') {
-                    setCurrency('VES');
-                  } else if (
-                    nextType === 'digital_usd' ||
-                    nextType === 'bank_usd' ||
-                    nextType === 'cash_usd'
-                  ) {
-                    if (currency === 'VES') setCurrency('USD');
-                  }
-                }}
-                className="w-full px-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-              >
-                <option value="digital_usd">Zelle / Binance / Digital USD / USDT</option>
-                <option value="bank_ves">Banco Nacional (Bs / Pago Móvil)</option>
-                <option value="bank_usd">Cuenta Bancaria USD</option>
-                <option value="cash_usd">💵 Efectivo USD ($)</option>
-                <option value="cash_ves">💵 Efectivo Bs (VES)</option>
-                <option value="other">Otra</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[var(--text-primary)] mb-1">
-                Moneda de la cuenta
-              </label>
-              <select
-                value={currency}
-                onChange={(e) => {
-                  const nextCurr = e.target.value as CurrencyCode;
-                  setCurrency(nextCurr);
-                  if (isCash) {
-                    setWalletType(nextCurr === 'VES' ? 'cash_ves' : 'cash_usd');
-                  }
-                }}
-                className="w-full px-3 py-2 text-xs font-semibold bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-              >
-                <option value="USD">USD ($) — Dólares</option>
-                <option value="VES">VES (Bs) — Bolívares</option>
-                <option value="USDT">USDT — Cripto</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Saldo inicial dinámico en la moneda nativa de la billetera (Bs o USD) con equivalente en pequeño debajo */}
-          <div className="p-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <label className="block text-xs font-semibold text-[var(--text-primary)]">
-                {currency === 'VES'
-                  ? 'Saldo inicial en Bolívares (Bs)'
-                  : currency === 'USDT'
-                    ? 'Saldo inicial en USDT ($)'
-                    : 'Saldo inicial en Dólares (USD)'}
-              </label>
-              <div className="inline-flex rounded-lg bg-[var(--surface)] p-0.5 border border-[var(--border-hairline)] text-[10px]">
-                <button
-                  type="button"
-                  onClick={() => setCurrency('VES')}
-                  className={`px-2 py-0.5 rounded-md font-semibold transition-colors ${
-                    currency === 'VES'
-                      ? 'bg-[var(--pink-primary)] text-white'
-                      : 'text-[var(--text-secondary)]'
-                  }`}
-                >
-                  En Bs
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCurrency('USD')}
-                  className={`px-2 py-0.5 rounded-md font-semibold transition-colors ${
-                    currency !== 'VES'
-                      ? 'bg-[var(--income-color)] text-white'
-                      : 'text-[var(--text-secondary)]'
-                  }`}
-                >
-                  En USD
-                </button>
-              </div>
-            </div>
-
-            <div className="relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold font-mono-tabular text-[var(--text-secondary)]">
-                {currency === 'VES' ? 'Bs' : '$'}
-              </span>
-              <input
-                type="number"
-                step="0.01"
-                value={initialBalanceStr}
-                onChange={(e) => setInitialBalanceStr(e.target.value)}
-                placeholder={currency === 'VES' ? 'Ej. 5000.00' : 'Ej. 150.00'}
-                className="w-full pl-9 pr-3 py-2 text-sm font-bold font-mono-tabular bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
-              />
-            </div>
-
-            {currency === 'VES' && (
-              <UsdToVesHelper
-                officialRate={appData.settings.lastOfficialRate}
-                defaultManualRate={appData.settings.defaultExchangeRate}
-                currentRate={activeRate}
-                locale={locale}
-                compact
-                onApplyVesAmount={(vesStr) => {
-                  setInitialBalanceStr(vesStr);
-                }}
-              />
-            )}
-
-            {/* Equivalente automático en la moneda contraria en un número más pequeño */}
-            <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[var(--text-secondary)] pt-0.5">
-              <span>Equivalente en {currency === 'VES' ? 'Dólares (USD)' : 'Bolívares (Bs)'}:</span>
-              <strong className="text-[var(--text-primary)]">
-                ≈{' '}
-                {currency === 'VES'
-                  ? formatearMonto(
-                      activeRate > 0 ? parsedInitialNumber / activeRate : 0,
-                      'USD',
-                      locale
-                    )
-                  : formatearMonto(parsedInitialNumber * activeRate, 'VES', locale)}
-              </strong>
-            </div>
-          </div>
-
-          {/* Configuración de Comisiones Bancarias */}
-          <div className="p-3 rounded-xl bg-[var(--surface-subtle)]/70 border border-[var(--border-hairline)] space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                <Landmark className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-                Comisiones bancarias
-              </span>
-              <span className="text-[10px] text-[var(--text-secondary)]">Automático en egresos</span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                  % Pago Móvil (mín. 14 Bs)
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={comisionPagoMovilStr}
-                    onChange={(e) => setComisionPagoMovilStr(e.target.value)}
-                    placeholder="0.3"
-                    className="w-full px-2.5 py-1.5 pr-7 text-xs font-mono-tabular bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-                  />
-                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[var(--text-secondary)]">
-                    %
-                  </span>
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
-                    Transferencia otro banco
-                  </label>
-                  <div className="inline-flex rounded-md bg-[var(--surface)] p-0.5 border border-[var(--border-hairline)] text-[9px]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setComisionTransferenciaTipo('percent');
-                        if (
-                          comisionTransferenciaStr === '54' ||
-                          comisionTransferenciaStr === '0'
-                        ) {
-                          setComisionTransferenciaStr('1.5');
-                        }
-                      }}
-                      className={`px-1.5 py-0.5 rounded font-semibold ${
-                        comisionTransferenciaTipo === 'percent'
-                          ? 'bg-[var(--pink-primary)] text-white'
-                          : 'text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      %
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setComisionTransferenciaTipo('fixed_ves');
-                        if (
-                          Number(comisionTransferenciaStr) < 5 &&
-                          currency === 'VES'
-                        ) {
-                          setComisionTransferenciaStr('54');
-                        }
-                      }}
-                      className={`px-1.5 py-0.5 rounded font-semibold ${
-                        comisionTransferenciaTipo === 'fixed_ves'
-                          ? 'bg-[var(--pink-primary)] text-white'
-                          : 'text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      Bs
-                    </button>
-                  </div>
-                </div>
-                <div className="relative">
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={comisionTransferenciaStr}
-                    onChange={(e) =>
-                      setComisionTransferenciaStr(e.target.value)
-                    }
-                    placeholder={
-                      comisionTransferenciaTipo === 'percent' ? '1.5' : '54.00'
-                    }
-                    className="w-full px-2.5 py-1.5 pr-8 text-xs font-mono-tabular bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-                  />
-                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-[var(--text-secondary)]">
-                    {comisionTransferenciaTipo === 'percent' ? '%' : 'Bs'}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-[var(--text-primary)] mb-1">
-                Color identificador
-              </label>
-              <input
-                type="color"
-                value={color}
-                onChange={(e) => setColor(e.target.value)}
-                className="w-full h-9 p-1 bg-[var(--surface-subtle)] border border-[var(--border-input)] rounded-xl cursor-pointer"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[var(--text-primary)] mb-1">
-                Notas opcionales
-              </label>
-              <input
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Ej. Cuenta principal Bs..."
-                className="w-full px-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => {
-                resetForm();
-                setActiveViewTab('single');
-              }}
-              className="px-3 py-2 text-xs text-[var(--text-secondary)] border border-[var(--border-input)] rounded-xl"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 text-xs font-medium text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] rounded-xl transition-colors"
-            >
-              {editingWallet ? 'Guardar cambios' : 'Crear billetera'}
-            </button>
-          </div>
-          </form>
-        </div>
-      )}
-    </div>
-  );
-};
 
 /* ============================================================================
  * 5. MÓDULO DE PRESUPUESTO MENSUAL
@@ -11320,6 +8659,7 @@ const BudgetsModuleView: React.FC<{
   locale,
   showToast,
 }) => {
+  const { displayMonto } = usePrivacyMode();
   const expenseCategories = appData.categories.filter(
     (c) => c.type === 'expense' && c.active
   );
@@ -11476,7 +8816,7 @@ const BudgetsModuleView: React.FC<{
                 {estadoPresupuestoCat.enAlerta
                   .map(
                     (it) =>
-                      `${it.category.name}: ${formatearMonto(it.spentCompletedUsd, 'USD', locale)} / ${formatearMonto(it.limitUsd, 'USD', locale)} (${formatearPorcentaje(it.consumptionPct, 0, locale)})`
+                      `${it.category.name}: ${displayMonto(it.spentCompletedUsd, 'USD', locale)} / ${displayMonto(it.limitUsd, 'USD', locale)} (${formatearPorcentaje(it.consumptionPct, 0, locale)})`
                   )
                   .join(' · ')}
               </div>
@@ -11503,19 +8843,19 @@ const BudgetsModuleView: React.FC<{
         <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)]">
           <span className="text-xs text-[var(--text-secondary)]">Presupuesto planificado</span>
           <div className="text-xl font-bold font-mono-tabular text-[var(--text-primary)] mt-1">
-            {formatearMonto(configuredTotalUsd, 'USD', locale)}
+            {displayMonto(configuredTotalUsd, 'USD', locale)}
           </div>
         </div>
         <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)]">
           <span className="text-xs text-[var(--text-secondary)]">Gastado en el mes</span>
           <div className="text-xl font-bold font-mono-tabular text-[var(--expense-color)] mt-1">
-            {formatearMonto(totalSpentUsd, 'USD', locale)}
+            {displayMonto(totalSpentUsd, 'USD', locale)}
           </div>
         </div>
         <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)]">
           <span className="text-xs text-[var(--text-secondary)]">Disponible del presupuesto</span>
           <div className="text-xl font-bold font-mono-tabular text-[var(--income-color)] mt-1">
-            {formatearMonto(availableUsd, 'USD', locale)}
+            {displayMonto(availableUsd, 'USD', locale)}
           </div>
         </div>
         <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)]">
@@ -11695,17 +9035,17 @@ const BudgetsModuleView: React.FC<{
                           <span>
                             Gasto real:{' '}
                             <strong className="text-[var(--text-primary)]">
-                              {formatearMonto(spentCat, 'USD', locale)}
+                              {displayMonto(spentCat, 'USD', locale)}
                             </strong>{' '}
-                            de {formatearMonto(limitVal, 'USD', locale)}
+                            de {displayMonto(limitVal, 'USD', locale)}
                           </span>
                           {exceededCat > 0 ? (
                             <span className="text-[var(--expense-color)] font-semibold">
-                              Excedido por +{formatearMonto(exceededCat, 'USD', locale)}
+                              Excedido por +{displayMonto(exceededCat, 'USD', locale)}
                             </span>
                           ) : (
                             <span className="text-[var(--income-color)] font-medium">
-                              Disponible: {formatearMonto(remCat, 'USD', locale)}
+                              Disponible: {displayMonto(remCat, 'USD', locale)}
                             </span>
                           )}
                         </div>
@@ -11715,7 +9055,7 @@ const BudgetsModuleView: React.FC<{
                         <span>
                           Gasto real del mes:{' '}
                           <strong className="text-[var(--text-primary)]">
-                            {formatearMonto(spentCat, 'USD', locale)}
+                            {displayMonto(spentCat, 'USD', locale)}
                           </strong>
                         </span>
                         <span>Sin límite asignado</span>
@@ -11768,10 +9108,10 @@ const BudgetsModuleView: React.FC<{
                           {formatearNombreMes(b.monthKey)}
                         </td>
                         <td className="py-3 px-4 text-right font-mono-tabular">
-                          {formatearMonto(b.totalLimitUsd, 'USD', locale)}
+                          {displayMonto(b.totalLimitUsd, 'USD', locale)}
                         </td>
                         <td className="py-3 px-4 text-right font-mono-tabular text-[var(--expense-color)]">
-                          {formatearMonto(spent, 'USD', locale)}
+                          {displayMonto(spent, 'USD', locale)}
                         </td>
                         <td className="py-3 px-4 text-right font-mono-tabular">
                           {formatearPorcentaje(pct, 1, locale)} utilizado
@@ -11815,6 +9155,7 @@ const SavingsModuleView: React.FC<{
   onEditSavings,
   onDeleteSavings,
 }) => {
+  const { displayMonto } = usePrivacyMode();
   const [catFilter, setCatFilter] = useState('all');
 
   // Estados de la calculadora simple de ahorro en el panel lateral derecho
@@ -11870,25 +9211,25 @@ const SavingsModuleView: React.FC<{
         <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)]">
           <span className="text-xs text-[var(--text-secondary)]">Saldo total ahorrado</span>
           <div className="text-2xl font-bold font-mono-tabular text-[var(--lavender-accent)] mt-1">
-            {formatearMonto(resumenMes.totalAhorradoUsd, 'USD', locale)}
+            {displayMonto(resumenMes.totalAhorradoUsd, 'USD', locale)}
           </div>
         </div>
         <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)]">
           <span className="text-xs text-[var(--text-secondary)]">Total aportes históricos</span>
           <div className="text-xl font-bold font-mono-tabular text-[var(--income-color)] mt-1">
-            +{formatearMonto(totalDeposits, 'USD', locale)}
+            +{displayMonto(totalDeposits, 'USD', locale)}
           </div>
         </div>
         <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)]">
           <span className="text-xs text-[var(--text-secondary)]">Total retiros históricos</span>
           <div className="text-xl font-bold font-mono-tabular text-[var(--expense-color)] mt-1">
-            -{formatearMonto(totalWithdrawals, 'USD', locale)}
+            -{displayMonto(totalWithdrawals, 'USD', locale)}
           </div>
         </div>
         <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)]">
           <span className="text-xs text-[var(--text-secondary)]">Dinero disponible actual</span>
           <div className="text-xl font-bold font-mono-tabular text-[var(--text-primary)] mt-1">
-            {formatearMonto(
+            {displayMonto(
               resumenMes.dineroDisponibleEstimadoUsd,
               'USD',
               locale
@@ -11966,7 +9307,7 @@ const SavingsModuleView: React.FC<{
                             sav.exchangeRateUsed && (
                               <div className="text-[11px] text-[var(--text-secondary)] font-mono-tabular">
                                 Convertido desde{' '}
-                                {formatearMonto(
+                                {displayMonto(
                                   sav.originalAmountVes,
                                   'VES',
                                   locale
@@ -12009,7 +9350,7 @@ const SavingsModuleView: React.FC<{
                             sav.adjustmentDirection === 'subtract')
                             ? '-'
                             : '+'}
-                          {formatearMonto(sav.amountUsd, 'USD', locale)}
+                          {displayMonto(sav.amountUsd, 'USD', locale)}
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <button
@@ -12213,6 +9554,7 @@ const GoalsModuleView: React.FC<{
   setConfirmDialog,
   showToast,
 }) => {
+  const { displayMonto } = usePrivacyMode();
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'active' | 'completed' | 'archived'
   >('all');
@@ -12374,10 +9716,10 @@ const GoalsModuleView: React.FC<{
                 <div className="space-y-2 pt-2">
                   <div className="flex items-baseline justify-between">
                     <span className="text-xl font-bold font-mono-tabular text-[var(--text-primary)]">
-                      {formatearMonto(prog.ahorradoUsd, 'USD', locale)}
+                      {displayMonto(prog.ahorradoUsd, 'USD', locale)}
                     </span>
                     <span className="text-xs font-mono-tabular text-[var(--text-secondary)]">
-                      de {formatearMonto(goal.targetAmountUsd, 'USD', locale)} (
+                      de {displayMonto(goal.targetAmountUsd, 'USD', locale)} (
                       {formatearPorcentaje(prog.porcentaje, 1, locale)})
                     </span>
                   </div>
@@ -12396,7 +9738,7 @@ const GoalsModuleView: React.FC<{
                     <span>
                       Restante:{' '}
                       <strong className="font-mono-tabular text-[var(--text-primary)]">
-                        {formatearMonto(prog.restanteUsd, 'USD', locale)}
+                        {displayMonto(prog.restanteUsd, 'USD', locale)}
                       </strong>
                     </span>
                     {goal.targetDate && (
@@ -12471,6 +9813,7 @@ const DebtsModuleView: React.FC<{
   setConfirmDialog,
   showToast,
 }) => {
+  const { displayMonto } = usePrivacyMode();
   const activeWallets = (appData.wallets || INITIAL_WALLETS).filter(
     (w) => w.active && !w.isThirdPartyExpenseAccount
   );
@@ -12890,7 +10233,7 @@ const DebtsModuleView: React.FC<{
             </span>
           </div>
           <div className="text-2xl font-bold font-mono-tabular text-[var(--pink-primary)]">
-            {formatearMonto(
+            {displayMonto(
               resumenPrestamos.porCobrarPendienteUsd,
               'USD',
               locale
@@ -12899,7 +10242,7 @@ const DebtsModuleView: React.FC<{
           {effectiveRate && effectiveRate > 0 && (
             <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
               ≈{' '}
-              {formatearMonto(
+              {displayMonto(
                 resumenPrestamos.porCobrarPendienteUsd * effectiveRate,
                 'VES',
                 locale
@@ -12918,7 +10261,7 @@ const DebtsModuleView: React.FC<{
             </span>
           </div>
           <div className="text-2xl font-bold font-mono-tabular text-[var(--income-color)]">
-            {formatearMonto(
+            {displayMonto(
               resumenPrestamos.porCobrarCobradoUsd,
               'USD',
               locale
@@ -12941,7 +10284,7 @@ const DebtsModuleView: React.FC<{
             )}
           </div>
           <div className="text-2xl font-bold font-mono-tabular text-[var(--text-primary)]">
-            {formatearMonto(resumenPrestamos.porCobrarTotalUsd, 'USD', locale)}
+            {displayMonto(resumenPrestamos.porCobrarTotalUsd, 'USD', locale)}
           </div>
           <div className="text-[11px] text-[var(--text-secondary)]">
             Suma histórica de los préstamos registrados
@@ -13398,11 +10741,11 @@ const DebtsModuleView: React.FC<{
                           Monto prestado
                         </span>
                         <span className="font-semibold text-[var(--text-primary)]">
-                          {formatearMonto(loan.totalAmountUsd, 'USD', locale)}
+                          {displayMonto(loan.totalAmountUsd, 'USD', locale)}
                         </span>
                         {loan.currency === 'VES' && (
                           <span className="text-[10px] text-[var(--text-secondary)] block">
-                            ({formatearMonto(loan.totalAmount, 'VES', locale)})
+                            ({displayMonto(loan.totalAmount, 'VES', locale)})
                           </span>
                         )}
                       </div>
@@ -13412,7 +10755,7 @@ const DebtsModuleView: React.FC<{
                           Me ha pagado ({formatearPorcentaje(progressPct, 0, locale)})
                         </span>
                         <span className="font-semibold text-[var(--income-color)]">
-                          {formatearMonto(
+                          {displayMonto(
                             isPaid ? loan.totalAmountUsd : st.pagadoUsd,
                             'USD',
                             locale
@@ -13431,7 +10774,7 @@ const DebtsModuleView: React.FC<{
                               : 'text-[var(--pink-primary)]'
                           }`}
                         >
-                          {formatearMonto(
+                          {displayMonto(
                             isPaid ? 0 : st.pendienteUsd,
                             'USD',
                             locale
@@ -13443,7 +10786,7 @@ const DebtsModuleView: React.FC<{
                           st.pendienteUsd > 0 && (
                             <span className="text-[10px] text-[var(--text-secondary)] block">
                               ≈{' '}
-                              {formatearMonto(
+                              {displayMonto(
                                 st.pendienteUsd * effectiveRate,
                                 'VES',
                                 locale
@@ -13516,11 +10859,11 @@ const DebtsModuleView: React.FC<{
                               <div className="flex items-center gap-2">
                                 <div className="text-right font-mono-tabular">
                                   <span className="font-semibold text-[var(--income-color)]">
-                                    +{formatearMonto(pay.amountUsd, 'USD', locale)}
+                                    +{displayMonto(pay.amountUsd, 'USD', locale)}
                                   </span>
                                   {pay.currency === 'VES' && (
                                     <span className="text-[10px] text-[var(--text-secondary)] ml-1">
-                                      ({formatearMonto(pay.amount, 'VES', locale)})
+                                      ({displayMonto(pay.amount, 'VES', locale)})
                                     </span>
                                   )}
                                 </div>
@@ -13811,6 +11154,7 @@ const CategoriesModuleView: React.FC<{
   onRegisterItemizedPurchase,
   onEditTransaction,
 }) => {
+  const { displayMonto } = usePrivacyMode();
   const [selectedType, setSelectedType] = useState<CategoryType>('expense');
   const [newName, setNewName] = useState('');
   const [newColor, setNewColor] = useState('#C86D85');
@@ -14238,7 +11582,7 @@ const CategoriesModuleView: React.FC<{
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
                                 <span className="font-mono-tabular font-bold text-[var(--text-primary)]">
-                                  {formatearMonto(
+                                  {displayMonto(
                                     txn.amount,
                                     txn.currency,
                                     locale
@@ -14246,7 +11590,7 @@ const CategoriesModuleView: React.FC<{
                                 </span>
                                 <span className="font-mono-tabular text-[11px] text-[var(--text-secondary)]">
                                   (≈{' '}
-                                  {formatearMonto(txn.amountUsd, 'USD', locale)})
+                                  {displayMonto(txn.amountUsd, 'USD', locale)})
                                 </span>
                                 <button
                                   type="button"
@@ -14278,7 +11622,7 @@ const CategoriesModuleView: React.FC<{
                                         it.unitPrice > 0 && (
                                           <span className="text-[10px] font-mono-tabular text-[var(--text-secondary)]">
                                             (
-                                            {formatearMonto(
+                                            {displayMonto(
                                               it.unitPrice * it.quantity,
                                               txn.currency,
                                               locale
@@ -14380,1371 +11724,8 @@ const CategoriesModuleView: React.FC<{
   );
 };
 
-/* ============================================================================
- * 10. MÓDULO DE ESTADÍSTICAS E INFORMES
- * ============================================================================ */
-const StatisticsModuleView: React.FC<{
-  appData: AppDataSchema;
-  selectedMonth: string;
-  dateRangeStart: string;
-  setDateRangeStart: (v: string) => void;
-  dateRangeEnd: string;
-  setDateRangeEnd: (v: string) => void;
-  locale: 'es-VE' | 'en-US';
-  onOpenMonthlyReport?: () => void;
-}> = ({
-  appData,
-  selectedMonth,
-  dateRangeStart,
-  setDateRangeStart,
-  dateRangeEnd,
-  setDateRangeEnd,
-  locale,
-  onOpenMonthlyReport,
-}) => {
-  const [statCategory, setStatCategory] = useState('all');
-  const [statCurrency, setStatCurrency] = useState<'all' | CurrencyCode>('all');
 
-  const filteredTxns = useMemo(() => {
-    return appData.transactions.filter((t) => {
-      if (!esTransaccionCompletada(t)) return false;
-      if (dateRangeStart && t.date < dateRangeStart) return false;
-      if (dateRangeEnd && t.date > dateRangeEnd) return false;
-      if (statCategory !== 'all' && t.categoryId !== statCategory) return false;
-      if (statCurrency !== 'all' && t.currency !== statCurrency) return false;
-      return true;
-    });
-  }, [
-    appData.transactions,
-    dateRangeStart,
-    dateRangeEnd,
-    statCategory,
-    statCurrency,
-  ]);
 
-  const stats = useMemo(() => {
-    let totalIngresos = 0;
-    let totalGastos = 0;
-    const monthsSet = new Set<string>();
-    const monthBalanceMap = new Map<string, number>();
-
-    for (const t of filteredTxns) {
-      const m = t.date.slice(0, 7);
-      monthsSet.add(m);
-      const prevBal = monthBalanceMap.get(m) || 0;
-      if (t.type === 'income') {
-        totalIngresos += t.amountUsd;
-        monthBalanceMap.set(m, prevBal + t.amountUsd);
-      } else {
-        totalGastos += t.amountUsd;
-        monthBalanceMap.set(m, prevBal - t.amountUsd);
-      }
-    }
-
-    const numMonths = Math.max(1, monthsSet.size);
-    const balanceNeto = totalIngresos - totalGastos;
-    const capacidadDeAhorro = totalIngresos - totalGastos;
-    const porcentajeDeGastos =
-      totalIngresos > 0 ? (totalGastos / totalIngresos) * 100 : 0;
-    const promedioMensualIngresos = totalIngresos / numMonths;
-    const promedioMensualGastos = totalGastos / numMonths;
-
-    const distGastos = calcularDistribucionPorCategoria(
-      filteredTxns,
-      appData.categories,
-      'expense'
-    );
-    const categoriaMayorGasto = distGastos[0] || null;
-
-    let mejorMesKey: string | null = null;
-    let mejorMesAhorro = -Infinity;
-    for (const [mKey, bal] of monthBalanceMap.entries()) {
-      if (bal > mejorMesAhorro) {
-        mejorMesAhorro = bal;
-        mejorMesKey = mKey;
-      }
-    }
-
-    return {
-      totalIngresos,
-      totalGastos,
-      balanceNeto,
-      capacidadDeAhorro,
-      porcentajeDeGastos,
-      promedioMensualIngresos,
-      promedioMensualGastos,
-      categoriaMayorGasto,
-      mejorMesKey,
-      mejorMesAhorro: mejorMesKey ? mejorMesAhorro : 0,
-      distGastos,
-    };
-  }, [filteredTxns, appData.categories]);
-
-  const serieDoceMeses = useMemo(
-    () => obtenerSerieMensual(appData, selectedMonth, 6),
-    [appData, selectedMonth]
-  );
-
-  return (
-    <div className="space-y-8">
-      <div className="bg-[var(--surface-subtle)] p-6 rounded-2xl border border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold text-[var(--text-primary)]">
-            Estadísticas e informes financieros
-          </h1>
-          <p className="text-xs text-[var(--text-secondary)] mt-1">
-            Análisis detallado en USD de tu balance neto, capacidad de ahorro, promedios mensuales y evolución del patrimonio.
-          </p>
-        </div>
-        {onOpenMonthlyReport && (
-          <button
-            type="button"
-            onClick={onOpenMonthlyReport}
-            className="px-4 py-2.5 text-xs font-semibold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap self-start sm:self-auto"
-          >
-            <Printer className="w-4 h-4" />
-            <span>Estado de Cuenta Mensual (PDF)</span>
-          </button>
-        )}
-      </div>
-
-      {/* Filtros del informe */}
-      <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
-        <div>
-          <label className="block text-xs text-[var(--text-secondary)] mb-1">
-            Desde fecha
-          </label>
-          <input
-            type="date"
-            value={dateRangeStart}
-            onChange={(e) => setDateRangeStart(e.target.value)}
-            className="w-full px-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-          />
-        </div>
-        <div>
-          <label className="block text-xs text-[var(--text-secondary)] mb-1">
-            Hasta fecha
-          </label>
-          <input
-            type="date"
-            value={dateRangeEnd}
-            onChange={(e) => setDateRangeEnd(e.target.value)}
-            className="w-full px-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-          />
-        </div>
-        <div>
-          <label className="block text-xs text-[var(--text-secondary)] mb-1">
-            Categoría
-          </label>
-          <select
-            value={statCategory}
-            onChange={(e) => setStatCategory(e.target.value)}
-            className="w-full px-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-          >
-            <option value="all">Todas las categorías</option>
-            {appData.categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label className="block text-xs text-[var(--text-secondary)] mb-1">
-            Moneda origen
-          </label>
-          <select
-            value={statCurrency}
-            onChange={(e) =>
-              setStatCurrency(e.target.value as 'all' | CurrencyCode)
-            }
-            className="w-full px-3 py-2 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-          >
-            <option value="all">USD + VES</option>
-            <option value="USD">Solo USD</option>
-            <option value="VES">Solo VES (Bs)</option>
-          </select>
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            setDateRangeStart('');
-            setDateRangeEnd('');
-            setStatCategory('all');
-            setStatCurrency('all');
-          }}
-          className="px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-        >
-          Restablecer rango
-        </button>
-      </div>
-
-      {/* Indicadores Clave (Sección 16) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)]">
-          <span className="text-xs text-[var(--text-secondary)]">Total de ingresos</span>
-          <div className="text-xl font-bold font-mono-tabular text-[var(--income-color)] mt-1">
-            {formatearMonto(stats.totalIngresos, 'USD', locale)}
-          </div>
-          <p className="text-[11px] text-[var(--text-secondary)] mt-1">
-            Promedio mensual:{' '}
-            {formatearMonto(stats.promedioMensualIngresos, 'USD', locale)}
-          </p>
-        </div>
-
-        <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)]">
-          <span className="text-xs text-[var(--text-secondary)]">Total de gastos</span>
-          <div className="text-xl font-bold font-mono-tabular text-[var(--expense-color)] mt-1">
-            {formatearMonto(stats.totalGastos, 'USD', locale)}
-          </div>
-          <p className="text-[11px] text-[var(--text-secondary)] mt-1">
-            Promedio mensual:{' '}
-            {formatearMonto(stats.promedioMensualGastos, 'USD', locale)}
-          </p>
-        </div>
-
-        <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)]">
-          <span className="text-xs text-[var(--text-secondary)]">
-            Balance neto y capacidad de ahorro
-          </span>
-          <div
-            className={`text-xl font-bold font-mono-tabular mt-1 ${
-              stats.balanceNeto >= 0
-                ? 'text-[var(--income-color)]'
-                : 'text-[var(--expense-color)]'
-            }`}
-          >
-            {formatearMonto(stats.balanceNeto, 'USD', locale)}
-          </div>
-          <p className="text-[11px] text-[var(--text-secondary)] mt-1">
-            % ingresos destinado a gastos:{' '}
-            {formatearPorcentaje(stats.porcentajeDeGastos, 1, locale)}
-          </p>
-        </div>
-
-        <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)]">
-          <span className="text-xs text-[var(--text-secondary)]">
-            Categoría con mayor gasto y mejor mes
-          </span>
-          <div className="text-sm font-semibold text-[var(--text-primary)] mt-1 truncate">
-            {stats.categoriaMayorGasto
-              ? `${stats.categoriaMayorGasto.categoryName} (${formatearMonto(stats.categoriaMayorGasto.amountUsd, 'USD', locale)})`
-              : 'Sin gastos'}
-          </div>
-          <p className="text-[11px] text-[var(--text-secondary)] mt-1">
-            Mes con mayor ahorro:{' '}
-            {stats.mejorMesKey
-              ? `${formatearNombreMes(stats.mejorMesKey)} (${formatearMonto(stats.mejorMesAhorro, 'USD', locale)})`
-              : '—'}
-          </p>
-        </div>
-      </div>
-
-      {/* Gráficas Completas de Estadísticas */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-[var(--surface)] p-6 rounded-2xl border border-[var(--border-hairline)]">
-          <h3 className="text-base font-semibold text-[var(--text-primary)] mb-1">
-            Evolución de ingresos, gastos y capacidad de ahorro
-          </h3>
-          <p className="text-xs text-[var(--text-secondary)] mb-4">
-            Comparativa histórica en USD.
-          </p>
-          <MonthlyBalanceLineChart
-            serie={serieDoceMeses}
-            locale={locale}
-            showIncomeAndExpenseLines
-          />
-        </div>
-
-        <div className="bg-[var(--surface)] p-6 rounded-2xl border border-[var(--border-hairline)]">
-          <h3 className="text-base font-semibold text-[var(--text-primary)] mb-1">
-            Progreso de ahorros y patrimonio financiero
-          </h3>
-          <p className="text-xs text-[var(--text-secondary)] mb-4">
-            Evolución acumulada sin duplicar aportes de ahorro.
-          </p>
-          <SavingsProgressChart serie={serieDoceMeses} locale={locale} />
-        </div>
-      </div>
-    </div>
-  );
-};
-
-/* ============================================================================
- * 11. MÓDULO DE CONFIGURACIÓN, TEMA VISUAL, RESPALDO JSON Y GUÍA TÉCNICA
- * ============================================================================ */
-const SettingsAndBackupView: React.FC<{
-  appData: AppDataSchema;
-  setAppData: React.Dispatch<React.SetStateAction<AppDataSchema>>;
-  officialRate: number | null;
-  rateLoading: boolean;
-  rateStatusMsg: string;
-  onRefreshRate: () => void;
-  onExportJson: () => void;
-  onLoadDemoData: () => void;
-  onReplayTutorial: () => void;
-  setConfirmDialog: React.Dispatch<
-    React.SetStateAction<{
-      title: string;
-      message: string;
-      confirmLabel: string;
-      danger?: boolean;
-      onConfirm: () => void;
-    } | null>
-  >;
-  showToast: (t: string, k?: 'success' | 'error' | 'info') => void;
-  locale: 'es-VE' | 'en-US';
-}> = ({
-  appData,
-  setAppData,
-  officialRate,
-  rateLoading,
-  rateStatusMsg,
-  onRefreshRate,
-  onExportJson,
-  onLoadDemoData,
-  onReplayTutorial,
-  setConfirmDialog,
-  showToast,
-  locale,
-}) => {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [userName, setUserName] = useState(appData.settings.userName);
-  const [manualRateStr, setManualRateStr] = useState(
-    appData.settings.defaultExchangeRate
-      ? Number(appData.settings.defaultExchangeRate).toFixed(2)
-      : ''
-  );
-  const [startingBalanceStr, setStartingBalanceStr] = useState(
-    String(appData.settings.startingBalanceUsd || 0)
-  );
-  const [trackingStart, setTrackingStart] = useState(
-    appData.settings.trackingStartDate || '2026-01-01'
-  );
-
-  // Estado para importar JSON de respaldo completo con confirmación
-  const [pendingImportData, setPendingImportData] =
-    useState<AppDataSchema | null>(null);
-  const [importError, setImportError] = useState<string | null>(null);
-
-  // Estado para importar archivo de Tasas Históricas (XLS / XLSX / CSV / JSON)
-  const ratesFileInputRef = useRef<HTMLInputElement | null>(null);
-  const [pendingRatesImport, setPendingRatesImport] =
-    useState<HistoricalRatesImportResult | null>(null);
-  const [ratesImportFileName, setRatesImportFileName] = useState<string>('');
-  const [ratesImportError, setRatesImportError] = useState<string | null>(null);
-  const [showJsonFormatGuide, setShowJsonFormatGuide] = useState<boolean>(false);
-
-  const purchasingPowerSummary = useMemo(
-    () => calcularAnalisisPoderAdquisitivo(appData),
-    [appData]
-  );
-
-  // Confirmación doble para borrar todos los datos
-  const [deleteStep, setDeleteStep] = useState<0 | 1 | 2>(0);
-
-  const handleSaveSettings = (e: React.FormEvent) => {
-    e.preventDefault();
-    const rawManualVal = manualRateStr.trim()
-      ? Number(manualRateStr.replace(',', '.'))
-      : null;
-
-    if (
-      rawManualVal !== null &&
-      (!Number.isFinite(rawManualVal) || rawManualVal <= 0)
-    ) {
-      showToast(
-        'La tasa manual alternativa debe ser un número mayor que cero.',
-        'error'
-      );
-      return;
-    }
-    const manualVal =
-      rawManualVal !== null ? Number(rawManualVal.toFixed(2)) : null;
-
-    const startBal = Number(startingBalanceStr.replace(',', '.')) || 0;
-
-    setAppData((prev) => ({
-      ...prev,
-      settings: {
-        ...prev.settings,
-        userName: userName.trim() || 'Mis Finanzas',
-        defaultExchangeRate: manualVal,
-        startingBalanceUsd: startBal,
-        trackingStartDate: trackingStart,
-      },
-      rateHistory:
-        manualVal && manualVal > 0
-          ? registrarTasaDelDiaEnHistorial(
-              prev.rateHistory || [],
-              obtenerFechaLocalIso(),
-              manualVal,
-              'manual',
-              '12:00:00',
-              false
-            )
-          : prev.rateHistory,
-    }));
-
-    showToast('Configuración guardada en este navegador.', 'success');
-  };
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setImportError(null);
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const text = String(reader.result || '');
-        const parsed = JSON.parse(text);
-        const validated = validarYNormalizarRespaldo(parsed);
-        setPendingImportData(validated);
-      } catch (err: unknown) {
-        setImportError(
-          err instanceof Error
-            ? err.message
-            : 'El archivo seleccionado no es un respaldo JSON válido.'
-        );
-      } finally {
-        if (fileInputRef.current) fileInputRef.current.value = '';
-      }
-    };
-    reader.readAsText(file);
-  };
-
-  const handleRatesFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setRatesImportError(null);
-    setPendingRatesImport(null);
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setRatesImportFileName(file.name);
-    const lowerName = file.name.toLowerCase();
-
-    if (lowerName.endsWith('.json')) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          const text = String(reader.result || '');
-          const parsedResult = parsearJsonTasasHistoricas(text);
-          setPendingRatesImport(parsedResult);
-        } catch (err: unknown) {
-          setRatesImportError(
-            err instanceof Error
-              ? err.message
-              : 'No se pudo leer el archivo JSON de tasas históricas.'
-          );
-        } finally {
-          if (ratesFileInputRef.current) ratesFileInputRef.current.value = '';
-        }
-      };
-      reader.readAsText(file);
-    } else {
-      // Excel (.xlsx, .xls) o .csv
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          const buffer = reader.result as ArrayBuffer;
-          const parsedResult = parsearExcelTasasHistoricas(buffer);
-          setPendingRatesImport(parsedResult);
-        } catch (err: unknown) {
-          setRatesImportError(
-            err instanceof Error
-              ? err.message
-              : 'No se pudo leer el archivo Excel/CSV de tasas históricas.'
-          );
-        } finally {
-          if (ratesFileInputRef.current) ratesFileInputRef.current.value = '';
-        }
-      };
-      reader.readAsArrayBuffer(file);
-    }
-  };
-
-  const handleRecalculateHistoricalVes = () => {
-    const targetRate = officialRate || appData.settings.defaultExchangeRate;
-    if (!targetRate || targetRate <= 0) {
-      showToast('No hay una tasa válida disponible para recalcular.', 'error');
-      return;
-    }
-
-    setConfirmDialog({
-      title: 'Advertencia: Recalcular registros históricos en VES',
-      message: `Por regla contable, los movimientos históricos en bolívares conservan la tasa del día en que se registraron. ¿Confirmas que deseas sobrescribir la tasa de TODOS los movimientos en VES usando la tasa actual (${formatearTasa(targetRate, locale)} Bs/USD)?`,
-      confirmLabel: 'Sí, recalcular históricos',
-      danger: true,
-      onConfirm: () => {
-        setAppData((prev) => ({
-          ...prev,
-          transactions: prev.transactions.map((t) =>
-            t.currency === 'VES'
-              ? {
-                  ...t,
-                  exchangeRate: targetRate,
-                  amountUsd: calcularEquivalenteUsd(
-                    t.amount,
-                    'VES',
-                    targetRate
-                  ),
-                }
-              : t
-          ),
-        }));
-        setConfirmDialog(null);
-        showToast('Registros históricos en VES recalculados.', 'info');
-      },
-    });
-  };
-
-  const activeTheme = appData.settings.themeMode || 'rose';
-  const [showRatesHistoryPanel, setShowRatesHistoryPanel] =
-    useState<boolean>(false);
-
-  return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      {/* Cabecera limpia de Configuración */}
-      <div className="bg-[var(--surface)] px-6 py-5 rounded-2xl border border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--text-primary)]">
-            Configuración
-          </h1>
-          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            Administra tu perfil, tasa de cambio, apariencia visual y copias de seguridad desde una sola lista ordenada.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onReplayTutorial}
-            className="px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] border border-[var(--border-hairline)] rounded-xl transition-colors inline-flex items-center gap-2"
-          >
-            <Compass className="w-4 h-4 text-[var(--pink-primary)]" />
-            <span>Ver Tutorial</span>
-          </button>
-        </div>
-      </div>
-
-      {/* SECCIÓN 1: PERFIL, FORMATO Y TASA DE CAMBIO (ESTILO LISTA DE CONFIGURACIÓN) */}
-      <form
-        onSubmit={handleSaveSettings}
-        className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden"
-      >
-        <div className="px-6 py-4 bg-[var(--surface-subtle)] border-b border-[var(--border-hairline)] flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-bold text-[var(--text-primary)]">
-              General y Tasa de Cambio
-            </h2>
-            <p className="text-[11px] text-[var(--text-secondary)]">
-              Datos básicos de tu cuenta, formato numérico y preferencias de tasa BCV o manual
-            </p>
-          </div>
-          <button
-            type="submit"
-            className="px-4 py-2 text-xs font-semibold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] rounded-xl transition-colors shadow-xs shrink-0"
-          >
-            Guardar cambios
-          </button>
-        </div>
-
-        <div className="divide-y divide-[var(--border-divider)]">
-          {/* Fila 1: Nombre del perfil */}
-          <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <label className="text-xs font-semibold text-[var(--text-primary)] block">
-                Nombre del perfil o espacio
-              </label>
-              <p className="text-[11px] text-[var(--text-secondary)]">
-                Nombre que se muestra en el encabezado principal de la aplicación
-              </p>
-            </div>
-            <input
-              type="text"
-              value={userName}
-              onChange={(e) => setUserName(e.target.value)}
-              placeholder="Mis Finanzas"
-              className="w-full sm:w-64 px-3 py-2 text-xs font-medium bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-            />
-          </div>
-
-          {/* Fila 2: Formato numérico */}
-          <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <label className="text-xs font-semibold text-[var(--text-primary)] block">
-                Formato numérico preferido
-              </label>
-              <p className="text-[11px] text-[var(--text-secondary)]">
-                Define cómo se muestran los separadores de miles y decimales
-              </p>
-            </div>
-            <select
-              value={appData.settings.numberFormatLocale}
-              onChange={(e) =>
-                setAppData((prev) => ({
-                  ...prev,
-                  settings: {
-                    ...prev.settings,
-                    numberFormatLocale: e.target.value as 'es-VE' | 'en-US',
-                  },
-                }))
-              }
-              className="w-full sm:w-64 px-3 py-2 text-xs font-medium bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-            >
-              <option value="es-VE">Estándar Venezuela (1.234,56)</option>
-              <option value="en-US">Estándar Internacional (1,234.56)</option>
-            </select>
-          </div>
-
-          {/* Fila 3: Saldo inicial y fecha de inicio */}
-          <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <label className="text-xs font-semibold text-[var(--text-primary)] block">
-                Saldo base inicial (USD) y fecha de inicio
-              </label>
-              <p className="text-[11px] text-[var(--text-secondary)]">
-                Punto de partida contable para tus reportes históricos
-              </p>
-            </div>
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--text-secondary)]">
-                  $
-                </span>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={startingBalanceStr}
-                  onChange={(e) => setStartingBalanceStr(e.target.value)}
-                  className="w-full sm:w-32 pl-7 pr-3 py-2 text-xs font-mono-tabular bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-                />
-              </div>
-              <input
-                type="date"
-                value={trackingStart}
-                onChange={(e) => setTrackingStart(e.target.value)}
-                className="w-full sm:w-40 px-3 py-2 text-xs font-mono-tabular bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-              />
-            </div>
-          </div>
-
-          {/* Fila 4: Tasa Oficial BCV */}
-          <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  Tasa Oficial BCV actual
-                </span>
-                <span className="px-2 py-0.5 rounded-md text-[11px] font-mono-tabular font-bold bg-[var(--pink-light)] text-[var(--pink-primary)]">
-                  {officialRate
-                    ? formatearEquivalenciaTasa(officialRate, locale)
-                    : 'Sin tasa'}
-                </span>
-              </div>
-              <p className="text-[11px] text-[var(--text-secondary)]">
-                Fecha BCV: {appData.settings.lastOfficialRateDate || '—'} ·{' '}
-                {rateStatusMsg}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onRefreshRate}
-              disabled={rateLoading}
-              className="px-3.5 py-2 text-xs font-semibold text-[var(--pink-primary)] bg-[var(--pink-light)] hover:opacity-90 rounded-xl transition-opacity self-start sm:self-auto shrink-0"
-            >
-              {rateLoading ? 'Actualizando...' : 'Actualizar tasa BCV'}
-            </button>
-          </div>
-
-          {/* Fila 5: Tasa Manual Alternativa y Preferencia */}
-          <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-[var(--text-primary)] block">
-                Tasa manual personalizada (Bs/USD)
-              </label>
-              <label className="inline-flex items-center gap-2 text-[11px] text-[var(--text-secondary)] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={appData.settings.preferManualRateByDefault}
-                  onChange={(e) =>
-                    setAppData((prev) => ({
-                      ...prev,
-                      settings: {
-                        ...prev.settings,
-                        preferManualRateByDefault: e.target.checked,
-                      },
-                    }))
-                  }
-                  className="rounded accent-[var(--pink-primary)]"
-                />
-                <span>Usar tasa manual por defecto al registrar movimientos</span>
-              </label>
-            </div>
-            <div className="flex items-center gap-2 w-full sm:w-64">
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                value={manualRateStr}
-                onChange={(e) => setManualRateStr(e.target.value)}
-                placeholder="Ej. 88.50"
-                className="w-full px-3 py-2 text-xs font-mono-tabular bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl"
-              />
-              <span className="text-xs font-mono-tabular text-[var(--text-secondary)] shrink-0">
-                Bs/$
-              </span>
-            </div>
-          </div>
-        </div>
-      </form>
-
-      {/* SECCIÓN 2: APARIENCIA Y TEMAS EN FORMATO LISTA COMPACTA */}
-      <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden">
-        <div className="px-6 py-4 bg-[var(--surface-subtle)] border-b border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <Palette className="w-4 h-4 text-[var(--pink-primary)] shrink-0" />
-            <div>
-              <h2 className="text-sm font-bold text-[var(--text-primary)]">
-                Apariencia y Tema de Color
-              </h2>
-              <p className="text-[11px] text-[var(--text-secondary)]">
-                Selecciona un tema claro u oscuro de la lista
-              </p>
-            </div>
-          </div>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--pink-light)] text-[var(--pink-primary)] self-start sm:self-auto">
-            Activo: {THEME_OPTIONS.find((t) => t.id === activeTheme)?.label || 'Claro con Rosa'}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--border-divider)]">
-          {/* Columna Lista Modo Claro */}
-          <div>
-            <div className="px-5 py-2.5 bg-[var(--surface-subtle)]/50 border-b border-[var(--border-divider)] flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-              <Sun className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-              <span>Temas Claros (Modo Día)</span>
-            </div>
-            <div className="divide-y divide-[var(--border-divider)]">
-              {THEME_OPTIONS.filter((t) => t.mode === 'light').map((tOpt) => {
-                const isSelected = activeTheme === tOpt.id;
-                return (
-                  <button
-                    key={tOpt.id}
-                    type="button"
-                    onClick={() => {
-                      setAppData((prev) => ({
-                        ...prev,
-                        settings: {
-                          ...prev.settings,
-                          themeMode: tOpt.id,
-                        },
-                      }));
-                      showToast(`Tema aplicado: ${tOpt.label}`, 'info');
-                    }}
-                    className={`w-full px-5 py-3 text-left flex items-center justify-between gap-3 transition-colors ${
-                      isSelected
-                        ? 'bg-[var(--pink-light)]/35'
-                        : 'hover:bg-[var(--surface-subtle)]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="flex items-center -space-x-1 shrink-0">
-                        <span
-                          className="w-4 h-4 rounded-full border border-black/15 shadow-2xs"
-                          style={{ backgroundColor: tOpt.swatchBg }}
-                        />
-                        <span
-                          className="w-4 h-4 rounded-full border border-black/15 shadow-2xs"
-                          style={{ backgroundColor: tOpt.swatchAccent }}
-                        />
-                        <span
-                          className="w-4 h-4 rounded-full border border-black/15 shadow-2xs"
-                          style={{ backgroundColor: tOpt.swatchSecondary }}
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                            {tOpt.label}
-                          </span>
-                          {tOpt.collection && (
-                            <span className="text-[10px] font-semibold text-[var(--pink-primary)] opacity-90">
-                              · {tOpt.collection}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                          {tOpt.description}
-                        </div>
-                      </div>
-                    </div>
-                    {isSelected ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-[var(--pink-primary)] text-white shrink-0">
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>Activo</span>
-                      </span>
-                    ) : (
-                      <span className="text-[11px] font-medium text-[var(--text-secondary)] shrink-0">
-                        Elegir
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Columna Lista Modo Oscuro */}
-          <div>
-            <div className="px-5 py-2.5 bg-[var(--surface-subtle)]/50 border-b border-[var(--border-divider)] flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-              <Moon className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-              <span>Temas Oscuros (Modo Noche)</span>
-            </div>
-            <div className="divide-y divide-[var(--border-divider)]">
-              {THEME_OPTIONS.filter((t) => t.mode === 'dark').map((tOpt) => {
-                const isSelected = activeTheme === tOpt.id;
-                return (
-                  <button
-                    key={tOpt.id}
-                    type="button"
-                    onClick={() => {
-                      setAppData((prev) => ({
-                        ...prev,
-                        settings: {
-                          ...prev.settings,
-                          themeMode: tOpt.id,
-                        },
-                      }));
-                      showToast(`Tema aplicado: ${tOpt.label}`, 'info');
-                    }}
-                    className={`w-full px-5 py-3 text-left flex items-center justify-between gap-3 transition-colors ${
-                      isSelected
-                        ? 'bg-[var(--pink-light)]/35'
-                        : 'hover:bg-[var(--surface-subtle)]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="flex items-center -space-x-1 shrink-0">
-                        <span
-                          className="w-4 h-4 rounded-full border border-white/25 shadow-2xs"
-                          style={{ backgroundColor: tOpt.swatchBg }}
-                        />
-                        <span
-                          className="w-4 h-4 rounded-full border border-white/25 shadow-2xs"
-                          style={{ backgroundColor: tOpt.swatchAccent }}
-                        />
-                        <span
-                          className="w-4 h-4 rounded-full border border-white/25 shadow-2xs"
-                          style={{ backgroundColor: tOpt.swatchSecondary }}
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                            {tOpt.label}
-                          </span>
-                          {tOpt.collection && (
-                            <span className="text-[10px] font-semibold text-[var(--pink-primary)] opacity-90">
-                              · {tOpt.collection}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                          {tOpt.description}
-                        </div>
-                      </div>
-                    </div>
-                    {isSelected ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-[var(--pink-primary)] text-white shrink-0">
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>Activo</span>
-                      </span>
-                    ) : (
-                      <span className="text-[11px] font-medium text-[var(--text-secondary)] shrink-0">
-                        Elegir
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* SECCIÓN 2.5: CONFIGURACIÓN DE NOTIFICACIONES PUSH Y ALERTAS */}
-      <PushNotificationSettingsPanel
-        appData={appData}
-        locale={locale}
-        showToast={showToast}
-      />
-
-      {/* SECCIÓN 3: DATOS, RESPALDO JSON, TASAS HISTÓRICAS Y SISTEMA (EN LISTA) */}
-      <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden">
-        <div className="px-6 py-4 bg-[var(--surface-subtle)] border-b border-[var(--border-hairline)]">
-          <h2 className="text-sm font-bold text-[var(--text-primary)]">
-            Respaldo de Datos, Historial Cambiario y Sistema
-          </h2>
-          <p className="text-[11px] text-[var(--text-secondary)]">
-            Copias de seguridad JSON, tasas históricas BCV y mantenimiento de tus datos
-          </p>
-        </div>
-
-        <div className="divide-y divide-[var(--border-divider)]">
-          {/* Fila 1: Exportar / Importar JSON */}
-          <div className="px-6 py-4 space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <span className="text-xs font-semibold text-[var(--text-primary)] block">
-                  Copia de seguridad completa (.JSON)
-                </span>
-                <p className="text-[11px] text-[var(--text-secondary)]">
-                  Descarga todos tus registros o restaura un archivo de respaldo guardado previamente
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={onExportJson}
-                  className="py-2 px-3.5 text-xs font-semibold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] rounded-xl flex items-center gap-1.5 transition-colors"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Descargar JSON</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="py-2 px-3.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] border border-[var(--border-input)] rounded-xl flex items-center gap-1.5 transition-colors"
-                >
-                  <Upload className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-                  <span>Cargar JSON</span>
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".json,application/json"
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
-              </div>
-            </div>
-
-            {importError && (
-              <div className="p-3 rounded-xl bg-[var(--expense-bg)] border border-[var(--expense-border)] text-xs text-[var(--expense-text-dark)]">
-                Error al validar el archivo JSON: {importError}
-              </div>
-            )}
-
-            {pendingImportData && (
-              <div className="p-4 rounded-xl bg-[var(--surface-subtle)] border border-[var(--pink-primary)] space-y-3">
-                <h4 className="text-xs font-semibold text-[var(--text-primary)]">
-                  Archivo de respaldo validado correctamente
-                </h4>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Contiene {pendingImportData.transactions.length} movimientos,{' '}
-                  {pendingImportData.savings.length} registros de ahorro y{' '}
-                  {pendingImportData.savingsGoals.length} metas. ¿Cómo deseas restaurarlo?
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAppData(pendingImportData);
-                      setPendingImportData(null);
-                      showToast(
-                        'Respaldo restaurado reemplazando los datos anteriores.',
-                        'success'
-                      );
-                    }}
-                    className="px-3 py-1.5 text-xs font-medium text-white bg-[var(--pink-primary)] rounded-lg"
-                  >
-                    Reemplazar datos actuales
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAppData((prev) =>
-                        fusionarRespaldos(prev, pendingImportData)
-                      );
-                      setPendingImportData(null);
-                      showToast(
-                        'Respaldo fusionado sin duplicar registros.',
-                        'success'
-                      );
-                    }}
-                    className="px-3 py-1.5 text-xs font-medium text-white bg-[var(--lavender-accent)] rounded-lg"
-                  >
-                    Fusionar sin duplicados
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPendingImportData(null)}
-                    className="px-3 py-1.5 text-xs text-[var(--text-secondary)] border border-[var(--border-input)] rounded-lg"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Fila 2: Historial de tasas BCV y JSON por fecha */}
-          <div className="px-6 py-4 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-[var(--text-primary)]">
-                    Historial de tasas diarias y carga por JSON / Excel
-                  </span>
-                  <span className="px-2 py-0.5 text-[10px] font-semibold rounded-md bg-[var(--surface-subtle)] text-[var(--text-secondary)] border border-[var(--border-hairline)]">
-                    {(appData.rateHistory || []).length} tasas guardadas
-                  </span>
-                </div>
-                <p className="text-[11px] text-[var(--text-secondary)]">
-                  Cada tasa del día se guarda automáticamente. También puedes cargar un JSON o Excel con todas las tasas de un mes para que al elegir cualquier fecha pasada se ponga la tasa de ese día.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => ratesFileInputRef.current?.click()}
-                  className="py-2 px-3.5 text-xs font-semibold text-[var(--pink-primary)] bg-[var(--pink-light)] hover:opacity-90 rounded-xl flex items-center gap-1.5 transition-opacity"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Cargar tasas JSON / Excel</span>
-                </button>
-                <input
-                  ref={ratesFileInputRef}
-                  type="file"
-                  accept=".json,.xls,.xlsx,.csv,application/json,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
-                  onChange={handleRatesFileChange}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowRatesHistoryPanel((prev) => !prev)}
-                  className="py-2 px-3 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-xl transition-colors"
-                >
-                  {showRatesHistoryPanel ? 'Ocultar detalles' : 'Ver plantillas y meses'}
-                </button>
-              </div>
-            </div>
-
-            {ratesImportError && (
-              <div className="p-3 rounded-xl bg-[var(--expense-bg)] border border-[var(--expense-border)] text-xs text-[var(--expense-text-dark)] flex items-center justify-between gap-2">
-                <span>{ratesImportError}</span>
-                <button
-                  type="button"
-                  onClick={() => setRatesImportError(null)}
-                  className="text-xs font-semibold underline shrink-0"
-                >
-                  Cerrar
-                </button>
-              </div>
-            )}
-
-            {pendingRatesImport && (
-              <div className="p-4 rounded-xl bg-[var(--surface-subtle)] border border-[var(--pink-primary)] space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--pink-primary)]">
-                      Archivo procesado: {ratesImportFileName}
-                    </span>
-                    <h4 className="text-xs font-bold text-[var(--text-primary)] mt-0.5">
-                      {pendingRatesImport.items.length} tasas históricas detectadas ({pendingRatesImport.minDate} a {pendingRatesImport.maxDate})
-                    </h4>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAppData((prev) => ({
-                        ...prev,
-                        rateHistory: fusionarTasasHistoricasEnHistorial(
-                          prev.rateHistory || [],
-                          pendingRatesImport.items,
-                          false
-                        ),
-                      }));
-                      const count = pendingRatesImport.items.length;
-                      setPendingRatesImport(null);
-                      showToast(
-                        `Se fusionaron ${count} tasas históricas correctamente.`,
-                        'success'
-                      );
-                    }}
-                    className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--pink-primary)] rounded-lg"
-                  >
-                    Fusionar con historial actual
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAppData((prev) => ({
-                        ...prev,
-                        rateHistory: fusionarTasasHistoricasEnHistorial(
-                          prev.rateHistory || [],
-                          pendingRatesImport.items,
-                          true
-                        ),
-                      }));
-                      const count = pendingRatesImport.items.length;
-                      setPendingRatesImport(null);
-                      showToast(
-                        `Historial reemplazado con ${count} tasas históricas.`,
-                        'success'
-                      );
-                    }}
-                    className="px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--surface)] border border-[var(--border-input)] rounded-lg"
-                  >
-                    Reemplazar historial
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPendingRatesImport(null)}
-                    className="px-3 py-1.5 text-xs text-[var(--text-secondary)]"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {showRatesHistoryPanel && (
-              <div className="p-4 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[var(--text-primary)]">
-                    Plantillas descargables y meses cargados
-                  </span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        descargarPlantillaExcelTasas(
-                          officialRate || appData.settings.defaultExchangeRate || 440
-                        )
-                      }
-                      className="py-1.5 px-3 text-xs font-medium text-[var(--text-primary)] bg-[var(--surface)] border border-[var(--border-input)] rounded-lg flex items-center gap-1.5"
-                    >
-                      <Download className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-                      <span>Plantilla Excel (.xlsx)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        descargarPlantillaJsonTasas(
-                          officialRate || appData.settings.defaultExchangeRate || 440
-                        )
-                      }
-                      className="py-1.5 px-3 text-xs font-medium text-[var(--text-primary)] bg-[var(--surface)] border border-[var(--border-input)] rounded-lg flex items-center gap-1.5"
-                    >
-                      <Download className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-                      <span>Plantilla JSON (.json)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowJsonFormatGuide((prev) => !prev)}
-                      className="py-1.5 px-3 text-xs font-medium text-[var(--pink-primary)] bg-[var(--pink-light)]/60 rounded-lg"
-                    >
-                      {showJsonFormatGuide ? 'Ocultar ejemplo' : 'Ver formato'}
-                    </button>
-                  </div>
-                </div>
-
-                {showJsonFormatGuide && (
-                  <p className="text-[11px] text-[var(--text-secondary)] bg-[var(--surface)] p-3 rounded-lg border border-[var(--border-hairline)]">
-                    Tu archivo Excel o JSON solo necesita dos columnas o campos:{' '}
-                    <code className="font-mono-tabular text-[var(--pink-primary)]">fecha</code> (ej.{' '}
-                    <code className="font-mono-tabular">2026-08-01</code>) y{' '}
-                    <code className="font-mono-tabular text-[var(--pink-primary)]">tasa</code> (ej.{' '}
-                    <code className="font-mono-tabular">36.62</code>).
-                  </p>
-                )}
-
-                {purchasingPowerSummary.tasasPromedioPorMes.length > 0 && (
-                  <div className="overflow-x-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--surface)]">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-[var(--surface-subtle)] border-b border-[var(--border-hairline)] text-[11px] font-semibold text-[var(--text-secondary)]">
-                          <th className="py-2 px-3">Mes</th>
-                          <th className="py-2 px-3 text-right">Promedio</th>
-                          <th className="py-2 px-3 text-right">Mín / Máx</th>
-                          <th className="py-2 px-3 text-right">Registros</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--border-divider)]">
-                        {purchasingPowerSummary.tasasPromedioPorMes
-                          .slice(0, 6)
-                          .map((m) => (
-                            <tr key={m.monthKey}>
-                              <td className="py-1.5 px-3 font-medium text-[var(--text-primary)]">
-                                {formatearNombreMes(m.monthKey)} ({m.monthKey})
-                              </td>
-                              <td className="py-1.5 px-3 text-right font-mono-tabular font-bold text-[var(--pink-primary)]">
-                                {formatearTasa(m.averageRate, locale)} Bs
-                              </td>
-                              <td className="py-1.5 px-3 text-right font-mono-tabular text-[var(--text-secondary)]">
-                                {formatearTasa(m.minRate, locale)} /{' '}
-                                {formatearTasa(m.maxRate, locale)} Bs
-                              </td>
-                              <td className="py-1.5 px-3 text-right font-mono-tabular text-[var(--text-primary)]">
-                                {m.sampleCount}
-                              </td>
-                            </tr>
-                          ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Fila 3: Recalcular históricos en VES y Datos demostrativos */}
-          <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <span className="text-xs font-semibold text-[var(--text-primary)] block">
-                Utilidades de datos y demostración
-              </span>
-              <p className="text-[11px] text-[var(--text-secondary)]">
-                Carga datos de ejemplo para probar la app o recalcula movimientos antiguos en Bs
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleRecalculateHistoricalVes}
-                className="py-2 px-3 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-xl transition-colors"
-              >
-                Recalcular históricos VES
-              </button>
-              <button
-                type="button"
-                onClick={onLoadDemoData}
-                className="py-2 px-3.5 text-xs font-semibold text-[var(--lavender-text)] bg-[var(--lavender-soft)] hover:opacity-90 rounded-xl transition-opacity inline-flex items-center gap-1.5"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Cargar datos de ejemplo</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Fila 3B: Documentación Técnica y Despliegue (PDF) */}
-          <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <span className="text-xs font-semibold text-[var(--text-primary)] block">
-                Documentación del Proyecto y Ejecución Independiente (.PDF)
-              </span>
-              <p className="text-[11px] text-[var(--text-secondary)]">
-                Guía completa explicando la arquitectura, módulos y cómo ejecutar esta app fuera de Gemini / AI Studio
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                downloadProjectGuidePdf();
-                showToast('Guía del proyecto descargada en formato PDF.', 'success');
-              }}
-              className="py-2 px-3.5 text-xs font-semibold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] rounded-xl transition-colors inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0 cursor-pointer"
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Descargar Guía PDF</span>
-            </button>
-          </div>
-
-          {/* Fila 4: Zona de peligro — Borrar todos los datos */}
-          <div className="px-6 py-4 space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <span className="text-xs font-semibold text-[var(--expense-color)] block">
-                  Restablecer aplicación de fábrica
-                </span>
-                <p className="text-[11px] text-[var(--text-secondary)]">
-                  Elimina todos los movimientos, ahorros, metas y cuentas guardadas en este navegador
-                </p>
-              </div>
-              {deleteStep === 0 && (
-                <button
-                  type="button"
-                  onClick={() => setDeleteStep(1)}
-                  className="py-2 px-3.5 text-xs font-semibold text-[var(--expense-color)] bg-[var(--expense-bg)] hover:opacity-90 rounded-xl transition-opacity inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Borrar todos los datos</span>
-                </button>
-              )}
-            </div>
-
-            {deleteStep === 1 && (
-              <div className="p-3.5 rounded-xl bg-[var(--expense-bg)] border border-[var(--expense-border)] space-y-2.5">
-                <p className="text-xs text-[var(--expense-text-dark)] font-medium">
-                  Confirmación 1 de 2: ¿Confirmas que deseas borrar todos tus movimientos, ahorros, metas y presupuestos?
-                </p>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDeleteStep(2)}
-                    className="px-3 py-1.5 text-xs font-medium text-white bg-[var(--expense-color)] rounded-lg"
-                  >
-                    Sí, continuar al paso final
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteStep(0)}
-                    className="px-3 py-1.5 text-xs text-[var(--text-secondary)] bg-[var(--surface)] rounded-lg border border-[var(--border-input)]"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {deleteStep === 2 && (
-              <div className="p-3.5 rounded-xl bg-[var(--expense-bg)] border border-[var(--expense-color)] space-y-2.5">
-                <p className="text-xs text-[var(--expense-text-dark)] font-bold">
-                  Confirmación definitiva (2 de 2): Esta acción eliminará todos los registros guardados. ¿Confirmas el borrado total?
-                </p>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const clean = createInitialAppData();
-                      clean.settings.lastOfficialRate = officialRate;
-                      clean.settings.lastOfficialRateDate =
-                        appData.settings.lastOfficialRateDate;
-                      clean.settings.themeMode = appData.settings.themeMode;
-                      setAppData(clean);
-                      setDeleteStep(0);
-                      showToast(
-                        'Todos los registros financieros fueron eliminados.',
-                        'info'
-                      );
-                    }}
-                    className="px-3 py-1.5 text-xs font-medium text-white bg-[var(--expense-color)] rounded-lg"
-                  >
-                    Confirmar borrado definitivo
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteStep(0)}
-                    className="px-3 py-1.5 text-xs text-[var(--text-secondary)] bg-[var(--surface)] rounded-lg border border-[var(--border-input)]"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Instalación como Aplicación Móvil / Escritorio (PWA) */}
-      <PWAInstallButton variant="card" />
-    </div>
-  );
-};
 
 // ============================================================================
 // SUB-COMPONENTE: SECCIÓN DE HERRAMIENTAS FINANCIERAS (TOOLS)
@@ -15762,10 +11743,25 @@ interface ToolsModuleViewProps {
   onOpenQuickCalculator: () => void;
   onNavigateToSection: (section: NavigationSection) => void;
   onRegisterExpense: (preset: PresetTransactionValues) => void;
+  onSaveWalletFeePct?: (walletId: string, feePct: number) => void;
+  onSaveHistoricalRate?: (
+    isoDate: string,
+    rate: number,
+    source?: 'bcv' | 'manual'
+  ) => void;
+  onDeleteHistoricalRate?: (isoDate: string) => void;
+  onEditPriceObservation: (
+    observation: PriceObservation,
+    updates: { name: string; unitPrice: number | null; storeName?: string }
+  ) => void;
+  onRenameTrackedProductGroup: (oldProductKey: string, newDisplayName: string) => void;
 }
 
 type ToolId =
+  | 'price_tracker'
   | 'fee_calc'
+  | 'net_transfer_calc'
+  | 'rate_calendar'
   | 'implied_rate'
   | 'purchasing_power'
   | 'savings_proj';
@@ -15778,6 +11774,11 @@ const ToolsModuleView: React.FC<ToolsModuleViewProps> = ({
   onOpenQuickCalculator,
   onNavigateToSection,
   onRegisterExpense,
+  onSaveWalletFeePct,
+  onSaveHistoricalRate,
+  onDeleteHistoricalRate,
+  onEditPriceObservation,
+  onRenameTrackedProductGroup,
 }) => {
   // Ninguna herramienta abierta por defecto: el usuario selecciona cuál abrir
   const [selectedTool, setSelectedTool] = useState<ToolId | null>(null);
@@ -15916,6 +11917,16 @@ const ToolsModuleView: React.FC<ToolsModuleViewProps> = ({
     accentClass: string;
   }[] = [
     {
+      id: 'price_tracker',
+      title: 'Rastreador de Precios e Inflación',
+      subtitle:
+        'Compara precios de tus productos entre fechas y tiendas, consulta tu inflación personal y edita nombres o precios directamente.',
+      badge: 'Precios y Tiendas',
+      icon: <Tag className="w-5 h-5" />,
+      accentClass:
+        'bg-[var(--pink-light)] text-[var(--pink-primary)] border-[var(--pink-primary)]/25',
+    },
+    {
       id: 'fee_calc',
       title: 'Pago Móvil vs. Transferencia',
       subtitle:
@@ -15924,6 +11935,26 @@ const ToolsModuleView: React.FC<ToolsModuleViewProps> = ({
       icon: <ArrowLeftRight className="w-5 h-5" />,
       accentClass:
         'bg-[var(--pink-light)] text-[var(--pink-primary)] border-[var(--pink-primary)]/25',
+    },
+    {
+      id: 'net_transfer_calc',
+      title: 'Retiro y Traspaso con Comisión % (Todoticket)',
+      subtitle:
+        'Calcula cuánto debes transferir exactamente desde tu tarjeta de bonos o billetera descontando el % de comisión sin pasarte del saldo.',
+      badge: 'Bonos & Bancos',
+      icon: <Percent className="w-5 h-5" />,
+      accentClass:
+        'bg-[var(--lavender-soft)] text-[var(--lavender-text)] border-[var(--lavender-accent)]/30',
+    },
+    {
+      id: 'rate_calendar',
+      title: 'Calendario de Tasas por Fecha',
+      subtitle:
+        'Consulta un calendario visual y toca cualquier día para ver la tasa exacta registrada en esa fecha (o saber si no hubo registro).',
+      badge: 'Historial Diario',
+      icon: <Calendar className="w-5 h-5" />,
+      accentClass:
+        'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
     },
     {
       id: 'implied_rate',
@@ -16092,6 +12123,24 @@ const ToolsModuleView: React.FC<ToolsModuleViewProps> = ({
         </div>
       )}
 
+      {/* HERRAMIENTA 0: RASTREADOR DE PRECIOS E INFLACIÓN PERSONAL */}
+      {selectedTool === 'price_tracker' && (
+        <PriceTrackerTool
+          appData={appData}
+          officialRate={officialRate}
+          locale={locale}
+          onEditObservation={onEditPriceObservation}
+          onRenameProductGroup={onRenameTrackedProductGroup}
+          onRegisterItemizedPurchase={() =>
+            onRegisterExpense({
+              enableItemizedMode: true,
+              storeName: 'Farmatodo',
+              description: 'Compra en Farmatodo',
+            })
+          }
+        />
+      )}
+
       {/* HERRAMIENTA 1: CALCULADORA RÁPIDA PAGO MÓVIL VS TRANSFERENCIA */}
       {selectedTool === 'fee_calc' && (
         <QuickPaymentFeeCalculator
@@ -16102,6 +12151,30 @@ const ToolsModuleView: React.FC<ToolsModuleViewProps> = ({
           locale={locale}
           onRegisterExpense={onRegisterExpense}
           onNavigateToWallets={() => onNavigateToSection('wallets')}
+        />
+      )}
+
+      {/* HERRAMIENTA 1B: CALCULADORA DE RETIRO / TRASPASO CON COMISIÓN % (TODOTICKET / BONOS) */}
+      {selectedTool === 'net_transfer_calc' && (
+        <TransferNetCalculatorTool
+          wallets={appData.wallets || []}
+          walletSummaries={resumenBilleteras.billeteras}
+          officialRate={officialRate}
+          defaultManualRate={appData.settings.defaultExchangeRate}
+          locale={locale}
+          onSaveWalletFeePct={onSaveWalletFeePct}
+          onNavigateToWallets={() => onNavigateToSection('wallets')}
+        />
+      )}
+
+      {/* HERRAMIENTA 1C: CALENDARIO DE TASAS POR FECHA */}
+      {selectedTool === 'rate_calendar' && (
+        <HistoricalRateCalendarTool
+          rateHistory={appData.rateHistory || []}
+          activeRate={baseAnalysis.tasaActual}
+          locale={locale}
+          onSaveRateForDate={onSaveHistoricalRate}
+          onDeleteRateForDate={onDeleteHistoricalRate}
         />
       )}
 

@@ -1,30 +1,28 @@
 import React, { useMemo, useState } from 'react';
 import {
   Apple,
+  ArrowLeftRight,
+  BarChart3,
   Beef,
   Check,
   CheckCircle2,
   CheckSquare,
   ChevronDown,
   ChevronUp,
-  Circle,
   Copy,
-  DollarSign,
   Download,
   Edit2,
   FileText,
-  FolderOpen,
   Layers,
   Lock,
   Plus,
   Printer,
-  RefreshCw,
   RotateCcw,
   Sandwich,
   Search,
-  Share2,
   ShoppingBag,
   Sparkles,
+  Table2,
   Tag,
   Trash2,
   Unlock,
@@ -64,6 +62,7 @@ import {
 import { StorageService } from '../utils/storage';
 import { formatearMonto } from '../services/bcvApi';
 import { calcularResumenBilleteras, obtenerFechaLocalIso } from '../utils/calculations';
+import { buildScopedLineStats } from './CreditLimitPanel';
 
 interface MarketListViewProps {
   data: AppDataSchema;
@@ -214,19 +213,25 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
   const [editItemQuantity, setEditItemQuantity] = useState('');
   const [editItemUnitPrice, setEditItemUnitPrice] = useState('');
 
+  // Paneles / Modales de herramientas secundarias (ocultos por defecto para mantener limpia la vista)
+  const [showExcelModal, setShowExcelModal] = useState(false);
+  const [showListCompareModal, setShowListCompareModal] = useState(false);
+  const [showBudgetDetails, setShowBudgetDetails] = useState(false);
+
   // Formulario de Cerrar Lista
   const [closePaymentMode, setClosePaymentMode] = useState<'contado' | 'cashea'>('contado');
+  const [closeEntryCurrency, setCloseEntryCurrency] = useState<'USD' | 'VES'>('USD');
   const [closeAmount, setCloseAmount] = useState('');
   const [closePaidTodayAmount, setClosePaidTodayAmount] = useState('');
+  const [showManualVesAdjust, setShowManualVesAdjust] = useState(false);
+  const [closeManualVesToday, setCloseManualVesToday] = useState('');
   const [closeCasheaInstallments, setCloseCasheaInstallments] = useState<number>(1);
   const [closeCasheaFrequency, setCloseCasheaFrequency] = useState<InstallmentFrequency>('biweekly');
   const [closeCasheaFirstDueDate, setCloseCasheaFirstDueDate] = useState<string>(() =>
     addDaysToIsoDate(todayStr, 14)
   );
   const [closeCasheaPlatform, setCloseCasheaPlatform] = useState<string>('Cashea');
-  const [closeUsdHelperTotal, setCloseUsdHelperTotal] = useState<string>('');
-  const [closeUsdHelperPaid, setCloseUsdHelperPaid] = useState<string>('');
-  const [closeCurrency, setCloseCurrency] = useState<CurrencyCode>('USD');
+  const [closeCasheaCreditLineId, setCloseCasheaCreditLineId] = useState<string>('');
   const [closeWalletId, setCloseWalletId] = useState(
     activeWallets[0]?.id || 'wallet_bank_ves'
   );
@@ -297,7 +302,6 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
   }, [monthlyColumns, effectiveBaseKey, effectiveTargetKey]);
 
   // Comparador individual de Listas entre diferentes meses (Lista A vs. Lista B)
-  const [showListComparator, setShowListComparator] = useState<boolean>(true);
   const [compareListBaseId, setCompareListBaseId] = useState<string>('');
   const [compareListTargetId, setCompareListTargetId] = useState<string>('');
   const [listCompareItemTab, setListCompareItemTab] = useState<
@@ -423,25 +427,47 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
     }
   };
 
+  const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
   const handleOpenCloseModal = (list: MarketList) => {
     setShowCloseModal(list);
     const comp = calcularComparativaPresupuestoLista(list, activeRate);
-    const initialTotal =
+    const initialTotalUsd =
+      comp.sumaItemsCompradosDetalladosUsd > 0
+        ? comp.sumaItemsCompradosDetalladosUsd
+        : comp.sumaItemsDetalladosUsd > 0
+          ? comp.sumaItemsDetalladosUsd
+          : list.presupuestoEstimadoUsd || 0;
+    const initialTotalVes =
       comp.sumaItemsCompradosDetallados > 0
         ? comp.sumaItemsCompradosDetallados
         : comp.sumaItemsDetallados > 0
           ? comp.sumaItemsDetallados
           : list.presupuestoEstimado || 0;
+
+    const defaultWallet = activeWallets[0];
+    const defaultWalletId = defaultWallet?.id || 'wallet_bank_ves';
+    const defaultWalletIsVes = defaultWallet?.currency === 'VES';
+    const preferUsdEntry = list.moneda !== 'VES' || !defaultWalletIsVes;
+
     setClosePaymentMode('contado');
-    setCloseAmount(initialTotal > 0 ? String(initialTotal) : '');
+    setCloseEntryCurrency(preferUsdEntry ? 'USD' : 'VES');
+    setCloseAmount(
+      preferUsdEntry
+        ? initialTotalUsd > 0
+          ? String(round2(initialTotalUsd))
+          : ''
+        : initialTotalVes > 0
+          ? String(round2(initialTotalVes))
+          : ''
+    );
     setClosePaidTodayAmount('');
+    setShowManualVesAdjust(false);
+    setCloseManualVesToday('');
     setCloseCasheaInstallments(1);
     setCloseCasheaFrequency('biweekly');
     setCloseCasheaFirstDueDate(addDaysToIsoDate(todayStr, 14));
     setCloseCasheaPlatform('Cashea');
-    setCloseUsdHelperTotal('');
-    setCloseUsdHelperPaid('');
-    setCloseCurrency(list.moneda);
     setCloseDate(list.fecha || todayStr);
     setCloseRate(
       activeRate && activeRate > 0
@@ -450,54 +476,146 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
           ? String(list.exchangeRate)
           : '450'
     );
-    const defaultW = activeWallets[0]?.id || 'wallet_bank_ves';
-    setCloseWalletId(defaultW);
+    setCloseWalletId(defaultWalletId);
     setCloseFeeType('none');
     setCloseNotes('');
   };
 
-  const selectedCloseWallet = activeWallets.find((w) => w.id === closeWalletId);
-  const parsedCloseNominal = Math.max(0, Number(closeAmount) || 0);
-  const parsedClosePaidTodayNominal =
-    closePaymentMode === 'cashea'
-      ? Math.max(0, Number(closePaidTodayAmount) || 0)
-      : parsedCloseNominal;
+  const selectedCloseWallet =
+    activeWallets.find((w) => w.id === closeWalletId) || activeWallets[0];
+  const closeWalletCurrency: CurrencyCode =
+    selectedCloseWallet?.currency === 'VES'
+      ? 'VES'
+      : selectedCloseWallet?.currency === 'USDT'
+        ? 'USDT'
+        : 'USD';
+  const closeCurrency: CurrencyCode = closeWalletCurrency;
+  const effectiveCloseInputCurrency: 'USD' | 'VES' =
+    closeWalletCurrency === 'VES' ? closeEntryCurrency : 'USD';
+
   const parsedCloseRateNum = Math.max(
-    1,
+    0.01,
     Number(closeRate) || activeRate || 450
   );
+
+  const handleSwitchCloseEntryCurrency = (nextCurrency: 'USD' | 'VES') => {
+    if (nextCurrency === closeEntryCurrency) return;
+    const totalNum = Number(closeAmount);
+    if (Number.isFinite(totalNum) && totalNum > 0) {
+      const convertedTotal =
+        nextCurrency === 'VES'
+          ? round2(totalNum * parsedCloseRateNum)
+          : round2(totalNum / parsedCloseRateNum);
+      setCloseAmount(String(convertedTotal));
+    }
+    const paidNum = Number(closePaidTodayAmount);
+    if (Number.isFinite(paidNum) && paidNum > 0) {
+      const convertedPaid =
+        nextCurrency === 'VES'
+          ? round2(paidNum * parsedCloseRateNum)
+          : round2(paidNum / parsedCloseRateNum);
+      setClosePaidTodayAmount(String(convertedPaid));
+    }
+    setShowManualVesAdjust(false);
+    setCloseManualVesToday('');
+    setCloseEntryCurrency(nextCurrency);
+  };
+
+  const handleSelectClosePaymentMode = (nextMode: 'contado' | 'cashea') => {
+    setClosePaymentMode(nextMode);
+    if (nextMode === 'cashea') {
+      // Al elegir Cashea, trabajar en $ USD facilita llevar el control de total, inicial y cuotas
+      let currentTotalUsd = 0;
+      const rawTotal = Math.max(0, Number(closeAmount) || 0);
+      if (effectiveCloseInputCurrency === 'VES' && closeWalletCurrency === 'VES') {
+        if (rawTotal > 0) {
+          currentTotalUsd = round2(rawTotal / parsedCloseRateNum);
+          setCloseAmount(String(currentTotalUsd));
+        }
+        const rawPaid = Math.max(0, Number(closePaidTodayAmount) || 0);
+        if (rawPaid > 0) {
+          setClosePaidTodayAmount(String(round2(rawPaid / parsedCloseRateNum)));
+        }
+        setCloseEntryCurrency('USD');
+      } else {
+        currentTotalUsd = round2(rawTotal);
+      }
+
+      if (!closePaidTodayAmount && currentTotalUsd > 0) {
+        setClosePaidTodayAmount(String(round2(currentTotalUsd * 0.4)));
+      }
+    }
+  };
+
+  const rawCloseTotalInput = Math.max(0, Number(closeAmount) || 0);
+  const rawClosePaidTodayInput =
+    closePaymentMode === 'cashea'
+      ? Math.max(0, Number(closePaidTodayAmount) || 0)
+      : rawCloseTotalInput;
+
   const parsedCloseTotalUsd =
-    closeCurrency === 'VES'
-      ? Math.round(((parsedCloseNominal / parsedCloseRateNum) + Number.EPSILON) * 100) / 100
-      : Math.round((parsedCloseNominal + Number.EPSILON) * 100) / 100;
+    effectiveCloseInputCurrency === 'USD'
+      ? round2(rawCloseTotalInput)
+      : round2(rawCloseTotalInput / parsedCloseRateNum);
+
   const parsedClosePaidTodayUsd =
-    closeCurrency === 'VES'
-      ? Math.round(((parsedClosePaidTodayNominal / parsedCloseRateNum) + Number.EPSILON) * 100) / 100
-      : Math.round((parsedClosePaidTodayNominal + Number.EPSILON) * 100) / 100;
-  const parsedCasheaFinancedUsd = Math.max(
-    0,
-    Math.round(((parsedCloseTotalUsd - parsedClosePaidTodayUsd) + Number.EPSILON) * 100) / 100
+    effectiveCloseInputCurrency === 'USD'
+      ? round2(rawClosePaidTodayInput)
+      : round2(rawClosePaidTodayInput / parsedCloseRateNum);
+
+  const autoCloseTotalWalletNominal =
+    closeWalletCurrency === 'VES'
+      ? effectiveCloseInputCurrency === 'USD'
+        ? round2(parsedCloseTotalUsd * parsedCloseRateNum)
+        : round2(rawCloseTotalInput)
+      : parsedCloseTotalUsd;
+
+  const autoClosePaidTodayWalletNominal =
+    closeWalletCurrency === 'VES'
+      ? effectiveCloseInputCurrency === 'USD'
+        ? round2(parsedClosePaidTodayUsd * parsedCloseRateNum)
+        : round2(rawClosePaidTodayInput)
+      : parsedClosePaidTodayUsd;
+
+  const parsedManualVesNum = Number(closeManualVesToday);
+  const hasManualVesOverride =
+    closeWalletCurrency === 'VES' &&
+    effectiveCloseInputCurrency === 'USD' &&
+    showManualVesAdjust &&
+    Number.isFinite(parsedManualVesNum) &&
+    parsedManualVesNum > 0;
+
+  const parsedClosePaidTodayNominal = hasManualVesOverride
+    ? round2(parsedManualVesNum)
+    : autoClosePaidTodayWalletNominal;
+
+  const parsedCloseNominal =
+    closePaymentMode === 'contado' && hasManualVesOverride
+      ? parsedClosePaidTodayNominal
+      : autoCloseTotalWalletNominal;
+
+  const parsedCasheaFinancedUsd = round2(
+    Math.max(0, parsedCloseTotalUsd - parsedClosePaidTodayUsd)
   );
   const parsedCasheaFinancedNominal =
-    closeCurrency === 'VES'
-      ? Math.round(((parsedCasheaFinancedUsd * parsedCloseRateNum) + Number.EPSILON) * 100) / 100
+    closeWalletCurrency === 'VES'
+      ? round2(parsedCasheaFinancedUsd * parsedCloseRateNum)
       : parsedCasheaFinancedUsd;
   const parsedCasheaPerInstallmentUsd =
     closeCasheaInstallments > 0
-      ? Math.round(((parsedCasheaFinancedUsd / closeCasheaInstallments) + Number.EPSILON) * 100) / 100
+      ? round2(parsedCasheaFinancedUsd / closeCasheaInstallments)
       : parsedCasheaFinancedUsd;
 
   const parsedCloseFeeVal = Math.max(0, Number(closeFeeValueStr.replace(',', '.')) || 0);
   const calculatedCloseFee = (() => {
-    const baseForFee =
-      closePaymentMode === 'cashea' ? parsedClosePaidTodayNominal : parsedCloseNominal;
+    const baseForFee = parsedClosePaidTodayNominal;
     if (closeFeeType === 'none' || baseForFee <= 0 || parsedCloseFeeVal <= 0) return 0;
     if (closeFeeType === 'pago_movil') {
       const raw = (baseForFee * parsedCloseFeeVal) / 100;
-      const finalFee = closeCurrency === 'VES' ? Math.max(14, raw) : raw;
+      const finalFee = closeWalletCurrency === 'VES' ? Math.max(14, raw) : raw;
       return Math.round(finalFee * 100) / 100;
     }
-    if (closeCurrency === 'VES' && closeTransferFeeMode === 'fixed_ves') {
+    if (closeWalletCurrency === 'VES' && closeTransferFeeMode === 'fixed_ves') {
       return Math.round(parsedCloseFeeVal * 100) / 100;
     }
     return Math.round(((baseForFee * parsedCloseFeeVal) / 100) * 100) / 100;
@@ -507,22 +625,17 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
     e.preventDefault();
     if (!showCloseModal) return;
     try {
-      const totalReal = Number(closeAmount);
-      if (!Number.isFinite(totalReal) || totalReal <= 0) {
+      if (!Number.isFinite(rawCloseTotalInput) || rawCloseTotalInput <= 0 || parsedCloseTotalUsd <= 0) {
         showToast('Ingresa el monto total de la factura de este mercado.', 'error');
         return;
       }
 
-      const rateNum =
-        closeCurrency === 'VES' ? Number(closeRate) || activeRate : null;
-
       if (closePaymentMode === 'cashea') {
-        const paidToday = Number(closePaidTodayAmount);
-        if (!Number.isFinite(paidToday) || paidToday < 0) {
+        if (!Number.isFinite(rawClosePaidTodayInput) || rawClosePaidTodayInput < 0) {
           showToast('Ingresa cuánto pagaste hoy (Inicial + Contado).', 'error');
           return;
         }
-        if (paidToday >= totalReal) {
+        if (parsedClosePaidTodayUsd >= parsedCloseTotalUsd - 0.009) {
           showToast(
             'El monto pagado hoy debe ser menor al total del mercado para dejar saldo financiado en Cashea.',
             'error'
@@ -531,21 +644,25 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
         }
       }
 
+      const rateNum =
+        closeWalletCurrency === 'VES' ? parsedCloseRateNum : null;
+
       const input: CloseMarketListInput = {
         listId: showCloseModal.id,
-        totalPagadoReal: totalReal,
-        moneda: closeCurrency,
+        totalPagadoReal: parsedCloseNominal,
+        moneda: closeWalletCurrency,
         exchangeRate: rateNum,
-        walletId: closeWalletId,
+        walletId: selectedCloseWallet?.id || closeWalletId,
         fechaPago: closeDate,
         notas: closeNotes,
         interbankFeeType: closeFeeType,
         interbankFeeAmount: closeFeeType !== 'none' ? calculatedCloseFee : 0,
         paymentMode: closePaymentMode,
-        paidTodayAmount:
-          closePaymentMode === 'cashea'
-            ? Number(closePaidTodayAmount) || 0
-            : totalReal,
+        paidTodayAmount: parsedClosePaidTodayNominal,
+        totalPagadoRealUsdOverride:
+          effectiveCloseInputCurrency === 'USD' ? parsedCloseTotalUsd : undefined,
+        paidTodayAmountUsdOverride:
+          effectiveCloseInputCurrency === 'USD' ? parsedClosePaidTodayUsd : undefined,
         casheaInstallmentsCount:
           closePaymentMode === 'cashea' ? closeCasheaInstallments : undefined,
         casheaFrequency:
@@ -556,6 +673,10 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
           closePaymentMode === 'cashea'
             ? closeCasheaPlatform.trim() || 'Cashea'
             : undefined,
+        casheaCreditLineId:
+          closePaymentMode === 'cashea' && closeCasheaCreditLineId
+            ? closeCasheaCreditLineId
+            : undefined,
       };
 
       onUpdateData((prev) => cerrarListaMercadoEnAppData(prev, input));
@@ -563,17 +684,23 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
       setPrintDocMode('invoice');
       setInvoiceItemsFilter('all');
       if (closePaymentMode === 'cashea') {
+        const debitDesc =
+          closeWalletCurrency === 'VES'
+            ? `${formatearMonto(parsedClosePaidTodayNominal, 'VES', locale)} (${formatearMonto(parsedClosePaidTodayUsd, 'USD', locale)})`
+            : formatearMonto(parsedClosePaidTodayUsd, 'USD', locale);
         showToast(
-          `Mercado cerrado con ${closeCasheaPlatform.trim() || 'Cashea'}: se descontaron $${parsedClosePaidTodayUsd.toFixed(
+          `Mercado cerrado con ${closeCasheaPlatform.trim() || 'Cashea'}: se debitaron ${debitDesc} hoy y quedaron $${parsedCasheaFinancedUsd.toFixed(
             2
-          )} hoy y quedaron $${parsedCasheaFinancedUsd.toFixed(2)} en ${closeCasheaInstallments} cuota(s). ¡Ya puedes imprimir tu Factura de Mercado!`,
+          )} en ${closeCasheaInstallments} cuota(s).`,
           'success'
         );
       } else {
         showToast(
-          `Mercado cerrado exitosamente (${closeCurrency} ${totalReal.toFixed(
-            2
-          )}). ¡Tu Factura de Mercado ya está lista para imprimir o descargar!`,
+          `Mercado cerrado exitosamente (${formatearMonto(
+            parsedClosePaidTodayNominal,
+            closeWalletCurrency,
+            locale
+          )}).`,
           'success'
         );
       }
@@ -2053,1035 +2180,139 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
           : renderMarketReportSheet()}
       </div>
 
-      {/* Cabecera Principal y Controles Interactivos (Ocultos al imprimir) */}
-      <div className="no-print print:hidden space-y-6">
-        <div className="rounded-3xl bg-gradient-to-r from-[#203A43] via-[#2C5364] to-[#0F2027] p-6 text-white shadow-md">
-          <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+      <div className="no-print print:hidden space-y-5">
+        {/* Cabecera Ejecutiva Limpia + Barra de Métricas y Botones de Herramientas */}
+        <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface)] p-5 space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center justify-between">
             <div>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold tracking-wide text-emerald-100">
-                <ShoppingBag className="h-3.5 w-3.5" />
-                Checklist de Compras Táctil & Paradas
-              </span>
-              <h2 className="mt-2 font-editorial text-2xl font-bold sm:text-3xl text-white">
-                Lista de Mercado Simple
+              <h2 className="font-editorial text-2xl font-bold text-[var(--text-primary)] tracking-tight">
+                Lista de Mercado
               </h2>
-              <p className="mt-1 max-w-2xl text-sm text-emerald-100/90">
-                Organiza tus compras por <strong>paradas</strong> (Feria, Carnicería, Charcutería,
-                Supermercado, Limpieza). Mientras la lista esté abierta, el presupuesto estimado
-                resta a tu <strong>Saldo Proyectado</strong>. Al cerrarla, indicas cuánto gastaste en
-                total para debitarlo de tu <strong>Saldo Real</strong>.
+              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                Checklist por paradas · El presupuesto abierto descuenta del saldo proyectado hasta cerrar la compra.
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowCreateModal(true)}
-                className="inline-flex items-center justify-center gap-2 rounded-2xl bg-white px-5 py-3 text-sm font-bold text-[#203A43] shadow-sm transition hover:bg-emerald-50"
-              >
-                <Plus className="h-4 w-4" />
-                Nueva Lista de Mercado
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setShowCreateModal(true)}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--pink-primary)] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[var(--pink-dark)] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Nueva lista</span>
+            </button>
           </div>
 
-          {/* Tarjetas de Resumen Ejecutivo */}
-          <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl bg-white/10 p-4 backdrop-blur-sm border border-white/15">
-              <span className="text-xs font-medium text-emerald-100/80">
-                Presupuesto en Listas Abiertas
+          {/* Tira de Métricas Compacta (sin tarjetas anidadas ni ruido visual) */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]">
+            <div className="px-4 py-3">
+              <span className="text-[11px] font-medium text-[var(--text-secondary)] block">
+                En proyección ({summary.listasAbiertas}{' '}
+                {summary.listasAbiertas === 1 ? 'abierta' : 'abiertas'})
               </span>
-              <p className="mt-1 font-mono-tabular text-2xl font-bold text-white">
+              <p className="mt-0.5 font-mono-tabular text-lg font-bold text-[var(--text-primary)]">
                 {formatearMonto(summary.presupuestoProyectadoTotalUsd, 'USD', locale)}
               </p>
-              <p className="mt-0.5 text-[11px] text-emerald-100/80">
-                Resta de tu Saldo Proyectado
-              </p>
-            </div>
-
-            <div className="rounded-2xl bg-white/10 p-4 backdrop-blur-sm border border-white/15">
-              <span className="text-xs font-medium text-emerald-100/80">Listas Activas</span>
-              <p className="mt-1 font-mono-tabular text-2xl font-bold text-white">
-                {summary.listasAbiertas} abierta(s)
-              </p>
-              <p className="mt-0.5 text-[11px] text-emerald-100/80">
+              <span className="text-[11px] text-[var(--text-secondary)]">
                 {summary.itemsPendientesEnAbiertas} artículos por comprar
-              </p>
+              </span>
             </div>
 
-            <div className="rounded-2xl bg-white/10 p-4 backdrop-blur-sm border border-white/15">
-              <span className="text-xs font-medium text-emerald-100/80">Total Real Pagado (Cerradas)</span>
-              <p className="mt-1 font-mono-tabular text-2xl font-bold text-emerald-200">
+            <div className="px-4 py-3">
+              <span className="text-[11px] font-medium text-[var(--text-secondary)] block">
+                Pagado histórico ({summary.listasCerradas}{' '}
+                {summary.listasCerradas === 1 ? 'cerrada' : 'cerradas'})
+              </span>
+              <p className="mt-0.5 font-mono-tabular text-lg font-bold text-emerald-700 dark:text-emerald-400">
                 {formatearMonto(summary.totalGastadoHistoricoUsd, 'USD', locale)}
               </p>
-              <p className="mt-0.5 text-[11px] text-emerald-100/80">
-                {summary.listasCerradas} mercado(s) culminados
-              </p>
+              <span className="text-[11px] text-[var(--text-secondary)]">
+                Total acumulado en mercados cerrados
+              </span>
             </div>
 
-            <div className="rounded-2xl bg-white/10 p-4 backdrop-blur-sm border border-white/15">
-              <span className="text-xs font-medium text-emerald-100/80">Modo Impresión / PDF</span>
-              <p className="mt-1 font-editorial text-lg font-bold text-amber-200">
-                Hoja de Compras Editorial
+            <div className="px-4 py-3">
+              <span className="text-[11px] font-medium text-[var(--text-secondary)] block">
+                Registro mensual
+              </span>
+              <p className="mt-0.5 font-mono-tabular text-lg font-bold text-[var(--text-primary)]">
+                {monthlyColumns.length}{' '}
+                {monthlyColumns.length === 1 ? 'mes' : 'meses'}
               </p>
-              <button
-                type="button"
-                onClick={handlePrint}
-                className="mt-1 inline-flex items-center gap-1.5 text-xs text-white underline hover:text-emerald-200"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                Ver e imprimir reporte de lista
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* REGISTRO MENSUAL TIPO EXCEL Y COMPARADOR DE MESES */}
-        <div className="rounded-3xl border border-[var(--border-hairline)] bg-[var(--surface)] p-5 shadow-sm space-y-5">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center justify-between border-b border-[var(--border-hairline)] pb-4">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-bold text-emerald-400">
-                  📊 Hoja Mensual Tipo Excel
-                </span>
-                <h3 className="font-editorial text-xl font-bold text-[var(--text-primary)]">
-                  Registro de Gasto por Mes y Comparador Mensual
-                </h3>
-              </div>
-              <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                Cada mes se organiza automáticamente como una <strong>columna de Excel</strong>{' '}
-                (ej. <em>Octubre $170.00 → Noviembre $200.00</em>) sumando tus listas de mercado
-                (incluyendo compras completas con Cashea) y calculando la diferencia exacta entre meses.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {monthlyColumns.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShowExcelStopRows((prev) => !prev)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition"
-                >
-                  <Layers className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>{showExcelStopRows ? 'Ocultar filas por parada' : 'Ver filas por parada'}</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setShowQuickMonthForm((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600/20 border border-emerald-500/40 px-3.5 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-600/30 transition"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Anotar Mes Histórico (Ej. Oct $170)</span>
-              </button>
+              <span className="text-[11px] text-[var(--text-secondary)]">
+                {monthlyColumns.length > 0
+                  ? `Último: ${monthlyColumns[monthlyColumns.length - 1].shortLabel} (${formatearMonto(
+                      monthlyColumns[monthlyColumns.length - 1].totalConsolidadoUsd,
+                      'USD',
+                      locale
+                    )})`
+                  : 'Sin registros mensuales aún'}
+              </span>
             </div>
           </div>
 
-          {/* Formulario rápido para anotar un mes histórico directamente en la tabla Excel */}
-          {showQuickMonthForm && (
-            <form
-              onSubmit={handleQuickRegisterHistoricalMonth}
-              className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-3"
+          {/* Barra de Botones para Herramientas y Comparativas (Ocultas hasta que se necesiten) */}
+          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[var(--border-hairline)]">
+            <span className="text-[11px] font-semibold text-[var(--text-secondary)] mr-1">
+              Herramientas:
+            </span>
+
+            <button
+              type="button"
+              onClick={() => setShowExcelModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-emerald-500/50 hover:bg-[var(--surface-hover)] transition whitespace-nowrap cursor-pointer"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h4 className="text-xs font-bold text-emerald-300 uppercase tracking-wider">
-                    Agregar Registro Mensual Rápido (Sin descontar de billeteras actuales)
-                  </h4>
-                  <p className="text-[11px] text-[var(--text-secondary)]">
-                    Ideal si quieres anotar cuánto gastaste en un mes pasado (ej. Octubre: $170,
-                    Noviembre: $200) para alimentar tus columnas de Excel y compararlos al instante.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowQuickMonthForm(false)}
-                  className="rounded-lg p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-end">
-                <div>
-                  <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
-                    Mes
-                  </label>
-                  <select
-                    value={quickMonthNum}
-                    onChange={(e) => setQuickMonthNum(e.target.value)}
-                    className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] focus:outline-none"
-                  >
-                    {MONTH_NAMES_ES.map((mName, idx) => {
-                      const val = String(idx + 1).padStart(2, '0');
-                      return (
-                        <option key={val} value={val}>
-                          {val} - {mName}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
-                    Año
-                  </label>
-                  <input
-                    type="number"
-                    min="2020"
-                    max="2035"
-                    value={quickMonthYear}
-                    onChange={(e) => setQuickMonthYear(e.target.value)}
-                    className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-xs font-mono-tabular font-semibold text-[var(--text-primary)] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
-                    Monto Gastado ($ USD)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    required
-                    value={quickMonthAmountUsd}
-                    onChange={(e) => setQuickMonthAmountUsd(e.target.value)}
-                    placeholder="Ej: 170.00"
-                    className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-xs font-mono-tabular font-bold text-emerald-400 focus:border-emerald-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
-                    Concepto / Nota (Opcional)
-                  </label>
-                  <input
-                    type="text"
-                    value={quickMonthLabel}
-                    onChange={(e) => setQuickMonthLabel(e.target.value)}
-                    placeholder="Ej: Mercado Mensual"
-                    className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--text-primary)] focus:outline-none"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-500 transition"
-                >
-                  <Check className="w-4 h-4" />
-                  <span>Guardar en Columna</span>
-                </button>
-              </div>
-            </form>
-          )}
-
-          {monthlyColumns.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-6 text-center">
-              <p className="text-xs text-[var(--text-secondary)]">
-                Aún no hay meses registrados. Crea una lista de mercado o usa el botón{' '}
-                <strong>"Anotar Mes Histórico"</strong> arriba para registrar columnas como{' '}
-                <em>Octubre ($170)</em> y <em>Noviembre ($200)</em>.
-              </p>
-            </div>
-          ) : (
-            <>
-              {/* TABLA HORIZONTAL TIPO EXCEL (COLUMNAS POR MES) */}
-              <div className="overflow-x-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]">
-                <table className="w-full min-w-[640px] border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface)]">
-                      <th className="sticky left-0 z-10 bg-[var(--surface)] px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] border-r border-[var(--border-hairline)] min-w-[190px]">
-                        Concepto / Fila Excel
-                      </th>
-                      {monthlyColumns.map((col, idx) => {
-                        const isBase = col.monthKey === effectiveBaseKey;
-                        const isTarget = col.monthKey === effectiveTargetKey;
-                        const colLetter = String.fromCharCode(66 + (idx % 25)); // B, C, D...
-                        return (
-                          <th
-                            key={col.monthKey}
-                            className={`px-4 py-3 text-right min-w-[165px] border-r border-[var(--border-hairline)] last:border-r-0 transition ${
-                              isBase || isTarget ? 'bg-emerald-500/10' : ''
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-1 text-[10px] font-mono-tabular text-[var(--text-secondary)] mb-0.5">
-                              <span className="rounded bg-[var(--surface-subtle)] border border-[var(--border-hairline)] px-1.5 py-0.2 font-bold">
-                                Col {colLetter}
-                              </span>
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => setCompareBaseKey(col.monthKey)}
-                                  title="Fijar como Mes Base (Mes A) para comparar"
-                                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold transition ${
-                                    isBase
-                                      ? 'bg-blue-500 text-white'
-                                      : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                                  }`}
-                                >
-                                  Mes A
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setCompareTargetKey(col.monthKey)}
-                                  title="Fijar como Mes a Comparar (Mes B)"
-                                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold transition ${
-                                    isTarget
-                                      ? 'bg-[var(--pink-primary)] text-white'
-                                      : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                                  }`}
-                                >
-                                  Mes B
-                                </button>
-                              </div>
-                            </div>
-                            <div className="font-editorial text-sm font-bold text-[var(--text-primary)]">
-                              {col.label}
-                            </div>
-                          </th>
-                        );
-                      })}
-                    </tr>
-                  </thead>
-
-                  <tbody className="divide-y divide-[var(--border-hairline)]">
-                    {/* FILA 1: TOTAL GASTO DEL MES ($ USD) */}
-                    <tr className="bg-[var(--surface)]/70">
-                      <td className="sticky left-0 z-10 bg-[var(--surface)] px-4 py-3 font-bold text-[var(--text-primary)] border-r border-[var(--border-hairline)]">
-                        <div>1. Total Mercado del Mes</div>
-                        <span className="text-[10px] font-normal text-[var(--text-secondary)]">
-                          Cerrado real + en proyección
-                        </span>
-                      </td>
-                      {monthlyColumns.map((col) => (
-                        <td
-                          key={col.monthKey}
-                          className="px-4 py-3 text-right font-mono-tabular border-r border-[var(--border-hairline)] last:border-r-0"
-                        >
-                          <div className="text-base font-bold text-emerald-400">
-                            {formatearMonto(col.totalConsolidadoUsd, 'USD', locale)}
-                          </div>
-                          {activeRate && activeRate > 0 && (
-                            <div className="text-[10px] text-[var(--text-secondary)]">
-                              ≈ {formatearMonto(col.totalConsolidadoUsd * activeRate, 'VES', locale)}
-                            </div>
-                          )}
-                        </td>
-                      ))}
-                    </tr>
-
-                    {/* FILA 2: DIFERENCIA VS. MES ANTERIOR (FÓRMULA AUTOMÁTICA EXCEL) */}
-                    <tr>
-                      <td className="sticky left-0 z-10 bg-[var(--surface)] px-4 py-2.5 font-semibold text-[var(--text-primary)] border-r border-[var(--border-hairline)]">
-                        <div>2. Variación vs. Mes Anterior</div>
-                        <span className="text-[10px] font-normal text-[var(--text-secondary)]">
-                          Diferencia automática ($ y %)
-                        </span>
-                      </td>
-                      {monthlyColumns.map((col, idx) => {
-                        if (idx === 0 || col.diffVsPrevUsd === null) {
-                          return (
-                            <td
-                              key={col.monthKey}
-                              className="px-4 py-2.5 text-right font-mono-tabular text-[11px] text-[var(--text-secondary)] border-r border-[var(--border-hairline)] last:border-r-0"
-                            >
-                              Mes inicial (Base)
-                            </td>
-                          );
-                        }
-                        const diff = col.diffVsPrevUsd;
-                        const pct = col.diffVsPrevPercent;
-                        const isMore = diff > 0.009;
-                        const isLess = diff < -0.009;
-                        const prevLabel = monthlyColumns[idx - 1]?.shortLabel || 'mes ant.';
-
-                        return (
-                          <td
-                            key={col.monthKey}
-                            className="px-4 py-2.5 text-right font-mono-tabular border-r border-[var(--border-hairline)] last:border-r-0"
-                          >
-                            <span
-                              className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-xs font-bold ${
-                                isMore
-                                  ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
-                                  : isLess
-                                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                                    : 'bg-slate-500/15 text-slate-300'
-                              }`}
-                            >
-                              {isMore ? '+' : ''}
-                              {formatearMonto(diff, 'USD', locale)}
-                              {pct !== null && (
-                                <span className="text-[10px] font-semibold">
-                                  ({pct > 0 ? '+' : ''}
-                                  {pct.toFixed(1)}%)
-                                </span>
-                              )}
-                            </span>
-                            <div className="mt-0.5 text-[10px] text-[var(--text-secondary)]">
-                              {isMore
-                                ? `Más gasto que ${prevLabel}`
-                                : isLess
-                                  ? `Ahorro vs. ${prevLabel}`
-                                  : `Igual que ${prevLabel}`}
-                            </div>
-                          </td>
-                        );
-                      })}
-                    </tr>
-
-                    {/* FILA 3: DESGLOSE CERRADO VS PROYECTADO Y CASHEA */}
-                    <tr>
-                      <td className="sticky left-0 z-10 bg-[var(--surface)] px-4 py-2.5 font-semibold text-[var(--text-secondary)] border-r border-[var(--border-hairline)]">
-                        <div>3. Desglose de Pago</div>
-                        <span className="text-[10px] font-normal">
-                          Contado / Cashea / Abiertas
-                        </span>
-                      </td>
-                      {monthlyColumns.map((col) => (
-                        <td
-                          key={col.monthKey}
-                          className="px-4 py-2.5 text-right font-mono-tabular text-[11px] border-r border-[var(--border-hairline)] last:border-r-0 space-y-0.5"
-                        >
-                          <div className="text-[var(--text-primary)]">
-                            Cerrado:{' '}
-                            <strong>{formatearMonto(col.totalCerradoUsd, 'USD', locale)}</strong>
-                          </div>
-                          {col.financedCasheaUsd > 0 && (
-                            <div className="text-[10px] font-semibold text-amber-400">
-                              🛍️ Financiado Cashea:{' '}
-                              {formatearMonto(col.financedCasheaUsd, 'USD', locale)}
-                            </div>
-                          )}
-                          {col.totalAbiertoProyectadoUsd > 0 && (
-                            <div className="text-[10px] text-blue-400">
-                              Abiertas:{' '}
-                              {formatearMonto(col.totalAbiertoProyectadoUsd, 'USD', locale)}
-                            </div>
-                          )}
-                        </td>
-                      ))}
-                    </tr>
-
-                    {/* FILA 4: LISTAS REGISTRADAS EN EL MES */}
-                    <tr>
-                      <td className="sticky left-0 z-10 bg-[var(--surface)] px-4 py-2.5 font-semibold text-[var(--text-secondary)] border-r border-[var(--border-hairline)]">
-                        <div>4. Mercados del Mes</div>
-                        <span className="text-[10px] font-normal">
-                          Clic para abrir el detalle
-                        </span>
-                      </td>
-                      {monthlyColumns.map((col) => (
-                        <td
-                          key={col.monthKey}
-                          className="px-3 py-2.5 text-right border-r border-[var(--border-hairline)] last:border-r-0 align-top"
-                        >
-                          <div className="text-[11px] font-semibold text-[var(--text-primary)] mb-1">
-                            {col.totalListsCount} registro{col.totalListsCount === 1 ? '' : 's'}
-                          </div>
-                          <div className="flex flex-col items-end gap-1">
-                            {col.lists.map((l) => {
-                              const amountUsd =
-                                l.estado === 'cerrada'
-                                  ? l.totalPagadoRealUsd || 0
-                                  : l.presupuestoEstimadoUsd || 0;
-                              return (
-                                <div key={l.id} className="inline-flex items-center gap-1">
-                                  <button
-                                    type="button"
-                                    onClick={() => setSelectedListId(l.id)}
-                                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-medium border transition max-w-[140px] truncate ${
-                                      selectedList?.id === l.id
-                                        ? 'border-[var(--pink-primary)] bg-[var(--pink-primary)]/15 text-[var(--text-primary)] font-bold'
-                                        : 'border-[var(--border-hairline)] bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                                    }`}
-                                    title={`${l.nombre} (${formatDateShort(l.fecha)})`}
-                                  >
-                                    <span className="truncate">{l.nombre}</span>
-                                    <span className="font-mono-tabular font-bold text-emerald-400 shrink-0">
-                                      ${amountUsd.toFixed(0)}
-                                    </span>
-                                  </button>
-                                  {l.estado === 'cerrada' && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenInvoiceForList(l)}
-                                      title={`Ver e imprimir factura de ${l.nombre}`}
-                                      className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-400 hover:bg-emerald-500/20 transition"
-                                    >
-                                      🧾
-                                    </button>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </td>
-                      ))}
-                    </tr>
-
-                    {/* FILAS OPCIONALES: DESGLOSE POR PARADA / CATEGORÍA */}
-                    {showExcelStopRows &&
-                      MARKET_STOPS.map((st) => (
-                        <tr key={st.id} className="bg-[var(--surface-subtle)]/50">
-                          <td className="sticky left-0 z-10 bg-[var(--surface)] px-4 py-2 text-[11px] font-medium text-[var(--text-secondary)] border-r border-[var(--border-hairline)]">
-                            Parada: <strong className="text-[var(--text-primary)]">{st.shortLabel}</strong>
-                          </td>
-                          {monthlyColumns.map((col) => {
-                            const val = col.stopBreakdownUsd[st.id] || 0;
-                            return (
-                              <td
-                                key={col.monthKey}
-                                className="px-4 py-2 text-right font-mono-tabular text-[11px] text-[var(--text-secondary)] border-r border-[var(--border-hairline)] last:border-r-0"
-                              >
-                                {val > 0 ? formatearMonto(val, 'USD', locale) : '—'}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* COMPARADOR DIRECTO ENTRE 2 MESES (Ej. Octubre $170 vs Noviembre $200) */}
-              {activeMonthComparison && (
-                <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-4 space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--pink-primary)]">
-                        Comparador Directo de Meses (Columna A vs. Columna B)
-                      </span>
-                      <p className="text-xs text-[var(--text-secondary)]">
-                        Elige dos meses cualesquiera para calcular cuánto fue la diferencia exacta en
-                        dólares y porcentaje.
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <span className="rounded bg-blue-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                          Mes A
-                        </span>
-                        <select
-                          value={effectiveBaseKey}
-                          onChange={(e) => setCompareBaseKey(e.target.value)}
-                          className="rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] focus:outline-none"
-                        >
-                          {monthlyColumns.map((col) => (
-                            <option key={col.monthKey} value={col.monthKey}>
-                              {col.label} ({formatearMonto(col.totalConsolidadoUsd, 'USD', locale)})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <span className="text-xs font-bold text-[var(--text-secondary)]">vs.</span>
-
-                      <div className="flex items-center gap-1.5">
-                        <span className="rounded bg-[var(--pink-primary)] px-1.5 py-0.5 text-[10px] font-bold text-white">
-                          Mes B
-                        </span>
-                        <select
-                          value={effectiveTargetKey}
-                          onChange={(e) => setCompareTargetKey(e.target.value)}
-                          className="rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] focus:outline-none"
-                        >
-                          {monthlyColumns.map((col) => (
-                            <option key={col.monthKey} value={col.monthKey}>
-                              {col.label} ({formatearMonto(col.totalConsolidadoUsd, 'USD', locale)})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Tarjetas del resultado de la comparación */}
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <div className="rounded-xl bg-[var(--surface)] p-3.5 border border-[var(--border-hairline)]">
-                      <span className="text-[11px] font-semibold text-blue-400 block">
-                        Mes Base (A): {activeMonthComparison.baseMonth.label}
-                      </span>
-                      <p className="mt-1 font-mono-tabular text-xl font-bold text-[var(--text-primary)]">
-                        {formatearMonto(
-                          activeMonthComparison.baseMonth.totalConsolidadoUsd,
-                          'USD',
-                          locale
-                        )}
-                      </p>
-                      <span className="text-[10px] text-[var(--text-secondary)]">
-                        {activeMonthComparison.baseMonth.totalListsCount} compra(s) registrada(s)
-                      </span>
-                    </div>
-
-                    <div className="rounded-xl bg-[var(--surface)] p-3.5 border border-[var(--border-hairline)]">
-                      <span className="text-[11px] font-semibold text-[var(--pink-primary)] block">
-                        Mes Comparado (B): {activeMonthComparison.targetMonth.label}
-                      </span>
-                      <p className="mt-1 font-mono-tabular text-xl font-bold text-[var(--text-primary)]">
-                        {formatearMonto(
-                          activeMonthComparison.targetMonth.totalConsolidadoUsd,
-                          'USD',
-                          locale
-                        )}
-                      </p>
-                      <span className="text-[10px] text-[var(--text-secondary)]">
-                        {activeMonthComparison.targetMonth.totalListsCount} compra(s) registrada(s)
-                      </span>
-                    </div>
-
-                    <div
-                      className={`rounded-xl p-3.5 border ${
-                        activeMonthComparison.trend === 'increase'
-                          ? 'bg-rose-500/10 border-rose-500/30'
-                          : activeMonthComparison.trend === 'decrease'
-                            ? 'bg-emerald-500/10 border-emerald-500/30'
-                            : 'bg-[var(--surface)] border-[var(--border-hairline)]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold text-[var(--text-primary)]">
-                          Diferencia Exacta (B - A)
-                        </span>
-                        {activeMonthComparison.percentageChange !== null && (
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-mono-tabular font-bold ${
-                              activeMonthComparison.trend === 'increase'
-                                ? 'bg-rose-500/20 text-rose-300'
-                                : activeMonthComparison.trend === 'decrease'
-                                  ? 'bg-emerald-500/20 text-emerald-300'
-                                  : 'bg-slate-500/20 text-slate-300'
-                            }`}
-                          >
-                            {activeMonthComparison.percentageChange > 0 ? '+' : ''}
-                            {activeMonthComparison.percentageChange.toFixed(1)}%
-                          </span>
-                        )}
-                      </div>
-
-                      <p
-                        className={`mt-1 font-mono-tabular text-xl font-bold ${
-                          activeMonthComparison.trend === 'increase'
-                            ? 'text-rose-400'
-                            : activeMonthComparison.trend === 'decrease'
-                              ? 'text-emerald-400'
-                              : 'text-[var(--text-primary)]'
-                        }`}
-                      >
-                        {activeMonthComparison.differenceUsd > 0 ? '+' : ''}
-                        {formatearMonto(activeMonthComparison.differenceUsd, 'USD', locale)}
-                      </p>
-
-                      {activeRate && activeRate > 0 && (
-                        <span className="block text-[10px] font-mono-tabular text-[var(--text-secondary)]">
-                          ≈{' '}
-                          {activeMonthComparison.differenceUsd > 0 ? '+' : ''}
-                          {formatearMonto(
-                            activeMonthComparison.differenceUsd * activeRate,
-                            'VES',
-                            locale
-                          )}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Conclusión legible */}
-                  <div className="rounded-xl bg-[var(--surface)] px-3.5 py-2.5 border border-[var(--border-hairline)] flex items-center justify-between gap-2 text-xs">
-                    <span className="text-[var(--text-primary)] font-medium">
-                      💡 {activeMonthComparison.summaryText}
-                    </span>
-                  </div>
-                </div>
+              <Table2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>Registro mensual y comparador</span>
+              {monthlyColumns.length > 0 && (
+                <span className="font-mono-tabular text-[11px] text-[var(--text-secondary)]">
+                  ({monthlyColumns.length})
+                </span>
               )}
+            </button>
 
-              {/* COMPARADOR DE LISTAS INDIVIDUALES ENTRE DIFERENTES MESES (Lista A vs. Lista B) */}
-              {marketLists.length >= 1 && (
-                <div className="rounded-2xl border border-emerald-500/30 bg-[var(--surface-subtle)] p-4 space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300 border border-emerald-500/30">
-                          🔍 Análisis Lista vs. Lista
-                        </span>
-                        <h4 className="text-sm font-bold text-[var(--text-primary)]">
-                          Comparador de Listas entre Meses (Cómo fue la misma lista en distintos meses)
-                        </h4>
-                      </div>
-                      <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                        Selecciona dos listas de mercado (por ejemplo, tu lista de Octubre vs. tu lista de Noviembre) para analizar variación de monto total, artículos repetidos, productos nuevos y desglose por paradas.
-                      </p>
-                    </div>
+            <button
+              type="button"
+              onClick={() => setShowListCompareModal(true)}
+              disabled={marketLists.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--pink-primary)] hover:bg-[var(--surface-hover)] transition whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <BarChart3 className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
+              <span>Comparar listas</span>
+            </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setShowListComparator((prev) => !prev)}
-                      className="self-start sm:self-auto inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition shrink-0"
-                    >
-                      {showListComparator ? (
-                        <>
-                          <ChevronUp className="w-3.5 h-3.5" />
-                          <span>Ocultar análisis de listas</span>
-                        </>
-                      ) : (
-                        <>
-                          <ChevronDown className="w-3.5 h-3.5" />
-                          <span>Abrir comparador de listas</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
+            <button
+              type="button"
+              onClick={handlePrint}
+              disabled={!selectedList}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <Printer className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+              <span>
+                {selectedList?.estado === 'cerrada' ? 'Factura / PDF' : 'Imprimir checklist'}
+              </span>
+            </button>
 
-                  {showListComparator && activeListComparison && (
-                    <div className="space-y-4 pt-2 border-t border-[var(--border-hairline)]">
-                      {/* Selectores de Lista A y Lista B */}
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <div className="rounded-xl bg-[var(--surface)] p-3 border border-[var(--border-hairline)] space-y-1.5">
-                          <label className="flex items-center justify-between text-[11px] font-bold text-blue-400">
-                            <span>LISTA BASE (LISTA A · MES ANTERIOR)</span>
-                            <span className="font-mono-tabular text-[10px] text-[var(--text-secondary)]">
-                              {activeListComparison.baseMonthLabel}
-                            </span>
-                          </label>
-                          <select
-                            value={effectiveListBaseId}
-                            onChange={(e) => setCompareListBaseId(e.target.value)}
-                            className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] focus:outline-none"
-                          >
-                            {sortedListsChronological.map((l) => {
-                              const amt =
-                                l.estado === 'cerrada'
-                                  ? l.totalPagadoRealUsd || 0
-                                  : l.presupuestoEstimadoUsd || 0;
-                              return (
-                                <option key={l.id} value={l.id}>
-                                  {l.nombre} · {formatDateShort(l.fecha)} ({formatearMonto(amt, 'USD', locale)} · {l.items.length} ítems)
-                                </option>
-                              );
-                            })}
-                          </select>
-                        </div>
-
-                        <div className="rounded-xl bg-[var(--surface)] p-3 border border-[var(--border-hairline)] space-y-1.5">
-                          <label className="flex items-center justify-between text-[11px] font-bold text-[var(--pink-primary)]">
-                            <span>LISTA A COMPARAR (LISTA B · OTRO MES)</span>
-                            <span className="font-mono-tabular text-[10px] text-[var(--text-secondary)]">
-                              {activeListComparison.targetMonthLabel}
-                            </span>
-                          </label>
-                          <select
-                            value={effectiveListTargetId}
-                            onChange={(e) => setCompareListTargetId(e.target.value)}
-                            className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] focus:outline-none"
-                          >
-                            {sortedListsChronological.map((l) => {
-                              const amt =
-                                l.estado === 'cerrada'
-                                  ? l.totalPagadoRealUsd || 0
-                                  : l.presupuestoEstimadoUsd || 0;
-                              return (
-                                <option key={l.id} value={l.id}>
-                                  {l.nombre} · {formatDateShort(l.fecha)} ({formatearMonto(amt, 'USD', locale)} · {l.items.length} ítems)
-                                </option>
-                              );
-                            })}
-                          </select>
-                        </div>
-                      </div>
-
-                      {/* Tarjetas de Comparación de Totales y Cantidad de Artículos */}
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <div className="rounded-xl bg-[var(--surface)] p-3.5 border border-[var(--border-hairline)] space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold text-blue-400 truncate">
-                              Lista A: {activeListComparison.baseList.nombre}
-                            </span>
-                            <span className="rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-blue-300">
-                              {activeListComparison.baseMonthLabel}
-                            </span>
-                          </div>
-                          <p className="font-mono-tabular text-xl font-bold text-[var(--text-primary)]">
-                            {formatearMonto(activeListComparison.baseTotalUsd, 'USD', locale)}
-                          </p>
-                          <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                            <span>{activeListComparison.baseItemsCount} artículo(s)</span>
-                            <span>
-                              {activeListComparison.baseList.paymentMode === 'cashea'
-                                ? '🛍️ Pagada con Cashea'
-                                : '💵 Contado'}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="rounded-xl bg-[var(--surface)] p-3.5 border border-[var(--border-hairline)] space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold text-[var(--pink-primary)] truncate">
-                              Lista B: {activeListComparison.targetList.nombre}
-                            </span>
-                            <span className="rounded bg-[var(--pink-light)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--pink-primary)]">
-                              {activeListComparison.targetMonthLabel}
-                            </span>
-                          </div>
-                          <p className="font-mono-tabular text-xl font-bold text-[var(--text-primary)]">
-                            {formatearMonto(activeListComparison.targetTotalUsd, 'USD', locale)}
-                          </p>
-                          <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                            <span>{activeListComparison.targetItemsCount} artículo(s)</span>
-                            <span>
-                              {activeListComparison.targetList.paymentMode === 'cashea'
-                                ? '🛍️ Pagada con Cashea'
-                                : '💵 Contado'}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div
-                          className={`rounded-xl p-3.5 border space-y-1 ${
-                            activeListComparison.trend === 'increase'
-                              ? 'bg-rose-500/10 border-rose-500/30'
-                              : activeListComparison.trend === 'decrease'
-                                ? 'bg-emerald-500/10 border-emerald-500/30'
-                                : 'bg-[var(--surface)] border-[var(--border-hairline)]'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold text-[var(--text-primary)]">
-                              Variación Lista B vs. Lista A
-                            </span>
-                            {activeListComparison.percentageChange !== null && (
-                              <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-mono-tabular font-bold ${
-                                  activeListComparison.trend === 'increase'
-                                    ? 'bg-rose-500/20 text-rose-300'
-                                    : activeListComparison.trend === 'decrease'
-                                      ? 'bg-emerald-500/20 text-emerald-300'
-                                      : 'bg-slate-500/20 text-slate-300'
-                                }`}
-                              >
-                                {activeListComparison.percentageChange > 0 ? '+' : ''}
-                                {activeListComparison.percentageChange.toFixed(1)}%
-                              </span>
-                            )}
-                          </div>
-                          <p
-                            className={`font-mono-tabular text-xl font-bold ${
-                              activeListComparison.trend === 'increase'
-                                ? 'text-rose-400'
-                                : activeListComparison.trend === 'decrease'
-                                  ? 'text-emerald-400'
-                                  : 'text-[var(--text-primary)]'
-                            }`}
-                          >
-                            {activeListComparison.differenceUsd > 0 ? '+' : ''}
-                            {formatearMonto(activeListComparison.differenceUsd, 'USD', locale)}
-                          </p>
-                          <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)] font-mono-tabular">
-                            <span>
-                              Artículos:{' '}
-                              {activeListComparison.differenceItemsCount > 0 ? '+' : ''}
-                              {activeListComparison.differenceItemsCount} ítems
-                            </span>
-                            <span>
-                              En común: {activeListComparison.commonItems.length}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Resumen analítico en texto */}
-                      <div className="rounded-xl bg-[var(--surface)] px-3.5 py-2.5 border border-[var(--border-hairline)] text-xs text-[var(--text-primary)]">
-                        📊 <strong>Análisis:</strong> {activeListComparison.summaryText}
-                      </div>
-
-                      {/* Comparativa por Paradas / Categorías */}
-                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-                        {activeListComparison.stopComparisons.map((st) => (
-                          <div
-                            key={st.stopId}
-                            className="rounded-xl bg-[var(--surface)] p-2.5 border border-[var(--border-hairline)] space-y-1"
-                          >
-                            <div className="text-[11px] font-bold text-[var(--text-primary)] truncate">
-                              {st.emoji} {st.label}
-                            </div>
-                            <div className="flex items-center justify-between text-[10px] font-mono-tabular text-[var(--text-secondary)]">
-                              <span>Ítems A→B:</span>
-                              <strong className="text-[var(--text-primary)]">
-                                {st.baseItemsCount} → {st.targetItemsCount}
-                              </strong>
-                            </div>
-                            {(st.baseUsd > 0 || st.targetUsd > 0) && (
-                              <div className="text-[10px] font-mono-tabular text-emerald-400">
-                                {formatearMonto(st.baseUsd, 'USD', locale)} →{' '}
-                                {formatearMonto(st.targetUsd, 'USD', locale)}
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-
-                      {/* Pestañas de Comparación de Artículos (Repetidos, Nuevos en B, Omitidos en B) */}
-                      <div className="rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] overflow-hidden">
-                        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-[var(--surface-subtle)] border-b border-[var(--border-hairline)]">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setListCompareItemTab('common')}
-                              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
-                                listCompareItemTab === 'common'
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                              }`}
-                            >
-                              En ambas listas ({activeListComparison.commonItems.length})
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setListCompareItemTab('only_target')}
-                              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
-                                listCompareItemTab === 'only_target'
-                                  ? 'bg-[var(--pink-primary)] text-white'
-                                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                              }`}
-                            >
-                              Nuevos en Lista B ({activeListComparison.onlyInTargetItems.length})
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setListCompareItemTab('only_base')}
-                              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
-                                listCompareItemTab === 'only_base'
-                                  ? 'bg-blue-600 text-white'
-                                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                              }`}
-                            >
-                              Solo en Lista A ({activeListComparison.onlyInBaseItems.length})
-                            </button>
-                          </div>
-                          <span className="text-[10px] text-[var(--text-secondary)]">
-                            Compara cantidades y artículos aunque no tengan precio individual
-                          </span>
-                        </div>
-
-                        <div className="max-h-60 overflow-y-auto divide-y divide-[var(--border-hairline)]">
-                          {listCompareItemTab === 'common' &&
-                            (activeListComparison.commonItems.length === 0 ? (
-                              <div className="p-4 text-center text-xs text-[var(--text-secondary)]">
-                                No hay productos con el mismo nombre entre ambas listas (o una de las listas es un registro histórico sin ítems).
-                              </div>
-                            ) : (
-                              activeListComparison.commonItems.map((it) => (
-                                <div
-                                  key={it.normalizedKey}
-                                  className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
-                                >
-                                  <div>
-                                    <span className="font-semibold text-[var(--text-primary)]">
-                                      {it.nombre}
-                                    </span>
-                                    <span className="ml-2 text-[10px] text-[var(--text-secondary)]">
-                                      ({it.categoria})
-                                    </span>
-                                  </div>
-                                  <div className="flex items-center gap-3 font-mono-tabular text-[11px]">
-                                    <span className="text-[var(--text-secondary)]">
-                                      Cant: <strong>{it.baseQuantity}</strong> →{' '}
-                                      <strong>{it.targetQuantity}</strong>
-                                      {it.diffQuantity !== 0 && (
-                                        <span
-                                          className={`ml-1 font-bold ${
-                                            it.diffQuantity > 0
-                                              ? 'text-amber-400'
-                                              : 'text-emerald-400'
-                                          }`}
-                                        >
-                                          ({it.diffQuantity > 0 ? '+' : ''}
-                                          {it.diffQuantity})
-                                        </span>
-                                      )}
-                                    </span>
-                                    {it.hasPriceData && (
-                                      <span className="text-emerald-400 font-semibold">
-                                        {formatearMonto(it.baseSubtotalUsd, 'USD', locale)} →{' '}
-                                        {formatearMonto(it.targetSubtotalUsd, 'USD', locale)}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              ))
-                            ))}
-
-                          {listCompareItemTab === 'only_target' &&
-                            (activeListComparison.onlyInTargetItems.length === 0 ? (
-                              <div className="p-4 text-center text-xs text-[var(--text-secondary)]">
-                                No hay productos nuevos exclusivos en la Lista B.
-                              </div>
-                            ) : (
-                              activeListComparison.onlyInTargetItems.map((it) => (
-                                <div
-                                  key={it.normalizedKey}
-                                  className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
-                                >
-                                  <div>
-                                    <span className="font-semibold text-[var(--text-primary)]">
-                                      + {it.nombre}
-                                    </span>
-                                    <span className="ml-2 text-[10px] text-[var(--text-secondary)]">
-                                      ({it.categoria})
-                                    </span>
-                                  </div>
-                                  <div className="font-mono-tabular text-[11px] text-[var(--pink-primary)] font-semibold">
-                                    Cant: {it.targetQuantity}
-                                    {it.hasPriceData &&
-                                      ` · ${formatearMonto(it.targetSubtotalUsd, 'USD', locale)}`}
-                                  </div>
-                                </div>
-                              ))
-                            ))}
-
-                          {listCompareItemTab === 'only_base' &&
-                            (activeListComparison.onlyInBaseItems.length === 0 ? (
-                              <div className="p-4 text-center text-xs text-[var(--text-secondary)]">
-                                Todos los productos de la Lista A también estuvieron en la Lista B.
-                              </div>
-                            ) : (
-                              activeListComparison.onlyInBaseItems.map((it) => (
-                                <div
-                                  key={it.normalizedKey}
-                                  className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
-                                >
-                                  <div>
-                                    <span className="font-semibold text-[var(--text-primary)]">
-                                      - {it.nombre}
-                                    </span>
-                                    <span className="ml-2 text-[10px] text-[var(--text-secondary)]">
-                                      ({it.categoria})
-                                    </span>
-                                  </div>
-                                  <div className="font-mono-tabular text-[11px] text-blue-400 font-semibold">
-                                    Cant en Lista A: {it.baseQuantity}
-                                    {it.hasPriceData &&
-                                      ` · ${formatearMonto(it.baseSubtotalUsd, 'USD', locale)}`}
-                                  </div>
-                                </div>
-                              ))
-                            ))}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
-          )}
+            {selectedList && budgetComparison && (
+              <button
+                type="button"
+                onClick={() => setShowBudgetDetails((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap cursor-pointer ${
+                  showBudgetDetails
+                    ? 'border-[var(--pink-primary)] bg-[var(--pink-light)] text-[var(--pink-primary)]'
+                    : 'border-[var(--border-input)] bg-[var(--surface-subtle)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>{showBudgetDetails ? 'Ocultar presupuesto' : 'Detalle de presupuesto'}</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* Selector de Listas / Pestañas de Navegación de Listas */}
+        {/* Selector de Listas (Pestañas limpias) */}
         {marketLists.length > 0 && (
-          <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
             {marketLists.map((list) => {
               const isSelected = list.id === selectedList?.id;
               const openStatus = list.estado === 'abierta';
@@ -3093,34 +2324,26 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
                   key={list.id}
                   type="button"
                   onClick={() => setSelectedListId(list.id)}
-                  className={`flex items-center gap-2.5 rounded-2xl px-4 py-2.5 text-xs font-semibold border transition shrink-0 ${
+                  className={`flex items-center gap-2.5 rounded-xl px-3.5 py-2 text-xs border transition shrink-0 cursor-pointer ${
                     isSelected
-                      ? 'border-[var(--pink-primary)] bg-[var(--surface)] text-[var(--text-primary)] shadow-sm'
+                      ? 'border-[var(--pink-primary)] bg-[var(--surface)] text-[var(--text-primary)] shadow-xs'
                       : 'border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
                   }`}
                 >
                   <span
-                    className={`h-2.5 w-2.5 rounded-full ${
-                      openStatus ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+                    className={`h-2 w-2 rounded-full shrink-0 ${
+                      openStatus ? 'bg-emerald-500' : 'bg-slate-400'
                     }`}
                   />
                   <div className="text-left">
                     <span className="block font-bold truncate max-w-[140px] sm:max-w-[180px]">
                       {list.nombre}
                     </span>
-                    <span className="text-[10px] text-[var(--text-secondary)] block">
-                      {doneCount}/{itemsCount} comprados · {formatDateShort(list.fecha)}
+                    <span className="text-[10px] text-[var(--text-secondary)] font-mono-tabular block">
+                      {doneCount}/{itemsCount} · {formatDateShort(list.fecha)} ·{' '}
+                      {openStatus ? 'Abierta' : 'Cerrada'}
                     </span>
                   </div>
-                  {openStatus ? (
-                    <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[9px] font-bold text-emerald-400">
-                      Abierta
-                    </span>
-                  ) : (
-                    <span className="rounded-full bg-slate-500/20 px-2 py-0.5 text-[9px] font-bold text-slate-400">
-                      Cerrada
-                    </span>
-                  )}
                 </button>
               );
             })}
@@ -3129,280 +2352,232 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
 
         {/* Contenido de la Lista Seleccionada */}
         {!selectedList ? (
-          <div className="rounded-3xl border border-dashed border-[var(--border-hairline)] bg-[var(--surface)] p-12 text-center space-y-3">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-500/10 text-emerald-400">
-              <ShoppingBag className="h-7 w-7" />
+          <div className="rounded-2xl border border-dashed border-[var(--border-hairline)] bg-[var(--surface)] p-10 text-center space-y-3">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <ShoppingBag className="h-6 w-6" />
             </div>
             <h3 className="font-editorial text-xl font-bold text-[var(--text-primary)]">
               No tienes ninguna lista de mercado activa
             </h3>
             <p className="mx-auto max-w-md text-xs text-[var(--text-secondary)]">
-              Crea tu primera lista con presupuesto global estimado y comienza a tildar con el
-              pulgar en cada parada (Feria, Carnicería, Charcutería, etc.).
+              Crea tu primera lista con presupuesto estimado y organiza tus compras por paradas.
             </p>
             <button
               type="button"
               onClick={() => setShowCreateModal(true)}
-              className="mt-2 inline-flex items-center gap-2 rounded-xl bg-[var(--pink-primary)] px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[var(--pink-dark)]"
+              className="mt-2 inline-flex items-center gap-2 rounded-xl bg-[var(--pink-primary)] px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[var(--pink-dark)] cursor-pointer"
             >
               <Plus className="h-4 w-4" />
-              Crear Lista de Mercado
+              <span>Crear lista de mercado</span>
             </button>
           </div>
         ) : (
-          <div className="space-y-5">
-            {/* Tarjeta de Control de la Lista Actual */}
-            <div className="rounded-3xl border border-[var(--border-hairline)] bg-[var(--surface)] p-5 shadow-sm space-y-4">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-center justify-between border-b border-[var(--border-hairline)] pb-4">
-                <div>
+          <div className="space-y-4">
+            {/* Tarjeta Principal de la Lista Activa */}
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface)] p-5 space-y-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start justify-between border-b border-[var(--border-hairline)] pb-4">
+                <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="font-editorial text-2xl font-bold text-[var(--text-primary)]">
+                    <h3 className="font-editorial text-xl sm:text-2xl font-bold text-[var(--text-primary)]">
                       {selectedList.nombre}
                     </h3>
+                    <span className="text-xs font-mono-tabular text-[var(--text-secondary)]">
+                      · {formatDateShort(selectedList.fecha)} ·{' '}
+                      <span
+                        className={
+                          selectedList.estado === 'abierta'
+                            ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                            : 'font-semibold text-[var(--text-secondary)]'
+                        }
+                      >
+                        {selectedList.estado === 'abierta' ? 'Abierta' : 'Cerrada'}
+                      </span>
+                    </span>
                     <button
                       type="button"
                       onClick={() => handleOpenEditListModal(selectedList)}
-                      title="Editar nombre, fecha y monto global estimado de la lista"
-                      className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--pink-primary)] hover:bg-[var(--surface-hover)] transition"
+                      title="Editar nombre, fecha o presupuesto"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-input)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--pink-primary)] transition cursor-pointer"
                     >
-                      <Edit2 className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
-                      <span>Editar Nombre / Fecha</span>
-                    </button>
-                    {selectedList.estado === 'abierta' ? (
-                      <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-400 flex items-center gap-1">
-                        <Unlock className="w-3 h-3" />
-                        Abierta (En Proyección)
-                      </span>
-                    ) : (
-                      <span className="rounded-full bg-slate-500/20 px-2.5 py-0.5 text-[11px] font-bold text-slate-400 flex items-center gap-1">
-                        <Lock className="w-3 h-3" />
-                        Cerrada
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleOpenEditListModal(selectedList)}
-                      title="Haz clic para cambiar la fecha o el mes de esta lista"
-                      className="inline-flex items-center gap-1 rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-hairline)] px-2 py-0.5 text-xs font-mono-tabular text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--pink-primary)] transition"
-                    >
-                      <span>📅 {formatDateShort(selectedList.fecha)}</span>
-                      <Edit2 className="w-3 h-3 opacity-70" />
+                      <Edit2 className="w-3 h-3" />
+                      <span>Editar</span>
                     </button>
                   </div>
 
-                  <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  <p className="text-xs text-[var(--text-secondary)]">
                     {selectedList.estado === 'abierta' ? (
                       <>
-                        Monto Global de la Lista:{' '}
+                        Presupuesto estimado:{' '}
                         <strong className="text-[var(--text-primary)] font-mono-tabular">
-                          {selectedList.moneda} {selectedList.presupuestoEstimado.toFixed(2)}
-                        </strong>{' '}
-                        ({formatearMonto(selectedList.presupuestoEstimadoUsd, 'USD', locale)}) —{' '}
-                        <span className="text-amber-400 font-semibold">
-                          restando a tu Saldo Proyectado
-                        </span>
+                          {formatearMonto(
+                            selectedList.presupuestoEstimado,
+                            selectedList.moneda,
+                            locale
+                          )}
+                        </strong>
+                        {selectedList.moneda === 'VES' && (
+                          <span className="ml-1 font-mono-tabular">
+                            ({formatearMonto(selectedList.presupuestoEstimadoUsd, 'USD', locale)})
+                          </span>
+                        )}
+                        {budgetComparison && budgetComparison.sumaItemsDetallados > 0 && (
+                          <>
+                            {' · '}Ítems con precio:{' '}
+                            <strong className="text-emerald-700 dark:text-emerald-400 font-mono-tabular">
+                              {formatearMonto(
+                                budgetComparison.sumaItemsDetallados,
+                                selectedList.moneda,
+                                locale
+                              )}
+                            </strong>
+                          </>
+                        )}
                       </>
                     ) : selectedList.paymentMode === 'cashea' &&
                       typeof selectedList.casheaFinancedUsd === 'number' &&
                       selectedList.casheaFinancedUsd > 0 ? (
                       <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span>
-                          Total Factura Mercado:{' '}
-                          <strong className="text-emerald-400 font-mono-tabular">
+                          Total factura:{' '}
+                          <strong className="text-emerald-700 dark:text-emerald-400 font-mono-tabular">
                             {formatearMonto(selectedList.totalPagadoRealUsd || 0, 'USD', locale)}
                           </strong>
                         </span>
                         <span>·</span>
                         <span>
-                          Pagado al cerrar:{' '}
+                          Inicial hoy:{' '}
                           <strong className="text-[var(--text-primary)] font-mono-tabular">
                             {formatearMonto(selectedList.paidTodayAmountUsd || 0, 'USD', locale)}
                           </strong>
+                          {selectedList.paymentCurrency === 'VES' &&
+                            typeof selectedList.paidTodayAmount === 'number' && (
+                              <span className="ml-1 font-mono-tabular">
+                                ({formatearMonto(selectedList.paidTodayAmount, 'VES', locale)})
+                              </span>
+                            )}
                         </span>
                         <span>·</span>
-                        <span className="rounded-md bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[11px] font-bold text-amber-300">
-                          🛍️ {selectedList.casheaStoreOrPlatform || 'Cashea'}:{' '}
+                        <span className="font-semibold text-amber-700 dark:text-amber-300 font-mono-tabular">
+                          {selectedList.casheaStoreOrPlatform || 'Cashea'}:{' '}
                           {formatearMonto(selectedList.casheaFinancedUsd, 'USD', locale)} en{' '}
-                          {selectedList.casheaInstallmentsCount || 1} cuota
-                          {(selectedList.casheaInstallmentsCount || 1) === 1 ? '' : 's'}
+                          {selectedList.casheaInstallmentsCount || 1}{' '}
+                          {(selectedList.casheaInstallmentsCount || 1) === 1 ? 'cuota' : 'cuotas'}
                         </span>
                       </span>
                     ) : (
                       <>
-                        Total Real Pagado:{' '}
-                        <strong className="text-emerald-400 font-mono-tabular">
-                          {selectedList.paymentCurrency || selectedList.moneda}{' '}
-                          {(selectedList.totalPagadoReal || 0).toFixed(2)}
-                        </strong>{' '}
-                        (
-                        {formatearMonto(
-                          selectedList.totalPagadoRealUsd || 0,
-                          'USD',
-                          locale
+                        Total pagado:{' '}
+                        <strong className="text-emerald-700 dark:text-emerald-400 font-mono-tabular">
+                          {formatearMonto(
+                            selectedList.totalPagadoReal || 0,
+                            selectedList.paymentCurrency || selectedList.moneda,
+                            locale
+                          )}
+                        </strong>
+                        {(selectedList.paymentCurrency || selectedList.moneda) === 'VES' && (
+                          <span className="ml-1 font-mono-tabular">
+                            ({formatearMonto(selectedList.totalPagadoRealUsd || 0, 'USD', locale)})
+                          </span>
                         )}
-                        ) debitado de tu Saldo Real
                       </>
                     )}
                   </p>
                 </div>
 
-                {/* Botones de acción principales */}
-                <div className="flex flex-wrap items-center gap-2">
-                  {selectedList.estado === 'cerrada' ? (
+                {/* Acciones de la lista */}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {selectedList.estado === 'abierta' ? (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenCloseModal(selectedList)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-500 transition whitespace-nowrap cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Cerrar y pagar</span>
+                    </button>
+                  ) : (
                     <>
                       <button
                         type="button"
                         onClick={() => handleOpenInvoiceForList(selectedList)}
-                        title="Ver e imprimir la Factura de Compra de este mercado con todos sus ítems y total pagado"
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-500 transition"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-500 transition whitespace-nowrap cursor-pointer"
                       >
-                        <FileText className="w-4 h-4" />
-                        <span>🧾 Ver / Imprimir Factura</span>
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>Ver factura</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDownloadInvoiceImage(selectedList)}
-                        title="Descargar recibo de factura en imagen PNG"
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 transition"
+                        title="Descargar recibo PNG"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition whitespace-nowrap cursor-pointer"
                       >
-                        <Download className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Descargar PNG</span>
+                        <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <span>PNG</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleReopen(selectedList)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-amber-700 dark:text-amber-400 hover:bg-[var(--surface-hover)] transition whitespace-nowrap cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Reabrir</span>
                       </button>
                     </>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handlePrint}
-                      title="Imprimir lista para llevar en papel con lápiz"
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                    >
-                      <Printer className="w-4 h-4 text-[var(--pink-primary)]" />
-                      <span className="hidden sm:inline">Imprimir Checklist</span>
-                    </button>
                   )}
 
                   <button
                     type="button"
                     onClick={() => handleOpenDuplicateModal(selectedList)}
-                    title="Clonar artículos de esta lista para una nueva compra"
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                    title="Clonar artículos para una nueva lista"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition whitespace-nowrap cursor-pointer"
                   >
-                    <Copy className="w-4 h-4 text-blue-400" />
-                    <span>Duplicar Lista</span>
+                    <Copy className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                    <span>Duplicar</span>
                   </button>
-
-                  {selectedList.estado === 'abierta' ? (
-                    <button
-                      type="button"
-                      onClick={() => handleOpenCloseModal(selectedList)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-500 transition-colors"
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>Cerrar Lista (Pagar)</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => handleReopen(selectedList)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3.5 py-2 text-xs font-semibold text-amber-400 hover:bg-[var(--surface-hover)]"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Reabrir Lista</span>
-                    </button>
-                  )}
 
                   <button
                     type="button"
                     onClick={() => setDeletingList(selectedList)}
                     title="Eliminar lista"
-                    className="rounded-xl p-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-rose-400"
+                    className="rounded-xl p-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-rose-600 dark:hover:text-rose-400 transition cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
               </div>
 
-              {/* Banner destacado de Factura disponible cuando la lista está cerrada */}
-              {selectedList.estado === 'cerrada' && (
-                <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-mono-tabular font-bold text-emerald-300">
-                        {getInvoiceFolio(selectedList)}
-                      </span>
-                      <h4 className="text-xs font-bold text-[var(--text-primary)]">
-                        🧾 Factura de Compra de Mercado Lista para Imprimir
-                      </h4>
+              {/* Desglose Detallado de Presupuesto (Visible al pulsar "Detalle de presupuesto") */}
+              {showBudgetDetails && budgetComparison && (
+                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border-hairline)]">
+                    <span className="text-xs font-bold text-[var(--text-primary)]">
+                      Comparativa: Presupuesto global vs. Suma de ítems detallados
+                    </span>
+                    <div className="flex items-center gap-2 text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                      <span>Moneda: {selectedList.moneda}</span>
+                      {selectedList.moneda === 'VES' && (
+                        <>
+                          <span>·</span>
+                          <span>Tasa: Bs. {(budgetComparison.tasaReferencial || 450).toFixed(2)}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditListModal(selectedList)}
+                            className="font-sans font-semibold text-[var(--pink-primary)] hover:underline"
+                          >
+                            Cambiar
+                          </button>
+                        </>
+                      )}
                     </div>
-                    <p className="text-[11px] text-[var(--text-secondary)]">
-                      Incluye los <strong>{selectedList.items.length} artículos</strong> de tu lista
-                      (aunque no tengan precio individual) junto con el monto total real pagado de{' '}
-                      <strong className="text-emerald-400 font-mono-tabular">
-                        {formatearMonto(selectedList.totalPagadoRealUsd || 0, 'USD', locale)}
-                      </strong>
-                      .
-                    </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenInvoiceForList(selectedList)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-500 transition"
-                    >
-                      <Printer className="w-3.5 h-3.5" />
-                      <span>Ver Factura / Imprimir PDF</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadInvoiceImage(selectedList)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-emerald-400 hover:bg-[var(--surface-hover)] transition"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Guardar Imagen PNG</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Comparativa Visual de Totales: Monto Global de la Lista vs Suma de los ítems detallados */}
-              {budgetComparison && (
-                <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-4 space-y-3">
-                  {/* Encabezado del pequeño dashboard con moneda activa y tasa referencial */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-[var(--border-hairline)]">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                        Resumen del Presupuesto de Lista
-                      </span>
-                      <span className="rounded-lg bg-[var(--surface)] border border-[var(--border-hairline)] px-2 py-0.5 text-[10px] font-bold text-[var(--text-primary)]">
-                        Moneda: {selectedList.moneda === 'VES' ? 'Bolívares (Bs.)' : 'Dólares ($ USD)'}
-                      </span>
-                    </div>
-
-                    {selectedList.moneda === 'VES' && (
-                      <div className="flex items-center gap-2">
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-0.5 text-[11px] font-mono-tabular font-semibold text-emerald-400">
-                          Tasa Lista: Bs. {(budgetComparison.tasaReferencial || 450).toFixed(2)} / $
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEditListModal(selectedList)}
-                          className="text-[10px] font-semibold text-[var(--pink-primary)] hover:underline"
-                        >
-                          Cambiar tasa
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    {/* 1. Monto Global de la Lista */}
-                    <div className="rounded-xl bg-[var(--surface)] p-3 border border-[var(--border-hairline)] flex items-center justify-between gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--surface)]">
+                    <div className="p-3 flex items-center justify-between gap-2">
                       <div>
-                        <span className="text-[11px] font-semibold text-[var(--text-secondary)] block">
-                          Monto Global de la Lista
+                        <span className="text-[11px] text-[var(--text-secondary)] block">
+                          Presupuesto global
                         </span>
-                        <p className="mt-0.5 font-mono-tabular text-lg font-bold text-[var(--text-primary)]">
+                        <p className="font-mono-tabular text-base font-bold text-[var(--text-primary)]">
                           {formatearMonto(
                             budgetComparison.montoGlobalLista,
                             selectedList.moneda,
@@ -3410,71 +2585,49 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
                           )}
                         </p>
                         {selectedList.moneda === 'VES' && (
-                          <p className="font-mono-tabular text-xs font-bold text-emerald-400">
+                          <span className="font-mono-tabular text-[11px] text-emerald-700 dark:text-emerald-400">
                             ≈ {formatearMonto(budgetComparison.montoGlobalListaUsd, 'USD', locale)}
-                          </p>
+                          </span>
                         )}
-                        <span className="text-[10px] text-[var(--text-secondary)] block mt-0.5">
-                          Presupuesto maestro estimado
-                        </span>
                       </div>
                       <button
                         type="button"
                         onClick={() => handleOpenEditListModal(selectedList)}
-                        title="Modificar Monto Global de la Lista"
-                        className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-2 text-[var(--text-secondary)] hover:text-[var(--pink-primary)] hover:border-[var(--pink-primary)] transition"
+                        title="Modificar presupuesto global"
+                        className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:text-[var(--pink-primary)] hover:bg-[var(--surface-subtle)]"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
 
-                    {/* 2. Suma de los ítems detallados */}
-                    <div className="rounded-xl bg-[var(--surface)] p-3 border border-[var(--border-hairline)]">
-                      <span className="text-[11px] font-semibold text-[var(--text-secondary)] block">
-                        Suma de los ítems detallados
+                    <div className="p-3">
+                      <span className="text-[11px] text-[var(--text-secondary)] block">
+                        Suma de ítems con precio
                       </span>
-                      <p className="mt-0.5 font-mono-tabular text-lg font-bold text-emerald-400">
+                      <p className="font-mono-tabular text-base font-bold text-emerald-700 dark:text-emerald-400">
                         {formatearMonto(
                           budgetComparison.sumaItemsDetallados,
                           selectedList.moneda,
                           locale
                         )}
                       </p>
-                      {selectedList.moneda === 'VES' && (
-                        <p className="font-mono-tabular text-xs font-bold text-[var(--text-primary)]">
-                          ≈ {formatearMonto(budgetComparison.sumaItemsDetalladosUsd, 'USD', locale)}
-                        </p>
-                      )}
-                      <span className="text-[10px] text-[var(--text-secondary)] block mt-0.5">
-                        {budgetComparison.itemsConPrecioCount} artículo(s) con precio ·{' '}
-                        {budgetComparison.itemsSinPrecioCount} solo nombre
+                      <span className="text-[10px] text-[var(--text-secondary)]">
+                        {budgetComparison.itemsConPrecioCount} con precio ·{' '}
+                        {budgetComparison.itemsSinPrecioCount} sin precio
                       </span>
                     </div>
 
-                    {/* 3. Balance / Comparación Visual */}
-                    <div className="rounded-xl bg-[var(--surface)] p-3 border border-[var(--border-hairline)] flex flex-col justify-between">
+                    <div className="p-3 flex flex-col justify-between">
                       <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
-                            {budgetComparison.excesoSobreGlobal > 0
-                              ? 'Exceso sobre Monto Global'
-                              : 'Margen disponible en Lista'}
-                          </span>
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold font-mono-tabular ${
-                              budgetComparison.excesoSobreGlobal > 0
-                                ? 'bg-rose-500/20 text-rose-400'
-                                : 'bg-emerald-500/20 text-emerald-400'
-                            }`}
-                          >
-                            {budgetComparison.porcentajeCubiertoPorItems}% detallado
-                          </span>
-                        </div>
-
+                        <span className="text-[11px] text-[var(--text-secondary)] block">
+                          {budgetComparison.excesoSobreGlobal > 0
+                            ? `Exceso (${budgetComparison.porcentajeCubiertoPorItems}%)`
+                            : `Margen disponible (${budgetComparison.porcentajeCubiertoPorItems}%)`}
+                        </span>
                         <p
-                          className={`mt-0.5 font-mono-tabular text-lg font-bold ${
+                          className={`font-mono-tabular text-base font-bold ${
                             budgetComparison.excesoSobreGlobal > 0
-                              ? 'text-rose-400'
+                              ? 'text-rose-700 dark:text-rose-400'
                               : 'text-[var(--text-primary)]'
                           }`}
                         >
@@ -3490,135 +2643,39 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
                                 locale
                               )}
                         </p>
-
-                        {selectedList.moneda === 'VES' && (
-                          <p
-                            className={`font-mono-tabular text-xs font-bold ${
-                              budgetComparison.excesoSobreGlobal > 0
-                                ? 'text-rose-400'
-                                : 'text-emerald-400'
-                            }`}
-                          >
-                            ≈{' '}
-                            {budgetComparison.excesoSobreGlobal > 0
-                              ? `+${formatearMonto(
-                                  budgetComparison.excesoSobreGlobalUsd,
-                                  'USD',
-                                  locale
-                                )}`
-                              : formatearMonto(
-                                  budgetComparison.diferenciaDisponibleUsd,
-                                  'USD',
-                                  locale
-                                )}
-                          </p>
-                        )}
                       </div>
-
                       {budgetComparison.sumaItemsDetallados > 0 &&
-                      Math.abs(
-                        budgetComparison.sumaItemsDetallados -
-                          budgetComparison.montoGlobalLista
-                      ) > 0.009 ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onUpdateData((prev) =>
-                              StorageService.updateMarketList(
-                                selectedList.id,
-                                {
-                                  presupuestoEstimado:
-                                    budgetComparison.sumaItemsDetallados,
-                                },
-                                prev
-                              )
-                            );
-                            showToast(
-                              `Monto Global actualizado a ${formatearMonto(
-                                budgetComparison.sumaItemsDetallados,
-                                selectedList.moneda,
-                                locale
-                              )} según la suma de ítems detallados.`,
-                              'info'
-                            );
-                          }}
-                          className="mt-1 text-left text-[10px] font-semibold text-[var(--pink-primary)] hover:underline"
-                        >
-                          Igualar Monto Global a la suma detallada →
-                        </button>
-                      ) : (
-                        <span className="mt-1 text-[10px] text-[var(--text-secondary)]">
-                          {budgetComparison.sumaItemsCompradosDetallados > 0
-                            ? `En carrito con precio: ${formatearMonto(
-                                budgetComparison.sumaItemsCompradosDetallados,
-                                selectedList.moneda,
-                                locale
-                              )}${
-                                selectedList.moneda === 'VES'
-                                  ? ` (≈ ${formatearMonto(
-                                      budgetComparison.sumaItemsCompradosDetalladosUsd,
-                                      'USD',
-                                      locale
-                                    )})`
-                                  : ''
-                              }`
-                            : 'Añade cantidad y monto opcional a tus ítems'}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Barra comparativa entre Suma Detallada y Monto Global */}
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-[var(--text-secondary)]">
-                      <span>
-                        Comparativa: Suma de ítems detallados vs. Monto Global de la Lista
-                      </span>
-                      <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
-                        {formatearMonto(
-                          budgetComparison.sumaItemsDetallados,
-                          selectedList.moneda,
-                          locale
-                        )}{' '}
-                        /{' '}
-                        {formatearMonto(
-                          budgetComparison.montoGlobalLista,
-                          selectedList.moneda,
-                          locale
+                        Math.abs(
+                          budgetComparison.sumaItemsDetallados -
+                            budgetComparison.montoGlobalLista
+                        ) > 0.009 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdateData((prev) =>
+                                StorageService.updateMarketList(
+                                  selectedList.id,
+                                  {
+                                    presupuestoEstimado:
+                                      budgetComparison.sumaItemsDetallados,
+                                  },
+                                  prev
+                                )
+                              );
+                              showToast(
+                                `Presupuesto global actualizado a ${formatearMonto(
+                                  budgetComparison.sumaItemsDetallados,
+                                  selectedList.moneda,
+                                  locale
+                                )}.`,
+                                'info'
+                              );
+                            }}
+                            className="mt-1 text-left text-[11px] font-semibold text-[var(--pink-primary)] hover:underline"
+                          >
+                            Igualar global a suma detallada →
+                          </button>
                         )}
-                        {selectedList.moneda === 'VES' && (
-                          <span className="ml-1.5 text-emerald-400">
-                            (≈{' '}
-                            {formatearMonto(
-                              budgetComparison.sumaItemsDetalladosUsd,
-                              'USD',
-                              locale
-                            )}{' '}
-                            /{' '}
-                            {formatearMonto(
-                              budgetComparison.montoGlobalListaUsd,
-                              'USD',
-                              locale
-                            )}
-                            )
-                          </span>
-                        )}
-                      </span>
-                    </div>
-                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface)] border border-[var(--border-hairline)]">
-                      <div
-                        className={`h-full rounded-full transition-all duration-300 ${
-                          budgetComparison.excesoSobreGlobal > 0
-                            ? 'bg-gradient-to-r from-amber-500 to-rose-500'
-                            : 'bg-gradient-to-r from-blue-500 to-emerald-400'
-                        }`}
-                        style={{
-                          width: `${Math.min(
-                            100,
-                            Math.max(0, budgetComparison.porcentajeCubiertoPorItems)
-                          )}%`,
-                        }}
-                      />
                     </div>
                   </div>
                 </div>
@@ -4497,211 +3554,219 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
         </div>
       )}
 
-      {/* Modal: Cerrar Lista ("¿Cuánto gastaste en total en este mercado?") */}
+      {/* Modal: Cerrar Lista y Registrar Pago */}
       {showCloseModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-4 backdrop-blur-xs overflow-y-auto"
+          onClick={() => setShowCloseModal(null)}
+        >
           <form
             onSubmit={handleConfirmClose}
-            className="w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-3xl bg-[var(--surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4 my-auto"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl bg-[var(--surface)] border border-[var(--border-hairline)] shadow-xl my-auto flex flex-col"
           >
-            <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-3">
+            {/* Cabecera */}
+            <div className="px-6 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3 sticky top-0 bg-[var(--surface)] z-10">
               <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                   {showCloseModal.nombre}
                 </span>
                 <h3 className="font-editorial text-xl font-bold text-[var(--text-primary)]">
-                  Cerrar y Registrar Pago del Mercado
+                  Cerrar y Registrar Pago
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShowCloseModal(null)}
-                className="rounded-xl p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+                className="rounded-xl p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Selector de Modalidad: Contado vs Cashea / En Cuotas */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-[var(--text-secondary)]">
-                ¿Cómo pagaste este mercado?
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setClosePaymentMode('contado')}
-                  className={`rounded-2xl border p-3 text-left transition ${
-                    closePaymentMode === 'contado'
-                      ? 'border-emerald-500 bg-emerald-500/15 text-[var(--text-primary)] shadow-xs'
-                      : 'border-[var(--border-input)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <div className="text-xs font-bold flex items-center justify-between">
-                    <span>💵 Pago de Contado</span>
-                    {closePaymentMode === 'contado' && (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                    )}
-                  </div>
-                  <p className="text-[10px] mt-0.5 opacity-80">
-                    100% pagado hoy de tu billetera
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setClosePaymentMode('cashea');
-                    if (!closePaidTodayAmount && parsedCloseNominal > 0) {
-                      setClosePaidTodayAmount(
-                        String(Math.round(parsedCloseNominal * 0.4 * 100) / 100)
-                      );
-                    }
-                  }}
-                  className={`rounded-2xl border p-3 text-left transition ${
-                    closePaymentMode === 'cashea'
-                      ? 'border-amber-500 bg-amber-500/15 text-[var(--text-primary)] shadow-xs'
-                      : 'border-[var(--border-input)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <div className="text-xs font-bold flex items-center justify-between">
-                    <span>🛍️ Con Cashea / Cuotas</span>
-                    {closePaymentMode === 'cashea' && (
-                      <CheckCircle2 className="w-4 h-4 text-amber-400" />
-                    )}
-                  </div>
-                  <p className="text-[10px] mt-0.5 opacity-80">
-                    Inicial hoy + cuotas en Agenda de Pagos
-                  </p>
-                </button>
-              </div>
-            </div>
-
-            <div className="space-y-3 text-xs">
-              <div>
-                <label className="block font-semibold text-[var(--text-secondary)] mb-1">
-                  {closePaymentMode === 'cashea'
-                    ? 'Billetera de donde pagaste hoy (Inicial + Contado) *'
-                    : 'Billetera de Origen *'}
-                </label>
-                <select
-                  value={closeWalletId}
-                  onChange={(e) => setCloseWalletId(e.target.value)}
-                  className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm text-[var(--text-primary)]"
-                >
-                  {activeWallets.map((w) => {
-                    const ws = walletSummaries.billeteras.find((s) => s.wallet.id === w.id);
-                    const bal = ws
-                      ? formatearMonto(ws.saldoActualUsd, 'USD', locale)
-                      : '$0.00';
-                    return (
-                      <option key={w.id} value={w.id}>
-                        {w.name} ({w.currency}) — Disponible: {bal}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-[var(--text-secondary)] mb-1">
-                    Moneda de Pago
-                  </label>
-                  <select
-                    value={closeCurrency}
-                    onChange={(e) => setCloseCurrency(e.target.value as CurrencyCode)}
-                    className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm text-[var(--text-primary)]"
+            <div className="p-6 space-y-5 text-xs">
+              {/* 1. Modalidad de Pago */}
+              <div className="space-y-2">
+                <span className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  1. Modalidad de pago
+                </span>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectClosePaymentMode('contado')}
+                    className={`rounded-xl border p-3 text-left transition cursor-pointer ${
+                      closePaymentMode === 'contado'
+                        ? 'border-emerald-500 bg-emerald-500/10 text-[var(--text-primary)]'
+                        : 'border-[var(--border-input)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
                   >
-                    <option value="USD">Dólares ($ USD)</option>
-                    <option value="VES">Bolívares (Bs. VES)</option>
-                  </select>
-                </div>
+                    <div className="text-xs font-bold flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Wallet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                        Pago de Contado
+                      </span>
+                      {closePaymentMode === 'contado' && (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      )}
+                    </div>
+                    <p className="text-[11px] mt-1 opacity-80">
+                      100% pagado hoy desde tu cuenta
+                    </p>
+                  </button>
 
-                <div>
-                  <label className="block font-semibold text-[var(--text-secondary)] mb-1">
-                    {closePaymentMode === 'cashea'
-                      ? `Total Factura Mercado (${closeCurrency}) *`
-                      : `Total Pagado Real (${closeCurrency}) *`}
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    required
-                    value={closeAmount}
-                    onChange={(e) => setCloseAmount(e.target.value)}
-                    placeholder="Ej: 170.00"
-                    className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm font-bold text-emerald-400"
-                  />
-                  {closeCurrency === 'VES' && parsedCloseNominal > 0 && (
-                    <span className="mt-0.5 block text-[10px] font-mono-tabular text-emerald-400">
-                      ≈ {formatearMonto(parsedCloseTotalUsd, 'USD', locale)}
-                    </span>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleSelectClosePaymentMode('cashea')}
+                    className={`rounded-xl border p-3 text-left transition cursor-pointer ${
+                      closePaymentMode === 'cashea'
+                        ? 'border-amber-500 bg-amber-500/10 text-[var(--text-primary)]'
+                        : 'border-[var(--border-input)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <div className="text-xs font-bold flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5">
+                        <ShoppingBag className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                        Con Cashea / Cuotas
+                      </span>
+                      {closePaymentMode === 'cashea' && (
+                        <CheckCircle2 className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                      )}
+                    </div>
+                    <p className="text-[11px] mt-1 opacity-80">
+                      Inicial hoy + cuotas en Agenda
+                    </p>
+                  </button>
                 </div>
               </div>
 
-              {closeCurrency === 'VES' && (
-                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-3 space-y-2">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
-                    <div>
+              {/* 2. Billetera de Origen + Moneda de Ingreso */}
+              <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                    2. Cuenta que paga hoy & Moneda de carga
+                  </span>
+                  <span className="text-[11px] font-mono-tabular font-semibold text-emerald-700 dark:text-emerald-400">
+                    Débito en cuenta:{' '}
+                    {closeWalletCurrency === 'VES'
+                      ? 'Bolívares (Bs. VES)'
+                      : `Dólares ($ ${closeWalletCurrency})`}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                  <div className={closeWalletCurrency === 'VES' ? 'sm:col-span-7' : 'sm:col-span-12'}>
+                    <label className="block font-semibold text-[var(--text-secondary)] mb-1">
+                      {closePaymentMode === 'cashea'
+                        ? 'Cuenta de donde sale la inicial hoy *'
+                        : 'Cuenta de donde sale el pago *'}
+                    </label>
+                    <select
+                      value={selectedCloseWallet?.id || closeWalletId}
+                      onChange={(e) => {
+                        setCloseWalletId(e.target.value);
+                        setShowManualVesAdjust(false);
+                        setCloseManualVesToday('');
+                      }}
+                      className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                    >
+                      {activeWallets.map((w) => {
+                        const ws = walletSummaries.billeteras.find((s) => s.wallet.id === w.id);
+                        const bal = ws
+                          ? formatearMonto(ws.saldoActualUsd, 'USD', locale)
+                          : '$0.00';
+                        return (
+                          <option key={w.id} value={w.id}>
+                            {w.name} ({w.currency}) — Disp: {bal}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+
+                  {closeWalletCurrency === 'VES' && (
+                    <div className="sm:col-span-5">
                       <label className="block font-semibold text-[var(--text-secondary)] mb-1">
-                        Tasa de Cambio Aplicada (Bs/USD)
+                        Cargar montos en
                       </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={closeRate}
-                        onChange={(e) => setCloseRate(e.target.value)}
-                        className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-[var(--text-secondary)] mb-1">
-                        Calculadora rápida $ → Bs (Total $)
-                      </label>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          step="0.01"
-                          value={closeUsdHelperTotal}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setCloseUsdHelperTotal(val);
-                            const num = Number(val);
-                            if (Number.isFinite(num) && num > 0) {
-                              setCloseAmount(
-                                String(Math.round(num * parsedCloseRateNum * 100) / 100)
-                              );
-                            }
-                          }}
-                          placeholder="Ej: 170 $"
-                          className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--text-primary)]"
-                        />
+                      <div className="grid grid-cols-2 rounded-xl border border-[var(--border-input)] bg-[var(--surface)] p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchCloseEntryCurrency('USD')}
+                          className={`rounded-lg py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                            effectiveCloseInputCurrency === 'USD'
+                              ? 'bg-[var(--pink-primary)] text-white'
+                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          $ Dólares
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchCloseEntryCurrency('VES')}
+                          className={`rounded-lg py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                            effectiveCloseInputCurrency === 'VES'
+                              ? 'bg-[var(--pink-primary)] text-white'
+                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          Bs. Bolívares
+                        </button>
                       </div>
                     </div>
-                  </div>
+                  )}
                 </div>
-              )}
 
-              {/* Campos específicos de Pago con Cashea / En Cuotas */}
-              {closePaymentMode === 'cashea' && (
-                <div className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-4 space-y-3">
-                  <div className="flex items-center justify-between border-b border-amber-500/20 pb-2">
-                    <span className="text-xs font-bold text-amber-300">
-                      🛍️ Desglose de Pago con Cashea / En Cuotas
-                    </span>
-                    <span className="text-[10px] font-mono-tabular text-amber-200/90">
-                      Categoría: Mercado / Alimentación
-                    </span>
+                {/* 3. Montos y Tasa */}
+                <div
+                  className={`grid grid-cols-1 gap-3 pt-1 ${
+                    closePaymentMode === 'cashea' && closeWalletCurrency === 'VES'
+                      ? 'sm:grid-cols-3'
+                      : closePaymentMode === 'cashea' || closeWalletCurrency === 'VES'
+                        ? 'sm:grid-cols-2'
+                        : 'sm:grid-cols-1'
+                  }`}
+                >
+                  <div>
+                    <label className="block font-semibold text-[var(--text-primary)] mb-1">
+                      Total factura ({effectiveCloseInputCurrency}) *
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      required
+                      value={closeAmount}
+                      onChange={(e) => setCloseAmount(e.target.value)}
+                      placeholder={effectiveCloseInputCurrency === 'USD' ? 'Ej: 218.47' : 'Ej: 203633.70'}
+                      className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-sm font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400 focus:border-[var(--pink-primary)] focus:outline-none"
+                    />
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {closePaymentMode === 'cashea' && (
                     <div>
-                      <label className="block font-semibold text-[var(--text-primary)] mb-1">
-                        Monto Pagado Hoy (Inicial + Contado en {closeCurrency}) *
-                      </label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-semibold text-[var(--text-primary)]">
+                          Inicial pagada hoy ({effectiveCloseInputCurrency}) *
+                        </label>
+                        {rawCloseTotalInput > 0 && (
+                          <div className="flex items-center gap-1">
+                            {[40, 50, 60].map((pct) => (
+                              <button
+                                key={pct}
+                                type="button"
+                                onClick={() =>
+                                  setClosePaidTodayAmount(
+                                    String(round2((rawCloseTotalInput * pct) / 100))
+                                  )
+                                }
+                                className="rounded px-1.5 py-0.5 text-[10px] font-mono-tabular font-semibold bg-[var(--surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                              >
+                                {pct}%
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                       <input
                         type="number"
                         step="0.01"
@@ -4709,54 +3774,136 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
                         required
                         value={closePaidTodayAmount}
                         onChange={(e) => setClosePaidTodayAmount(e.target.value)}
-                        placeholder={closeCurrency === 'USD' ? 'Ej: 70.00' : 'Monto en Bs pagado hoy'}
-                        className="w-full rounded-xl border border-amber-500/40 bg-[var(--surface)] px-3.5 py-2.5 text-sm font-bold text-amber-300"
+                        placeholder={effectiveCloseInputCurrency === 'USD' ? 'Ej: 87.39' : 'Monto Bs hoy'}
+                        className="w-full rounded-xl border border-amber-500/50 bg-[var(--surface)] px-3 py-2 text-sm font-mono-tabular font-bold text-amber-700 dark:text-amber-300 focus:border-amber-500 focus:outline-none"
                       />
-                      {closeCurrency === 'VES' && (
-                        <div className="mt-1 flex items-center justify-between gap-2">
-                          <span className="text-[10px] font-mono-tabular text-amber-300">
-                            ≈ {formatearMonto(parsedClosePaidTodayUsd, 'USD', locale)}
-                          </span>
+                    </div>
+                  )}
+
+                  {closeWalletCurrency === 'VES' && (
+                    <div>
+                      <label className="block font-semibold text-[var(--text-primary)] mb-1">
+                        Tasa aplicada (Bs/$) *
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        required
+                        value={closeRate}
+                        onChange={(e) => setCloseRate(e.target.value)}
+                        className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-sm font-mono-tabular font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Resumen Conversión y Débito Exacto */}
+                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface)] p-3 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[var(--text-secondary)]">Total factura:</span>
+                    <span className="font-mono-tabular font-bold text-[var(--text-primary)]">
+                      {formatearMonto(parsedCloseTotalUsd, 'USD', locale)}
+                      {closeWalletCurrency === 'VES' && (
+                        <span className="ml-1.5 text-[11px] font-normal text-[var(--text-secondary)]">
+                          ({formatearMonto(parsedCloseNominal, 'VES', locale)})
+                        </span>
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-[var(--text-secondary)]">
+                      Se debita HOY de {selectedCloseWallet?.name || 'billetera'}:
+                    </span>
+                    <div className="text-right font-mono-tabular">
+                      <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                        {closeWalletCurrency === 'VES'
+                          ? formatearMonto(parsedClosePaidTodayNominal, 'VES', locale)
+                          : formatearMonto(parsedClosePaidTodayUsd, 'USD', locale)}
+                      </span>
+                      {closeWalletCurrency === 'VES' && (
+                        <span className="ml-1.5 text-[11px] text-[var(--text-secondary)]">
+                          ({formatearMonto(parsedClosePaidTodayUsd, 'USD', locale)})
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {closeWalletCurrency === 'VES' && effectiveCloseInputCurrency === 'USD' && (
+                    <div className="pt-1 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowManualVesAdjust((prev) => {
+                            const next = !prev;
+                            if (next && !closeManualVesToday && autoClosePaidTodayWalletNominal > 0) {
+                              setCloseManualVesToday(String(autoClosePaidTodayWalletNominal));
+                            }
+                            return next;
+                          });
+                        }}
+                        className="text-[11px] font-semibold text-[var(--pink-primary)] hover:underline cursor-pointer"
+                      >
+                        {showManualVesAdjust
+                          ? 'Usar conversión automática ($ × tasa)'
+                          : '¿Los céntimos en Bs del banco difieren? Ajustar Bs exactos'}
+                      </button>
+
+                      {showManualVesAdjust && (
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] text-[var(--text-secondary)]">Bs exactos hoy:</span>
                           <input
                             type="number"
                             step="0.01"
-                            value={closeUsdHelperPaid}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setCloseUsdHelperPaid(val);
-                              const num = Number(val);
-                              if (Number.isFinite(num) && num >= 0) {
-                                setClosePaidTodayAmount(
-                                  String(Math.round(num * parsedCloseRateNum * 100) / 100)
-                                );
-                              }
-                            }}
-                            placeholder="O escribe $ hoy (ej: 70)"
-                            className="w-36 rounded-lg border border-[var(--border-input)] bg-[var(--surface)] px-2 py-1 text-[10px] text-[var(--text-primary)]"
+                            min="0.01"
+                            value={closeManualVesToday}
+                            onChange={(e) => setCloseManualVesToday(e.target.value)}
+                            placeholder={String(autoClosePaidTodayWalletNominal)}
+                            className="w-32 rounded-lg border border-[var(--border-input)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs font-mono-tabular font-bold text-[var(--text-primary)]"
                           />
                         </div>
                       )}
                     </div>
+                  )}
 
-                    <div>
-                      <label className="block font-semibold text-[var(--text-primary)] mb-1">
-                        Plataforma / Comercio
-                      </label>
-                      <input
-                        type="text"
-                        value={closeCasheaPlatform}
-                        onChange={(e) => setCloseCasheaPlatform(e.target.value)}
-                        placeholder="Cashea"
-                        className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--text-primary)]"
-                      />
+                  {closePaymentMode === 'cashea' && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)] text-xs">
+                      <span className="font-bold text-amber-700 dark:text-amber-300">
+                        Financiado en {closeCasheaPlatform || 'Cashea'}:
+                      </span>
+                      <span className="font-mono-tabular font-bold text-amber-700 dark:text-amber-300">
+                        {formatearMonto(parsedCasheaFinancedUsd, 'USD', locale)} ·{' '}
+                        {closeCasheaInstallments}{' '}
+                        {closeCasheaInstallments === 1 ? 'cuota' : 'cuotas'} de{' '}
+                        {formatearMonto(parsedCasheaPerInstallmentUsd, 'USD', locale)}
+                        {closeWalletCurrency === 'VES' && (
+                          <span className="ml-1.5 text-[11px] font-normal text-[var(--text-secondary)]">
+                            (≈ {formatearMonto(parsedCasheaFinancedNominal, 'VES', locale)})
+                          </span>
+                        )}
+                      </span>
                     </div>
+                  )}
+                </div>
+              </div>
+
+              {/* 4. Plan de Cuotas Cashea */}
+              {closePaymentMode === 'cashea' && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                      3. Configuración de cuotas ({closeCasheaPlatform || 'Cashea'})
+                    </span>
+                    <span className="text-[10px] text-[var(--text-secondary)]">
+                      Categoría: Mercado / Alimentación
+                    </span>
                   </div>
 
-                  {/* Selector de cantidad de cuotas y frecuencia */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block font-semibold text-[var(--text-primary)] mb-1">
-                        Cuotas pendientes por pagar
+                      <label className="block font-semibold text-[var(--text-secondary)] mb-1">
+                        Cuotas pendientes
                       </label>
                       <div className="grid grid-cols-4 gap-1.5">
                         {[1, 2, 3, 4].map((n) => (
@@ -4764,134 +3911,166 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
                             key={n}
                             type="button"
                             onClick={() => setCloseCasheaInstallments(n)}
-                            className={`rounded-xl py-2 text-xs font-bold border transition ${
+                            className={`rounded-xl py-2 text-xs font-bold border transition cursor-pointer ${
                               closeCasheaInstallments === n
                                 ? 'bg-amber-500 text-slate-950 border-amber-400'
-                                : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-input)]'
+                                : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-input)] hover:text-[var(--text-primary)]'
                             }`}
                           >
-                            {n} {n === 1 ? 'cuota' : 'cuotas'}
+                            {n}
                           </button>
                         ))}
                       </div>
                     </div>
 
                     <div>
-                      <label className="block font-semibold text-[var(--text-primary)] mb-1">
-                        Vencimiento de la 1ra Cuota
+                      <label className="block font-semibold text-[var(--text-secondary)] mb-1">
+                        Plataforma / Línea de Crédito
                       </label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="date"
-                          value={closeCasheaFirstDueDate}
-                          onChange={(e) => setCloseCasheaFirstDueDate(e.target.value)}
-                          className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--text-primary)]"
-                        />
-                        <select
-                          value={closeCasheaFrequency}
-                          onChange={(e) => {
-                            const freq = e.target.value as InstallmentFrequency;
-                            setCloseCasheaFrequency(freq);
-                            setCloseCasheaFirstDueDate(
-                              addDaysToIsoDate(closeDate, freq === 'biweekly' ? 14 : 30)
-                            );
-                          }}
-                          className="rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-2.5 py-2 text-xs text-[var(--text-primary)]"
-                        >
-                          <option value="biweekly">Cada 14 días</option>
-                          <option value="monthly">Mensual</option>
-                        </select>
-                      </div>
+                      {(() => {
+                        const { lineStats } = buildScopedLineStats({
+                          scope: 'installments',
+                          creditLineLimits: data.creditLineLimits || [],
+                          creditPurchases: data.creditPurchases || [],
+                        });
+                        if (lineStats.length === 0) return null;
+                        return (
+                          <div className="flex flex-wrap gap-1.5 mb-2">
+                            {lineStats.map((st) => {
+                              const selected =
+                                closeCasheaCreditLineId === st.limit.id;
+                              return (
+                                <button
+                                  key={st.limit.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setCloseCasheaCreditLineId(st.limit.id);
+                                    setCloseCasheaPlatform(st.displayName);
+                                  }}
+                                  className={`px-2 py-1 rounded-lg text-[10px] font-semibold border transition ${
+                                    selected
+                                      ? 'bg-amber-500 text-slate-950 border-amber-400'
+                                      : 'bg-[var(--surface)] text-[var(--text-primary)] border-[var(--border-input)] hover:border-amber-400'
+                                  }`}
+                                >
+                                  {st.displayName} ($
+                                  {st.availableUsd.toFixed(0)} libre)
+                                </button>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
+                      <input
+                        type="text"
+                        value={closeCasheaPlatform}
+                        onChange={(e) => {
+                          setCloseCasheaPlatform(e.target.value);
+                          setCloseCasheaCreditLineId('');
+                        }}
+                        placeholder="Cashea · Cotidiana"
+                        className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)]"
+                      />
                     </div>
                   </div>
 
-                  {/* Tarjeta Resumen Automático Cashea */}
-                  <div className="rounded-xl bg-[var(--surface)] border border-amber-500/30 p-3 space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-[var(--text-secondary)]">
-                        Total Factura del Mercado:
-                      </span>
-                      <span className="font-mono-tabular font-bold text-[var(--text-primary)]">
-                        {formatearMonto(parsedCloseTotalUsd, 'USD', locale)}
-                        {closeCurrency === 'VES' && (
-                          <span className="ml-1 text-[10px] text-[var(--text-secondary)]">
-                            ({formatearMonto(parsedCloseNominal, 'VES', locale)})
-                          </span>
-                        )}
-                      </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold text-[var(--text-secondary)] mb-1">
+                        Frecuencia de cuotas
+                      </label>
+                      <select
+                        value={closeCasheaFrequency}
+                        onChange={(e) => {
+                          const freq = e.target.value as InstallmentFrequency;
+                          setCloseCasheaFrequency(freq);
+                          setCloseCasheaFirstDueDate(
+                            addDaysToIsoDate(closeDate, freq === 'biweekly' ? 14 : 30)
+                          );
+                        }}
+                        className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)]"
+                      >
+                        <option value="biweekly">Cada 14 días (Quincenal)</option>
+                        <option value="monthly">Mensual</option>
+                      </select>
                     </div>
 
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-[var(--text-secondary)]">
-                        Se descuenta HOY de tu billetera:
-                      </span>
-                      <span className="font-mono-tabular font-bold text-emerald-400">
-                        {formatearMonto(parsedClosePaidTodayUsd, 'USD', locale)}
-                        {closeCurrency === 'VES' && (
-                          <span className="ml-1 text-[10px] text-[var(--text-secondary)]">
-                            ({formatearMonto(parsedClosePaidTodayNominal, 'VES', locale)})
-                          </span>
-                        )}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between text-xs pt-1 border-t border-[var(--border-hairline)]">
-                      <span className="font-bold text-amber-300">
-                        Queda financiado en {closeCasheaPlatform || 'Cashea'}:
-                      </span>
-                      <span className="font-mono-tabular font-bold text-amber-300">
-                        {formatearMonto(parsedCasheaFinancedUsd, 'USD', locale)} (
-                        {closeCasheaInstallments}{' '}
-                        {closeCasheaInstallments === 1 ? 'cuota' : 'cuotas'} de{' '}
-                        {formatearMonto(parsedCasheaPerInstallmentUsd, 'USD', locale)})
-                        {closeCurrency === 'VES' && (
-                          <span className="block text-right text-[10px] text-[var(--text-secondary)]">
-                            ≈ {formatearMonto(parsedCasheaFinancedNominal, 'VES', locale)}
-                          </span>
-                        )}
-                      </span>
+                    <div>
+                      <label className="block font-semibold text-[var(--text-secondary)] mb-1">
+                        Vencimiento 1ra cuota
+                      </label>
+                      <input
+                        type="date"
+                        value={closeCasheaFirstDueDate}
+                        onChange={(e) => setCloseCasheaFirstDueDate(e.target.value)}
+                        className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-xs font-mono-tabular text-[var(--text-primary)]"
+                      />
                     </div>
                   </div>
                 </div>
               )}
 
-              <div>
-                <label className="block font-semibold text-[var(--text-secondary)] mb-1">
-                  Fecha de Compra / Cierre
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={closeDate}
-                  onChange={(e) => {
-                    const nextDate = e.target.value;
-                    setCloseDate(nextDate);
-                    setCloseCasheaFirstDueDate(
-                      addDaysToIsoDate(
-                        nextDate,
-                        closeCasheaFrequency === 'biweekly' ? 14 : 30
-                      )
-                    );
-                  }}
-                  className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3.5 py-2 text-xs text-[var(--text-primary)]"
-                />
+              {/* 5. Fecha, Comisión Bancaria y Notas */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-[var(--text-secondary)] mb-1">
+                    Fecha de compra / cierre
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={closeDate}
+                    onChange={(e) => {
+                      const nextDate = e.target.value;
+                      setCloseDate(nextDate);
+                      setCloseCasheaFirstDueDate(
+                        addDaysToIsoDate(
+                          nextDate,
+                          closeCasheaFrequency === 'biweekly' ? 14 : 30
+                        )
+                      );
+                    }}
+                    className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-mono-tabular text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-[var(--text-secondary)] mb-1">
+                    Notas (Opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={closeNotes}
+                    onChange={(e) => setCloseNotes(e.target.value)}
+                    placeholder="Ej: Mercado quincenal..."
+                    className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                  />
+                </div>
               </div>
 
-              {/* Comisión bancaria opcional al cerrar mercado */}
               <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-3 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold text-[var(--text-primary)]">
-                    ¿Aplica comisión bancaria sobre el pago de hoy?
+                    Comisión bancaria sobre el pago de hoy
                   </span>
-                  <span className="text-[10px] text-[var(--text-secondary)]">
-                    Categoría: Comisiones Bancarias
-                  </span>
+                  {closeFeeType !== 'none' && (
+                    <span className="text-[11px] font-mono-tabular font-bold text-amber-700 dark:text-amber-300">
+                      + {formatearMonto(calculatedCloseFee, closeCurrency, locale)} (Total hoy:{' '}
+                      {formatearMonto(
+                        parsedClosePaidTodayNominal + calculatedCloseFee,
+                        closeCurrency,
+                        locale
+                      )}
+                      )
+                    </span>
+                  )}
                 </div>
+
                 <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
                     onClick={() => setCloseFeeType('none')}
-                    className={`rounded-lg py-1.5 px-2 text-[11px] font-bold border transition ${
+                    className={`rounded-lg py-1.5 px-2 text-[11px] font-bold border transition cursor-pointer ${
                       closeFeeType === 'none'
                         ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
                         : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-input)]'
@@ -4907,13 +4086,13 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
                         String(selectedCloseWallet?.comisionPagoMovil ?? 0.3)
                       );
                     }}
-                    className={`rounded-lg py-1.5 px-2 text-[11px] font-bold border transition ${
+                    className={`rounded-lg py-1.5 px-2 text-[11px] font-bold border transition cursor-pointer ${
                       closeFeeType === 'pago_movil'
                         ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
                         : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-input)]'
                     }`}
                   >
-                    📲 Pago Móvil ({selectedCloseWallet?.comisionPagoMovil ?? 0.3}%)
+                    Pago Móvil ({selectedCloseWallet?.comisionPagoMovil ?? 0.3}%)
                   </button>
                   <button
                     type="button"
@@ -4930,69 +4109,806 @@ export const MarketListView: React.FC<MarketListViewProps> = ({
                         )
                       );
                     }}
-                    className={`rounded-lg py-1.5 px-2 text-[11px] font-bold border transition ${
+                    className={`rounded-lg py-1.5 px-2 text-[11px] font-bold border transition cursor-pointer ${
                       closeFeeType === 'transferencia'
                         ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
                         : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-input)]'
                     }`}
                   >
-                    🏦 Transferencia
+                    Transferencia
                   </button>
                 </div>
+
                 {closeFeeType !== 'none' && (
-                  <div className="pt-1.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-[var(--text-secondary)]">
-                      Comisión estimada hoy:
-                    </span>
-                    <span className="text-xs font-bold text-amber-400">
-                      + {formatearMonto(calculatedCloseFee, closeCurrency, locale)} (Total hoy:{' '}
-                      {formatearMonto(
-                        parsedClosePaidTodayNominal + calculatedCloseFee,
-                        closeCurrency,
-                        locale
-                      )}
-                      )
-                    </span>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {closeFeeType === 'transferencia' && closeWalletCurrency === 'VES' && (
+                      <div className="inline-flex rounded-lg border border-[var(--border-input)] bg-[var(--surface)] p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setCloseTransferFeeMode('fixed_ves')}
+                          className={`rounded px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                            closeTransferFeeMode === 'fixed_ves'
+                              ? 'bg-[var(--pink-primary)] text-white'
+                              : 'text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          Bs fijos
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCloseTransferFeeMode('percent')}
+                          className={`rounded px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                            closeTransferFeeMode === 'percent'
+                              ? 'bg-[var(--pink-primary)] text-white'
+                              : 'text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          %
+                        </button>
+                      </div>
+                    )}
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-[var(--text-secondary)]">
+                        {closeFeeType === 'transferencia' &&
+                        closeWalletCurrency === 'VES' &&
+                        closeTransferFeeMode === 'fixed_ves'
+                          ? 'Comisión fija (Bs):'
+                          : 'Porcentaje (%):'}
+                      </span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={closeFeeValueStr}
+                        onChange={(e) => setCloseFeeValueStr(e.target.value)}
+                        className="w-24 rounded-lg border border-[var(--border-input)] bg-[var(--surface)] px-2.5 py-1 text-xs font-mono-tabular font-semibold text-[var(--text-primary)]"
+                      />
+                    </div>
                   </div>
                 )}
               </div>
-
-              <div>
-                <label className="block font-semibold text-[var(--text-secondary)] mb-1">
-                  Notas de Cierre (Opcional)
-                </label>
-                <input
-                  type="text"
-                  value={closeNotes}
-                  onChange={(e) => setCloseNotes(e.target.value)}
-                  placeholder="Ej: Mercado mensual en Central Madeirense..."
-                  className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3.5 py-2 text-xs text-[var(--text-primary)]"
-                />
-              </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-hairline)]">
+            {/* Footer */}
+            <div className="px-6 py-4 flex justify-end gap-2 border-t border-[var(--border-hairline)] bg-[var(--surface)] sticky bottom-0">
               <button
                 type="button"
                 onClick={() => setShowCloseModal(null)}
-                className="rounded-xl border border-[var(--border-input)] px-4 py-2.5 text-xs font-semibold text-[var(--text-secondary)]"
+                className="rounded-xl border border-[var(--border-input)] px-4 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
-                className={`rounded-xl px-5 py-2.5 text-xs font-bold text-white shadow-sm transition ${
+                className={`rounded-xl px-5 py-2 text-xs font-bold text-white shadow-xs transition cursor-pointer ${
                   closePaymentMode === 'cashea'
                     ? 'bg-amber-600 hover:bg-amber-500'
                     : 'bg-emerald-600 hover:bg-emerald-500'
                 }`}
               >
                 {closePaymentMode === 'cashea'
-                  ? 'Confirmar Inicial y Crear Cuota(s) Cashea'
-                  : 'Confirmar Egreso y Cerrar Lista'}
+                  ? 'Confirmar Inicial y Crear Cuota(s)'
+                  : 'Confirmar Pago y Cerrar'}
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Modal Herramienta: Registro Mensual Tipo Excel y Comparador de Meses */}
+      {showExcelModal && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 sm:p-5 backdrop-blur-xs overflow-y-auto"
+          onClick={() => setShowExcelModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-5xl max-h-[92vh] overflow-y-auto rounded-2xl bg-[var(--surface)] border border-[var(--border-hairline)] shadow-2xl flex flex-col my-auto"
+          >
+            <div className="px-6 py-4 border-b border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 sticky top-0 bg-[var(--surface)] z-20">
+              <div>
+                <h3 className="font-editorial text-xl font-bold text-[var(--text-primary)] flex items-center gap-2">
+                  <Table2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                  <span>Registro Mensual Tipo Excel</span>
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Columnas automáticas por mes (incluye compras con Cashea) y comparación directa entre dos meses.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {monthlyColumns.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowExcelStopRows((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition cursor-pointer"
+                  >
+                    <Layers className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>{showExcelStopRows ? 'Ocultar paradas' : 'Ver por paradas'}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowQuickMonthForm((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 transition cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Anotar mes histórico</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowExcelModal(false)}
+                  className="rounded-xl p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-6 space-y-5">
+              {showQuickMonthForm && (
+                <form
+                  onSubmit={handleQuickRegisterHistoricalMonth}
+                  className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                        Agregar registro mensual histórico (no descuenta saldo actual)
+                      </h4>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickMonthForm(false)}
+                      className="rounded-lg p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-end">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+                        Mes
+                      </label>
+                      <select
+                        value={quickMonthNum}
+                        onChange={(e) => setQuickMonthNum(e.target.value)}
+                        className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)]"
+                      >
+                        {MONTH_NAMES_ES.map((mName, idx) => {
+                          const val = String(idx + 1).padStart(2, '0');
+                          return (
+                            <option key={val} value={val}>
+                              {val} - {mName}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+                        Año
+                      </label>
+                      <input
+                        type="number"
+                        min="2020"
+                        max="2035"
+                        value={quickMonthYear}
+                        onChange={(e) => setQuickMonthYear(e.target.value)}
+                        className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-xs font-mono-tabular font-semibold text-[var(--text-primary)]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+                        Monto ($ USD)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        required
+                        value={quickMonthAmountUsd}
+                        onChange={(e) => setQuickMonthAmountUsd(e.target.value)}
+                        placeholder="Ej: 170.00"
+                        className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-xs font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+                        Nota (Opcional)
+                      </label>
+                      <input
+                        type="text"
+                        value={quickMonthLabel}
+                        onChange={(e) => setQuickMonthLabel(e.target.value)}
+                        placeholder="Ej: Mercado Mensual"
+                        className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500 transition cursor-pointer"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>Guardar</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {monthlyColumns.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-8 text-center">
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Aún no hay meses registrados. Crea una lista o usa{' '}
+                    <strong>Anotar mes histórico</strong> arriba.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="overflow-x-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]">
+                    <table className="w-full min-w-[620px] border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface)]">
+                          <th className="sticky left-0 z-10 bg-[var(--surface)] px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] border-r border-[var(--border-hairline)] min-w-[180px]">
+                            Concepto
+                          </th>
+                          {monthlyColumns.map((col, idx) => {
+                            const isBase = col.monthKey === effectiveBaseKey;
+                            const isTarget = col.monthKey === effectiveTargetKey;
+                            const colLetter = String.fromCharCode(66 + (idx % 25));
+                            return (
+                              <th
+                                key={col.monthKey}
+                                className={`px-4 py-3 text-right min-w-[160px] border-r border-[var(--border-hairline)] last:border-r-0 ${
+                                  isBase || isTarget ? 'bg-emerald-500/5' : ''
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-1 text-[10px] font-mono-tabular text-[var(--text-secondary)] mb-1">
+                                  <span>Col {colLetter}</span>
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => setCompareBaseKey(col.monthKey)}
+                                      className={`rounded px-1.5 py-0.5 text-[9px] font-bold cursor-pointer ${
+                                        isBase
+                                          ? 'bg-blue-600 text-white'
+                                          : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
+                                      }`}
+                                    >
+                                      A
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setCompareTargetKey(col.monthKey)}
+                                      className={`rounded px-1.5 py-0.5 text-[9px] font-bold cursor-pointer ${
+                                        isTarget
+                                          ? 'bg-[var(--pink-primary)] text-white'
+                                          : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
+                                      }`}
+                                    >
+                                      B
+                                    </button>
+                                  </div>
+                                </div>
+                                <div className="font-editorial text-sm font-bold text-[var(--text-primary)]">
+                                  {col.label}
+                                </div>
+                              </th>
+                            );
+                          })}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border-hairline)]">
+                        <tr className="bg-[var(--surface)]/70">
+                          <td className="sticky left-0 z-10 bg-[var(--surface)] px-4 py-3 font-bold text-[var(--text-primary)] border-r border-[var(--border-hairline)]">
+                            Total del mes ($ USD)
+                          </td>
+                          {monthlyColumns.map((col) => (
+                            <td
+                              key={col.monthKey}
+                              className="px-4 py-3 text-right font-mono-tabular border-r border-[var(--border-hairline)] last:border-r-0"
+                            >
+                              <div className="text-sm font-bold text-emerald-700 dark:text-emerald-400">
+                                {formatearMonto(col.totalConsolidadoUsd, 'USD', locale)}
+                              </div>
+                              {activeRate && activeRate > 0 && (
+                                <div className="text-[10px] text-[var(--text-secondary)]">
+                                  ≈ {formatearMonto(col.totalConsolidadoUsd * activeRate, 'VES', locale)}
+                                </div>
+                              )}
+                            </td>
+                          ))}
+                        </tr>
+
+                        <tr>
+                          <td className="sticky left-0 z-10 bg-[var(--surface)] px-4 py-2.5 font-semibold text-[var(--text-primary)] border-r border-[var(--border-hairline)]">
+                            Variación vs. mes anterior
+                          </td>
+                          {monthlyColumns.map((col, idx) => {
+                            if (idx === 0 || col.diffVsPrevUsd === null) {
+                              return (
+                                <td
+                                  key={col.monthKey}
+                                  className="px-4 py-2.5 text-right font-mono-tabular text-[11px] text-[var(--text-secondary)] border-r border-[var(--border-hairline)] last:border-r-0"
+                                >
+                                  Base
+                                </td>
+                              );
+                            }
+                            const diff = col.diffVsPrevUsd;
+                            const pct = col.diffVsPrevPercent;
+                            const isMore = diff > 0.009;
+                            const isLess = diff < -0.009;
+                            return (
+                              <td
+                                key={col.monthKey}
+                                className="px-4 py-2.5 text-right font-mono-tabular border-r border-[var(--border-hairline)] last:border-r-0"
+                              >
+                                <span
+                                  className={`font-bold ${
+                                    isMore
+                                      ? 'text-rose-700 dark:text-rose-400'
+                                      : isLess
+                                        ? 'text-emerald-700 dark:text-emerald-400'
+                                        : 'text-[var(--text-secondary)]'
+                                  }`}
+                                >
+                                  {isMore ? '+' : ''}
+                                  {formatearMonto(diff, 'USD', locale)}
+                                  {pct !== null && (
+                                    <span className="ml-1 text-[10px]">
+                                      ({pct > 0 ? '+' : ''}
+                                      {pct.toFixed(1)}%)
+                                    </span>
+                                  )}
+                                </span>
+                              </td>
+                            );
+                          })}
+                        </tr>
+
+                        <tr>
+                          <td className="sticky left-0 z-10 bg-[var(--surface)] px-4 py-2.5 font-semibold text-[var(--text-secondary)] border-r border-[var(--border-hairline)]">
+                            Desglose (Cerrado / Cashea)
+                          </td>
+                          {monthlyColumns.map((col) => (
+                            <td
+                              key={col.monthKey}
+                              className="px-4 py-2.5 text-right font-mono-tabular text-[11px] border-r border-[var(--border-hairline)] last:border-r-0 space-y-0.5"
+                            >
+                              <div className="text-[var(--text-primary)]">
+                                Cerrado: {formatearMonto(col.totalCerradoUsd, 'USD', locale)}
+                              </div>
+                              {col.financedCasheaUsd > 0 && (
+                                <div className="text-[10px] font-semibold text-amber-700 dark:text-amber-400">
+                                  Cashea: {formatearMonto(col.financedCasheaUsd, 'USD', locale)}
+                                </div>
+                              )}
+                              {col.totalAbiertoProyectadoUsd > 0 && (
+                                <div className="text-[10px] text-blue-700 dark:text-blue-400">
+                                  Abiertas: {formatearMonto(col.totalAbiertoProyectadoUsd, 'USD', locale)}
+                                </div>
+                              )}
+                            </td>
+                          ))}
+                        </tr>
+
+                        <tr>
+                          <td className="sticky left-0 z-10 bg-[var(--surface)] px-4 py-2.5 font-semibold text-[var(--text-secondary)] border-r border-[var(--border-hairline)]">
+                            Listas del mes
+                          </td>
+                          {monthlyColumns.map((col) => (
+                            <td
+                              key={col.monthKey}
+                              className="px-3 py-2.5 text-right border-r border-[var(--border-hairline)] last:border-r-0 align-top"
+                            >
+                              <div className="flex flex-col items-end gap-1">
+                                {col.lists.map((l) => {
+                                  const amountUsd =
+                                    l.estado === 'cerrada'
+                                      ? l.totalPagadoRealUsd || 0
+                                      : l.presupuestoEstimadoUsd || 0;
+                                  return (
+                                    <button
+                                      key={l.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedListId(l.id);
+                                        setShowExcelModal(false);
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-medium border border-[var(--border-hairline)] bg-[var(--surface)] text-[var(--text-primary)] hover:border-[var(--pink-primary)] max-w-[140px] truncate cursor-pointer"
+                                    >
+                                      <span className="truncate">{l.nombre}</span>
+                                      <span className="font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
+                                        ${amountUsd.toFixed(0)}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                          ))}
+                        </tr>
+
+                        {showExcelStopRows &&
+                          MARKET_STOPS.map((st) => (
+                            <tr key={st.id} className="bg-[var(--surface-subtle)]/50">
+                              <td className="sticky left-0 z-10 bg-[var(--surface)] px-4 py-2 text-[11px] font-medium text-[var(--text-secondary)] border-r border-[var(--border-hairline)]">
+                                {st.shortLabel}
+                              </td>
+                              {monthlyColumns.map((col) => {
+                                const val = col.stopBreakdownUsd[st.id] || 0;
+                                return (
+                                  <td
+                                    key={col.monthKey}
+                                    className="px-4 py-2 text-right font-mono-tabular text-[11px] text-[var(--text-secondary)] border-r border-[var(--border-hairline)] last:border-r-0"
+                                  >
+                                    {val > 0 ? formatearMonto(val, 'USD', locale) : '—'}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Comparador de 2 Meses */}
+                  {activeMonthComparison && (
+                    <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-4 space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <span className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                          <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
+                          <span>Comparador directo entre meses</span>
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            value={effectiveBaseKey}
+                            onChange={(e) => setCompareBaseKey(e.target.value)}
+                            className="rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)]"
+                          >
+                            {monthlyColumns.map((col) => (
+                              <option key={col.monthKey} value={col.monthKey}>
+                                A: {col.label} ({formatearMonto(col.totalConsolidadoUsd, 'USD', locale)})
+                              </option>
+                            ))}
+                          </select>
+                          <span className="text-xs text-[var(--text-secondary)]">vs.</span>
+                          <select
+                            value={effectiveTargetKey}
+                            onChange={(e) => setCompareTargetKey(e.target.value)}
+                            className="rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)]"
+                          >
+                            {monthlyColumns.map((col) => (
+                              <option key={col.monthKey} value={col.monthKey}>
+                                B: {col.label} ({formatearMonto(col.totalConsolidadoUsd, 'USD', locale)})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--surface)]">
+                        <div className="p-3">
+                          <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 block">
+                            Mes A: {activeMonthComparison.baseMonth.label}
+                          </span>
+                          <p className="font-mono-tabular text-lg font-bold text-[var(--text-primary)]">
+                            {formatearMonto(activeMonthComparison.baseMonth.totalConsolidadoUsd, 'USD', locale)}
+                          </p>
+                        </div>
+                        <div className="p-3">
+                          <span className="text-[11px] font-semibold text-[var(--pink-primary)] block">
+                            Mes B: {activeMonthComparison.targetMonth.label}
+                          </span>
+                          <p className="font-mono-tabular text-lg font-bold text-[var(--text-primary)]">
+                            {formatearMonto(activeMonthComparison.targetMonth.totalConsolidadoUsd, 'USD', locale)}
+                          </p>
+                        </div>
+                        <div className="p-3">
+                          <span className="text-[11px] font-semibold text-[var(--text-secondary)] block">
+                            Diferencia (B - A)
+                          </span>
+                          <p
+                            className={`font-mono-tabular text-lg font-bold ${
+                              activeMonthComparison.trend === 'increase'
+                                ? 'text-rose-700 dark:text-rose-400'
+                                : activeMonthComparison.trend === 'decrease'
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {activeMonthComparison.differenceUsd > 0 ? '+' : ''}
+                            {formatearMonto(activeMonthComparison.differenceUsd, 'USD', locale)}
+                            {activeMonthComparison.percentageChange !== null && (
+                              <span className="ml-1.5 text-xs">
+                                ({activeMonthComparison.percentageChange > 0 ? '+' : ''}
+                                {activeMonthComparison.percentageChange.toFixed(1)}%)
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        {activeMonthComparison.summaryText}
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Herramienta: Comparador Lista vs. Lista */}
+      {showListCompareModal && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 sm:p-5 backdrop-blur-xs overflow-y-auto"
+          onClick={() => setShowListCompareModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-2xl bg-[var(--surface)] border border-[var(--border-hairline)] shadow-2xl flex flex-col my-auto"
+          >
+            <div className="px-6 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3 sticky top-0 bg-[var(--surface)] z-20">
+              <div>
+                <h3 className="font-editorial text-xl font-bold text-[var(--text-primary)] flex items-center gap-2">
+                  <BarChart3 className="w-5 h-5 text-[var(--pink-primary)]" />
+                  <span>Comparador de Listas entre Meses</span>
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Analiza la variación en monto total, artículos en común, productos nuevos y desglose por paradas.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowListCompareModal(false)}
+                className="rounded-xl p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              {!activeListComparison ? (
+                <div className="p-6 text-center text-xs text-[var(--text-secondary)]">
+                  Crea al menos una lista para comparar.
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="rounded-xl bg-[var(--surface-subtle)] p-3 border border-[var(--border-hairline)] space-y-1.5">
+                      <label className="flex items-center justify-between text-[11px] font-bold text-blue-700 dark:text-blue-400">
+                        <span>LISTA BASE (A)</span>
+                        <span className="font-mono-tabular text-[10px] text-[var(--text-secondary)]">
+                          {activeListComparison.baseMonthLabel}
+                        </span>
+                      </label>
+                      <select
+                        value={effectiveListBaseId}
+                        onChange={(e) => setCompareListBaseId(e.target.value)}
+                        className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)]"
+                      >
+                        {sortedListsChronological.map((l) => {
+                          const amt =
+                            l.estado === 'cerrada'
+                              ? l.totalPagadoRealUsd || 0
+                              : l.presupuestoEstimadoUsd || 0;
+                          return (
+                            <option key={l.id} value={l.id}>
+                              {l.nombre} · {formatDateShort(l.fecha)} ({formatearMonto(amt, 'USD', locale)})
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+
+                    <div className="rounded-xl bg-[var(--surface-subtle)] p-3 border border-[var(--border-hairline)] space-y-1.5">
+                      <label className="flex items-center justify-between text-[11px] font-bold text-[var(--pink-primary)]">
+                        <span>LISTA A COMPARAR (B)</span>
+                        <span className="font-mono-tabular text-[10px] text-[var(--text-secondary)]">
+                          {activeListComparison.targetMonthLabel}
+                        </span>
+                      </label>
+                      <select
+                        value={effectiveListTargetId}
+                        onChange={(e) => setCompareListTargetId(e.target.value)}
+                        className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)]"
+                      >
+                        {sortedListsChronological.map((l) => {
+                          const amt =
+                            l.estado === 'cerrada'
+                              ? l.totalPagadoRealUsd || 0
+                              : l.presupuestoEstimadoUsd || 0;
+                          return (
+                            <option key={l.id} value={l.id}>
+                              {l.nombre} · {formatDateShort(l.fecha)} ({formatearMonto(amt, 'USD', locale)})
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]">
+                    <div className="p-3.5">
+                      <span className="text-[11px] font-bold text-blue-700 dark:text-blue-400 block truncate">
+                        A: {activeListComparison.baseList.nombre}
+                      </span>
+                      <p className="mt-1 font-mono-tabular text-lg font-bold text-[var(--text-primary)]">
+                        {formatearMonto(activeListComparison.baseTotalUsd, 'USD', locale)}
+                      </p>
+                      <span className="text-[11px] text-[var(--text-secondary)]">
+                        {activeListComparison.baseItemsCount} ítems
+                      </span>
+                    </div>
+
+                    <div className="p-3.5">
+                      <span className="text-[11px] font-bold text-[var(--pink-primary)] block truncate">
+                        B: {activeListComparison.targetList.nombre}
+                      </span>
+                      <p className="mt-1 font-mono-tabular text-lg font-bold text-[var(--text-primary)]">
+                        {formatearMonto(activeListComparison.targetTotalUsd, 'USD', locale)}
+                      </p>
+                      <span className="text-[11px] text-[var(--text-secondary)]">
+                        {activeListComparison.targetItemsCount} ítems
+                      </span>
+                    </div>
+
+                    <div className="p-3.5">
+                      <span className="text-[11px] font-bold text-[var(--text-secondary)] block">
+                        Variación (B - A)
+                      </span>
+                      <p
+                        className={`mt-1 font-mono-tabular text-lg font-bold ${
+                          activeListComparison.trend === 'increase'
+                            ? 'text-rose-700 dark:text-rose-400'
+                            : activeListComparison.trend === 'decrease'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {activeListComparison.differenceUsd > 0 ? '+' : ''}
+                        {formatearMonto(activeListComparison.differenceUsd, 'USD', locale)}
+                        {activeListComparison.percentageChange !== null && (
+                          <span className="ml-1.5 text-xs">
+                            ({activeListComparison.percentageChange > 0 ? '+' : ''}
+                            {activeListComparison.percentageChange.toFixed(1)}%)
+                          </span>
+                        )}
+                      </p>
+                      <span className="text-[11px] text-[var(--text-secondary)] font-mono-tabular">
+                        En común: {activeListComparison.commonItems.length}
+                      </span>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-[var(--text-primary)] bg-[var(--surface-subtle)] rounded-xl px-3.5 py-2.5 border border-[var(--border-hairline)]">
+                    {activeListComparison.summaryText}
+                  </p>
+
+                  <div className="rounded-xl border border-[var(--border-hairline)] overflow-hidden">
+                    <div className="flex flex-wrap items-center gap-1.5 px-3.5 py-2.5 bg-[var(--surface-subtle)] border-b border-[var(--border-hairline)]">
+                      <button
+                        type="button"
+                        onClick={() => setListCompareItemTab('common')}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                          listCompareItemTab === 'common'
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        En ambas ({activeListComparison.commonItems.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setListCompareItemTab('only_target')}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                          listCompareItemTab === 'only_target'
+                            ? 'bg-[var(--pink-primary)] text-white'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        Nuevos en B ({activeListComparison.onlyInTargetItems.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setListCompareItemTab('only_base')}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                          listCompareItemTab === 'only_base'
+                            ? 'bg-blue-600 text-white'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        Solo en A ({activeListComparison.onlyInBaseItems.length})
+                      </button>
+                    </div>
+
+                    <div className="max-h-60 overflow-y-auto divide-y divide-[var(--border-hairline)]">
+                      {listCompareItemTab === 'common' &&
+                        (activeListComparison.commonItems.length === 0 ? (
+                          <div className="p-4 text-center text-xs text-[var(--text-secondary)]">
+                            No hay productos en común entre ambas listas.
+                          </div>
+                        ) : (
+                          activeListComparison.commonItems.map((it) => (
+                            <div
+                              key={it.normalizedKey}
+                              className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <span className="font-semibold text-[var(--text-primary)]">
+                                {it.nombre}
+                              </span>
+                              <div className="flex items-center gap-3 font-mono-tabular text-[11px]">
+                                <span className="text-[var(--text-secondary)]">
+                                  {it.baseQuantity} → {it.targetQuantity}
+                                </span>
+                                {it.hasPriceData && (
+                                  <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                                    {formatearMonto(it.baseSubtotalUsd, 'USD', locale)} →{' '}
+                                    {formatearMonto(it.targetSubtotalUsd, 'USD', locale)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          ))
+                        ))}
+
+                      {listCompareItemTab === 'only_target' &&
+                        (activeListComparison.onlyInTargetItems.length === 0 ? (
+                          <div className="p-4 text-center text-xs text-[var(--text-secondary)]">
+                            No hay productos exclusivos en Lista B.
+                          </div>
+                        ) : (
+                          activeListComparison.onlyInTargetItems.map((it) => (
+                            <div
+                              key={it.normalizedKey}
+                              className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <span className="font-semibold text-[var(--text-primary)]">
+                                + {it.nombre}
+                              </span>
+                              <span className="font-mono-tabular text-[11px] text-[var(--pink-primary)] font-semibold">
+                                Cant: {it.targetQuantity}
+                              </span>
+                            </div>
+                          ))
+                        ))}
+
+                      {listCompareItemTab === 'only_base' &&
+                        (activeListComparison.onlyInBaseItems.length === 0 ? (
+                          <div className="p-4 text-center text-xs text-[var(--text-secondary)]">
+                            Todos los productos de Lista A estuvieron en Lista B.
+                          </div>
+                        ) : (
+                          activeListComparison.onlyInBaseItems.map((it) => (
+                            <div
+                              key={it.normalizedKey}
+                              className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <span className="font-semibold text-[var(--text-primary)]">
+                                - {it.nombre}
+                              </span>
+                              <span className="font-mono-tabular text-[11px] text-blue-700 dark:text-blue-400 font-semibold">
+                                Cant: {it.baseQuantity}
+                              </span>
+                            </div>
+                          ))
+                        ))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
         </div>
       )}
 

@@ -31,6 +31,7 @@ import {
   AppDataSchema,
   Category,
   CurrencyCode,
+  P2PContact,
   P2PDirection,
   P2POperation,
   P2POperationStatus,
@@ -45,6 +46,7 @@ import {
 } from './calculations';
 
 export interface CreateP2POperationInput {
+  contactId?: string;
   contactName: string;
   operationType: P2POperationType; // 'currency_exchange' | 'loan'
   direction?: P2PDirection; // 'receivable' (Me deben) | 'payable' (Yo debo entregar en otra fecha)
@@ -86,7 +88,13 @@ export interface SettleP2POperationInput {
 }
 
 export interface ContactP2PGroup {
+  groupKey: string;
+  contactId?: string;
   contactName: string;
+  contactAlias?: string;
+  contactNotes?: string;
+  isManagedContact: boolean;
+  rawNames: string[];
   operations: P2POperation[];
   inTransitCount: number;
   receivableInTransitCount: number;
@@ -106,6 +114,19 @@ export interface ContactP2PGroup {
   };
   hasOverdue: boolean;
   lastDate: string;
+}
+
+/**
+ * Normaliza un nombre o alias de contacto para evitar duplicados por mayúsculas,
+ * espacios repetidos o acentos (ej: "Angely " vs "angely" vs "Ángely").
+ */
+export function normalizarNombreContactoP2P(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\s+/g, ' ')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
 }
 
 export interface P2PSummaryData {
@@ -375,6 +396,7 @@ export function crearOperacionP2P(
 
   const operation: P2POperation = {
     id: opId,
+    contactId: input.contactId?.trim() || undefined,
     contactName: cleanContact,
     operationType: input.operationType,
     direction,
@@ -805,11 +827,247 @@ export function actualizarOperacionP2P(
 }
 
 
+export interface P2PContactInput {
+  name: string;
+  alias?: string;
+  notes?: string;
+}
+
+/**
+ * Crea un contacto P2P administrado y, opcionalmente, vincula automáticamente
+ * las operaciones existentes que coincidan por nombre o alias normalizado.
+ */
+export function crearContactoP2P(
+  prevData: AppDataSchema,
+  input: P2PContactInput,
+  autoLinkMatchingNames = true
+): {
+  nextData: AppDataSchema;
+  contact: P2PContact;
+  linkedCount: number;
+} {
+  const nowIso = new Date().toISOString();
+  const cleanName = input.name.trim().replace(/\s+/g, ' ').slice(0, 80);
+  const cleanAlias =
+    input.alias?.trim().replace(/\s+/g, ' ').slice(0, 60) || undefined;
+  const cleanNotes = input.notes?.trim().slice(0, 160) || undefined;
+
+  const newContact: P2PContact = {
+    id: `p2pc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: cleanName,
+    alias: cleanAlias,
+    notes: cleanNotes,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  const matchKeys = new Set<string>([normalizarNombreContactoP2P(cleanName)]);
+  if (cleanAlias) {
+    matchKeys.add(normalizarNombreContactoP2P(cleanAlias));
+  }
+
+  let linkedCount = 0;
+  const nextOperations = (prevData.p2pOperations || []).map((op) => {
+    if (!autoLinkMatchingNames) return op;
+    if (op.contactId) return op;
+    const opNorm = normalizarNombreContactoP2P(op.contactName || '');
+    if (matchKeys.has(opNorm)) {
+      linkedCount += 1;
+      return {
+        ...op,
+        contactId: newContact.id,
+        contactName: newContact.name,
+      };
+    }
+    return op;
+  });
+
+  const existingContacts = prevData.p2pContacts || [];
+
+  return {
+    nextData: {
+      ...prevData,
+      p2pContacts: [...existingContacts, newContact].sort((a, b) =>
+        a.name.localeCompare(b.name, 'es')
+      ),
+      p2pOperations: nextOperations,
+    },
+    contact: newContact,
+    linkedCount,
+  };
+}
+
+/**
+ * Actualiza un contacto P2P existente y propaga su nombre oficial a todas
+ * las operaciones vinculadas para mantener la agrupación 100% consistente.
+ */
+export function actualizarContactoP2P(
+  prevData: AppDataSchema,
+  contactId: string,
+  input: P2PContactInput
+): {
+  nextData: AppDataSchema;
+  updatedOpsCount: number;
+} {
+  const existingContacts = prevData.p2pContacts || [];
+  const target = existingContacts.find((c) => c.id === contactId);
+  if (!target) {
+    return { nextData: prevData, updatedOpsCount: 0 };
+  }
+
+  const nowIso = new Date().toISOString();
+  const cleanName = input.name.trim().replace(/\s+/g, ' ').slice(0, 80);
+  const cleanAlias =
+    input.alias?.trim().replace(/\s+/g, ' ').slice(0, 60) || undefined;
+  const cleanNotes = input.notes?.trim().slice(0, 160) || undefined;
+
+  const updatedContact: P2PContact = {
+    ...target,
+    name: cleanName,
+    alias: cleanAlias,
+    notes: cleanNotes,
+    updatedAt: nowIso,
+  };
+
+  const matchKeys = new Set<string>([
+    normalizarNombreContactoP2P(target.name),
+    normalizarNombreContactoP2P(cleanName),
+  ]);
+  if (target.alias) matchKeys.add(normalizarNombreContactoP2P(target.alias));
+  if (cleanAlias) matchKeys.add(normalizarNombreContactoP2P(cleanAlias));
+
+  let updatedOpsCount = 0;
+  const nextOperations = (prevData.p2pOperations || []).map((op) => {
+    const isLinked = op.contactId === contactId;
+    const isUnlinkedMatch =
+      !op.contactId &&
+      matchKeys.has(normalizarNombreContactoP2P(op.contactName || ''));
+    if (isLinked || isUnlinkedMatch) {
+      if (op.contactId !== contactId || op.contactName !== cleanName) {
+        updatedOpsCount += 1;
+      }
+      return {
+        ...op,
+        contactId,
+        contactName: cleanName,
+      };
+    }
+    return op;
+  });
+
+  return {
+    nextData: {
+      ...prevData,
+      p2pContacts: existingContacts
+        .map((c) => (c.id === contactId ? updatedContact : c))
+        .sort((a, b) => a.name.localeCompare(b.name, 'es')),
+      p2pOperations: nextOperations,
+    },
+    updatedOpsCount,
+  };
+}
+
+/**
+ * Unifica operaciones de nombres sueltos (ej. "Angely") o de otro contacto duplicado
+ * dentro de un único contacto oficial (ej. "Angely Sequera").
+ */
+export function unificarOperacionesEnContactoP2P(
+  prevData: AppDataSchema,
+  source: {
+    rawNames?: string[];
+    sourceContactIds?: string[];
+  },
+  targetContactId: string
+): {
+  nextData: AppDataSchema;
+  mergedOpsCount: number;
+} {
+  const contacts = prevData.p2pContacts || [];
+  const targetContact = contacts.find((c) => c.id === targetContactId);
+  if (!targetContact) {
+    return { nextData: prevData, mergedOpsCount: 0 };
+  }
+
+  const normalizedNamesSet = new Set(
+    (source.rawNames || [])
+      .map((n) => normalizarNombreContactoP2P(n))
+      .filter(Boolean)
+  );
+  const sourceIdsSet = new Set(
+    (source.sourceContactIds || []).filter(
+      (id) => id && id !== targetContactId
+    )
+  );
+
+  for (const c of contacts) {
+    if (sourceIdsSet.has(c.id)) {
+      normalizedNamesSet.add(normalizarNombreContactoP2P(c.name));
+      if (c.alias) normalizedNamesSet.add(normalizarNombreContactoP2P(c.alias));
+    }
+  }
+
+  let mergedOpsCount = 0;
+  const nextOperations = (prevData.p2pOperations || []).map((op) => {
+    const matchesById = Boolean(op.contactId && sourceIdsSet.has(op.contactId));
+    const matchesByName =
+      !op.contactId &&
+      normalizedNamesSet.has(normalizarNombreContactoP2P(op.contactName || ''));
+    if (matchesById || matchesByName) {
+      mergedOpsCount += 1;
+      return {
+        ...op,
+        contactId: targetContact.id,
+        contactName: targetContact.name,
+      };
+    }
+    return op;
+  });
+
+  const nextContacts =
+    sourceIdsSet.size > 0
+      ? contacts.filter((c) => !sourceIdsSet.has(c.id))
+      : contacts;
+
+  return {
+    nextData: {
+      ...prevData,
+      p2pContacts: nextContacts,
+      p2pOperations: nextOperations,
+    },
+    mergedOpsCount,
+  };
+}
+
+/**
+ * Elimina un contacto del directorio administrado sin borrar sus operaciones históricas.
+ * Las operaciones conservan su `contactName` intacto y solo se desvincula su `contactId`.
+ */
+export function eliminarContactoP2P(
+  prevData: AppDataSchema,
+  contactId: string
+): AppDataSchema {
+  const nextContacts = (prevData.p2pContacts || []).filter(
+    (c) => c.id !== contactId
+  );
+  const nextOperations = (prevData.p2pOperations || []).map((op) =>
+    op.contactId === contactId ? { ...op, contactId: undefined } : op
+  );
+
+  return {
+    ...prevData,
+    p2pContacts: nextContacts,
+    p2pOperations: nextOperations,
+  };
+}
+
 /**
  * Calcula el resumen analítico y la agrupación por contacto para la vista de Deudores / Exchange.
+ * Agrupa prioritariamente por `contactId` (contacto administrado), luego por coincidencia
+ * normalizada de nombre/alias, y como respaldo de forma insensible a mayúsculas/acentos.
  */
 export function calcularResumenP2P(
-  operations: P2POperation[] = []
+  operations: P2POperation[] = [],
+  contacts: P2PContact[] = []
 ): P2PSummaryData {
   const todayStr = obtenerFechaLocalIso();
 
@@ -834,13 +1092,45 @@ export function calcularResumenP2P(
     USDT: 0,
   };
 
+  const contactById = new Map<string, P2PContact>();
+  const contactByNormKey = new Map<string, P2PContact>();
+  for (const c of contacts) {
+    contactById.set(c.id, c);
+    const normName = normalizarNombreContactoP2P(c.name);
+    if (normName && !contactByNormKey.has(normName)) {
+      contactByNormKey.set(normName, c);
+    }
+    if (c.alias) {
+      const normAlias = normalizarNombreContactoP2P(c.alias);
+      if (normAlias && !contactByNormKey.has(normAlias)) {
+        contactByNormKey.set(normAlias, c);
+      }
+    }
+  }
+
   const groupMap = new Map<string, ContactP2PGroup>();
 
   for (const op of operations) {
-    const contactKey = op.contactName.trim();
-    if (!groupMap.has(contactKey)) {
-      groupMap.set(contactKey, {
-        contactName: contactKey,
+    const rawTrimmed = (op.contactName || '').trim() || 'Sin contacto';
+    const rawNorm = normalizarNombreContactoP2P(rawTrimmed);
+
+    const resolvedContact =
+      (op.contactId ? contactById.get(op.contactId) : undefined) ||
+      contactByNormKey.get(rawNorm);
+
+    const groupKey = resolvedContact
+      ? `contact::${resolvedContact.id}`
+      : `name::${rawNorm || rawTrimmed.toLowerCase()}`;
+
+    if (!groupMap.has(groupKey)) {
+      groupMap.set(groupKey, {
+        groupKey,
+        contactId: resolvedContact?.id,
+        contactName: resolvedContact ? resolvedContact.name : rawTrimmed,
+        contactAlias: resolvedContact?.alias,
+        contactNotes: resolvedContact?.notes,
+        isManagedContact: Boolean(resolvedContact),
+        rawNames: [rawTrimmed],
         operations: [],
         inTransitCount: 0,
         receivableInTransitCount: 0,
@@ -855,7 +1145,10 @@ export function calcularResumenP2P(
       });
     }
 
-    const group = groupMap.get(contactKey)!;
+    const group = groupMap.get(groupKey)!;
+    if (!group.rawNames.includes(rawTrimmed)) {
+      group.rawNames.push(rawTrimmed);
+    }
     group.operations.push(op);
 
     if (op.operationDate > group.lastDate) {

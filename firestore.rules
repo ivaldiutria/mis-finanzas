@@ -1,0 +1,182 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ========================================================================
+    // Phase 3: Global Security Primitives
+    // ========================================================================
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // ========================================================================
+    // Pillar 2: Validation Blueprints
+    // ========================================================================
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'schemaVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'schemaVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        data.uid == request.auth.uid &&
+        data.uid.size() >= 1 &&
+        data.uid.size() <= 128 &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 254 &&
+        (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 120)) &&
+        (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 512)) &&
+        data.schemaVersion is int &&
+        data.schemaVersion >= 1 &&
+        data.schemaVersion <= 50 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVaultSlice(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'sliceKey',
+          'payload',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'sliceKey',
+          'payload',
+          'itemCount',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId.size() >= 1 &&
+        data.ownerId.size() <= 128 &&
+        data.sliceKey is string &&
+        data.sliceKey.size() >= 1 &&
+        data.sliceKey.size() <= 64 &&
+        data.sliceKey.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.payload is map &&
+        (!('itemCount' in data) || (data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 50000)) &&
+        data.updatedAt is timestamp;
+    }
+
+    // ========================================================================
+    // Collection: /users/{userId} (PII strictly isolated to owner)
+    // ========================================================================
+    match /users/{userId} {
+      allow get: if isOwner(userId) &&
+        isValidId(userId) &&
+        (resource == null || existing().uid == request.auth.uid);
+
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'email',
+          'displayName',
+          'photoURL',
+          'schemaVersion',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) &&
+        isValidId(userId) &&
+        existing().uid == request.auth.uid;
+
+      // ======================================================================
+      // Subcollection: /users/{userId}/vault/{sliceId} (Master Gate Enforced)
+      // ======================================================================
+      match /vault/{sliceId} {
+        allow get: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(sliceId) &&
+          (resource == null || existing().ownerId == request.auth.uid) &&
+          get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+
+        allow list: if isOwner(userId) &&
+          isValidId(userId) &&
+          existing().ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(sliceId) &&
+          isValidVaultSlice(incoming()) &&
+          incoming().sliceKey == sliceId &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(sliceId) &&
+          isValidVaultSlice(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().sliceKey == existing().sliceKey &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'payload',
+            'itemCount',
+            'updatedAt'
+          ]) &&
+          get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+
+        allow delete: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(sliceId) &&
+          existing().ownerId == request.auth.uid &&
+          get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+      }
+    }
+  }
+}

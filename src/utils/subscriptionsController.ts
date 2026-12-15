@@ -4,6 +4,7 @@ import {
   ExchangeRateSource,
   Subscription,
   SubscriptionFrequency,
+  SubscriptionPartialPayment,
   SubscriptionPaymentRecord,
   SubscriptionStatus,
   Transaction,
@@ -57,11 +58,24 @@ export interface PaySubscriptionInput {
   amountNominal: number; // Monto pagado en esa moneda
   exchangeRate: number | null; // Tasa Bs/USD si se paga en VES
   exchangeRateSource: ExchangeRateSource;
+  isPartialPayment?: boolean; // Si true, registra un abono al ciclo actual sin avanzar el próximo corte (salvo que cubra 100%)
+  alreadyPaidExternally?: boolean; // Si true, actualiza la suscripción sin descontar de billeteras ni crear transacción
   notes?: string;
   paymentMethod?: string;
   isInterbankTransfer?: boolean;
   interbankFeeType?: 'pago_movil' | 'transferencia';
   interbankFeeAmount?: number;
+}
+
+export interface UpdateSubscriptionPartialInput {
+  date: string; // YYYY-MM-DD
+  walletId: string;
+  currency: CurrencyCode;
+  amountNominal: number;
+  exchangeRate: number | null;
+  exchangeRateSource: ExchangeRateSource;
+  alreadyPaidExternally?: boolean;
+  notes?: string;
 }
 
 export type SubscriptionAlertState =
@@ -71,10 +85,29 @@ export type SubscriptionAlertState =
   | 'upcoming'
   | 'paused';
 
+export interface SubscriptionCycleBalanceState {
+  totalInSubCurrency: number;
+  paidInSubCurrency: number;
+  remainingInSubCurrency: number;
+  totalUsd: number;
+  paidUsd: number;
+  remainingUsd: number;
+  progressPct: number;
+  partialPayments: SubscriptionPartialPayment[];
+  hasPartialPayments: boolean;
+}
+
 export interface EnrichedSubscriptionItem {
   subscription: Subscription;
   effectiveAmountUsd: number;
   effectiveAmountVes: number | null;
+  paidInSubCurrency: number;
+  remainingInSubCurrency: number;
+  remainingUsd: number;
+  remainingVes: number | null;
+  progressPct: number;
+  hasPartialPayments: boolean;
+  partialPayments: SubscriptionPartialPayment[];
   daysUntilBilling: number;
   alertState: SubscriptionAlertState;
   isWithinAlertWindow: boolean;
@@ -147,6 +180,86 @@ export function calcularMontoSuscripcionUsd(
     return calcularEquivalenteUsd(sub.amount, 'VES', activeRate);
   }
   return Number.isFinite(sub.amountUsd) && sub.amountUsd > 0 ? sub.amountUsd : 0;
+}
+
+/**
+ * Devuelve el estado de abonos parciales y saldo restante del ciclo actual
+ * de una suscripción (similar a cuotas de Cashea / Créditos de Apps).
+ */
+export function obtenerEstadoAbonosSuscripcion(
+  sub: Subscription,
+  officialRate?: number | null,
+  fallbackRate?: number | null
+): SubscriptionCycleBalanceState {
+  const totalInSubCurrency = Math.max(0, Number((sub.amount || 0).toFixed(2)));
+  const totalUsd = calcularMontoSuscripcionUsd(sub, officialRate, fallbackRate);
+  const partialPayments = sub.cyclePartialPayments ?? [];
+
+  const rawPaidInSubCurrency =
+    partialPayments.length > 0
+      ? partialPayments.reduce(
+          (acc, p) => acc + (Number(p.amountInSubCurrency) || 0),
+          0
+        )
+      : typeof sub.cyclePaidAmount === 'number' && sub.cyclePaidAmount > 0
+        ? sub.cyclePaidAmount
+        : 0;
+
+  const paidInSubCurrency = Number(
+    Math.min(totalInSubCurrency, Math.max(0, rawPaidInSubCurrency)).toFixed(2)
+  );
+  const remainingInSubCurrency = Number(
+    Math.max(0, totalInSubCurrency - paidInSubCurrency).toFixed(2)
+  );
+
+  const rawPaidUsd =
+    partialPayments.length > 0
+      ? partialPayments.reduce((acc, p) => acc + (Number(p.amountUsd) || 0), 0)
+      : typeof sub.cyclePaidAmountUsd === 'number' && sub.cyclePaidAmountUsd > 0
+        ? sub.cyclePaidAmountUsd
+        : 0;
+
+  let paidUsd: number;
+  let remainingUsd: number;
+
+  if (sub.currency === 'USD' || sub.currency === 'USDT') {
+    paidUsd = paidInSubCurrency;
+    remainingUsd = remainingInSubCurrency;
+  } else {
+    const activeRate =
+      officialRate && officialRate > 0
+        ? officialRate
+        : sub.exchangeRate && sub.exchangeRate > 0
+          ? sub.exchangeRate
+          : fallbackRate && fallbackRate > 0
+            ? fallbackRate
+            : null;
+    paidUsd = Number(Math.min(totalUsd, Math.max(0, rawPaidUsd)).toFixed(2));
+    remainingUsd =
+      activeRate && activeRate > 0
+        ? calcularEquivalenteUsd(remainingInSubCurrency, 'VES', activeRate)
+        : Number(Math.max(0, totalUsd - paidUsd).toFixed(2));
+  }
+
+  const progressPct =
+    totalInSubCurrency > 0
+      ? Math.min(
+          100,
+          Math.max(0, Math.round((paidInSubCurrency / totalInSubCurrency) * 100))
+        )
+      : 0;
+
+  return {
+    totalInSubCurrency,
+    paidInSubCurrency,
+    remainingInSubCurrency,
+    totalUsd,
+    paidUsd,
+    remainingUsd,
+    progressPct,
+    partialPayments,
+    hasPartialPayments: partialPayments.length > 0 || paidInSubCurrency > 0,
+  };
 }
 
 /**
@@ -288,6 +401,9 @@ export function crearSuscripcion(
     defaultWalletId: input.defaultWalletId || undefined,
     lastPaidDate: null,
     paymentHistory: [],
+    cyclePartialPayments: [],
+    cyclePaidAmount: 0,
+    cyclePaidAmountUsd: 0,
     notes: input.notes?.trim() || '',
     createdAt: new Date().toISOString(),
   };
@@ -382,11 +498,200 @@ export function eliminarSuscripcionEnAppData(
 }
 
 /**
- * CONFIRMACIÓN DE PAGO DE SUSCRIPCIÓN:
- * 1. Genera un egreso estándar (`status: 'completed'`) en la Wallet seleccionada,
- *    afectando el Saldo Real y aplicando la tasa oficial BCV (o manual) si se paga en Bs.
- * 2. Avanza automáticamente `nextBillingDate` al siguiente ciclo (Mensual o Anual).
- * 3. Registra la trazabilidad en `paymentHistory` de la suscripción.
+ * Resuelve el cierre de uno o más ciclos cuando los abonos acumulados cubren
+ * el monto de la suscripción y guarda cualquier excedente como saldo a favor
+ * (`isCarryOverCredit: true`) para el siguiente corte.
+ */
+function resolverCierreConExcedenteSuscripcion(params: {
+  sub: Subscription;
+  partialsForCycle: SubscriptionPartialPayment[];
+  forceCompleteCycle: boolean;
+  paidDate: string;
+  walletId: string;
+  paymentCurrency: CurrencyCode;
+  cleanNominal: number;
+  paidAmountUsd: number;
+  appliedRateForRecord: number | null;
+  fallbackRate: number;
+  linkedTransactionId: string;
+  alreadyPaidExternally: boolean;
+  notes?: string;
+}): Subscription {
+  const {
+    sub,
+    partialsForCycle,
+    forceCompleteCycle,
+    paidDate,
+    walletId,
+    paymentCurrency,
+    cleanNominal,
+    paidAmountUsd,
+    appliedRateForRecord,
+    fallbackRate,
+    linkedTransactionId,
+    alreadyPaidExternally,
+    notes,
+  } = params;
+
+  const totalCoveredInSub = Number(
+    partialsForCycle
+      .reduce((acc, p) => acc + (Number(p.amountInSubCurrency) || 0), 0)
+      .toFixed(2)
+  );
+  const totalCoveredUsd = Number(
+    partialsForCycle
+      .reduce((acc, p) => acc + (Number(p.amountUsd) || 0), 0)
+      .toFixed(2)
+  );
+
+  const coversAtLeastOneCycle = totalCoveredInSub >= sub.amount - 0.01;
+  const completesCycle = forceCompleteCycle || coversAtLeastOneCycle;
+
+  if (!completesCycle) {
+    return {
+      ...sub,
+      defaultWalletId: alreadyPaidExternally
+        ? sub.defaultWalletId
+        : walletId || sub.defaultWalletId,
+      cyclePartialPayments: partialsForCycle,
+      cyclePaidAmount: Number(
+        Math.min(sub.amount, Math.max(0, totalCoveredInSub)).toFixed(2)
+      ),
+      cyclePaidAmountUsd: totalCoveredUsd,
+    };
+  }
+
+  // Si cubrió el ciclo (con o sin excedente), cerramos cada ciclo cubierto y guardamos el excedente
+  let remainingCarry = coversAtLeastOneCycle ? totalCoveredInSub : 0;
+  let curBillingDate = sub.nextBillingDate;
+  const newHistoryRecords: SubscriptionPaymentRecord[] = [];
+  let iterations = 0;
+
+  if (!coversAtLeastOneCycle && forceCompleteCycle) {
+    // Pago marcado explícitamente como "ciclo completo" aunque por diferencia cambiaria sea levemente menor
+    const nextBilling = avanzarFechaSiguienteCiclo(curBillingDate, sub.frequency);
+    newHistoryRecords.push({
+      id: `subpay_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      paidDate,
+      previousBillingDate: curBillingDate,
+      nextBillingDateAfterPay: nextBilling,
+      walletId: alreadyPaidExternally ? '' : walletId,
+      amount: cleanNominal,
+      currency: paymentCurrency,
+      exchangeRate: appliedRateForRecord,
+      amountUsd: paidAmountUsd,
+      linkedTransactionId: alreadyPaidExternally ? '' : linkedTransactionId,
+      alreadyPaidExternally,
+      notes: notes?.trim() || undefined,
+    });
+    curBillingDate = nextBilling;
+    remainingCarry = 0;
+  } else {
+    while (remainingCarry >= sub.amount - 0.01 && iterations < 120) {
+      iterations += 1;
+      const nextBilling = avanzarFechaSiguienteCiclo(
+        curBillingDate,
+        sub.frequency
+      );
+      const isSingleExactPayment =
+        iterations === 1 &&
+        partialsForCycle.length === 1 &&
+        remainingCarry <= sub.amount + 0.01;
+
+      const cycleAmount = isSingleExactPayment ? cleanNominal : sub.amount;
+      const cycleCurrency = isSingleExactPayment
+        ? paymentCurrency
+        : sub.currency;
+      const cycleRate =
+        cycleCurrency === 'VES'
+          ? appliedRateForRecord || sub.exchangeRate || fallbackRate
+          : null;
+      const cycleUsd = isSingleExactPayment
+        ? paidAmountUsd
+        : sub.currency === 'VES'
+          ? calcularEquivalenteUsd(sub.amount, 'VES', cycleRate || fallbackRate)
+          : sub.amount;
+
+      newHistoryRecords.unshift({
+        id: `subpay_${Date.now()}_${iterations}_${Math.random().toString(36).slice(2, 5)}`,
+        paidDate,
+        previousBillingDate: curBillingDate,
+        nextBillingDateAfterPay: nextBilling,
+        walletId: alreadyPaidExternally ? '' : walletId,
+        amount: cycleAmount,
+        currency: cycleCurrency,
+        exchangeRate: cycleRate,
+        amountUsd: Number(cycleUsd.toFixed(2)),
+        linkedTransactionId:
+          iterations === 1 && !alreadyPaidExternally ? linkedTransactionId : '',
+        alreadyPaidExternally,
+        notes:
+          iterations === 1
+            ? notes?.trim() || undefined
+            : `Ciclo cubierto con saldo excedente (${sub.name})`,
+      });
+
+      curBillingDate = nextBilling;
+      remainingCarry = Number(Math.max(0, remainingCarry - sub.amount).toFixed(2));
+    }
+  }
+
+  let nextCyclePartials: SubscriptionPartialPayment[] = [];
+  let nextCyclePaidAmount = 0;
+  let nextCyclePaidAmountUsd = 0;
+
+  if (remainingCarry > 0.01) {
+    const rateForCarry =
+      sub.currency === 'VES'
+        ? appliedRateForRecord || sub.exchangeRate || fallbackRate
+        : null;
+    const carryUsd =
+      sub.currency === 'USD' || sub.currency === 'USDT'
+        ? remainingCarry
+        : calcularEquivalenteUsd(remainingCarry, 'VES', rateForCarry);
+
+    const carryPartial: SubscriptionPartialPayment = {
+      id: `subsaldo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      date: paidDate,
+      walletId: alreadyPaidExternally ? '' : walletId,
+      amountInSubCurrency: remainingCarry,
+      amountUsd: Number(carryUsd.toFixed(2)),
+      paymentCurrency: sub.currency,
+      paymentAmountNominal: remainingCarry,
+      exchangeRate: rateForCarry,
+      linkedTransactionId: '',
+      alreadyPaidExternally: true,
+      isCarryOverCredit: true,
+      notes: `Saldo a favor guardado del corte ${sub.nextBillingDate}`,
+    };
+
+    nextCyclePartials = [carryPartial];
+    nextCyclePaidAmount = remainingCarry;
+    nextCyclePaidAmountUsd = Number(carryUsd.toFixed(2));
+  }
+
+  return {
+    ...sub,
+    nextBillingDate: curBillingDate,
+    lastPaidDate: paidDate,
+    defaultWalletId: alreadyPaidExternally
+      ? sub.defaultWalletId
+      : walletId || sub.defaultWalletId,
+    cyclePartialPayments: nextCyclePartials,
+    cyclePaidAmount: nextCyclePaidAmount,
+    cyclePaidAmountUsd: nextCyclePaidAmountUsd,
+    paymentHistory: [...newHistoryRecords, ...(sub.paymentHistory || [])],
+  };
+}
+
+/**
+ * CONFIRMACIÓN DE PAGO O ABONO PARCIAL DE SUSCRIPCIÓN:
+ * 1. Si `!payment.alreadyPaidExternally`, genera un egreso estándar (`status: 'completed'`)
+ *    en la Wallet seleccionada, afectando el Saldo Real. Si `alreadyPaidExternally === true`,
+ *    actualiza la suscripción sin tocar billeteras (ideal si ya registró el gasto manualmente).
+ * 2. Si aún queda saldo pendiente (> 0.01), acumula el abono en `cyclePartialPayments`.
+ * 3. Si completa o supera el monto del ciclo, avanza `nextBillingDate` al siguiente ciclo
+ *    y guarda cualquier excedente como saldo a favor para el próximo cobro.
  */
 export function registrarPagoSuscripcionEnAppData(
   data: AppDataSchema,
@@ -397,13 +702,19 @@ export function registrarPagoSuscripcionEnAppData(
   const targetSub = (data.subscriptions || []).find((s) => s.id === subId);
   if (!targetSub) return data;
 
+  const isExternal = Boolean(payment.alreadyPaidExternally);
   const isVes = payment.currency === 'VES';
+  const fallbackRate =
+    officialRate && officialRate > 0
+      ? officialRate
+      : data.settings?.defaultExchangeRate && data.settings.defaultExchangeRate > 0
+        ? data.settings.defaultExchangeRate
+        : targetSub.exchangeRate || 1;
+
   const appliedRate = isVes
     ? payment.exchangeRate && payment.exchangeRate > 0
       ? payment.exchangeRate
-      : officialRate && officialRate > 0
-        ? officialRate
-        : targetSub.exchangeRate || 1
+      : fallbackRate
     : null;
 
   const cleanNominal = Math.max(0.01, Number(payment.amountNominal.toFixed(2)));
@@ -411,123 +722,411 @@ export function registrarPagoSuscripcionEnAppData(
     ? calcularEquivalenteUsd(cleanNominal, 'VES', appliedRate)
     : cleanNominal;
 
-  const newTransactionId = `txn_sub_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const rateForSub =
+    payment.exchangeRate && payment.exchangeRate > 0
+      ? payment.exchangeRate
+      : fallbackRate;
+
+  // Cuánto representa este pago en la moneda base de la suscripción
+  const creditedInSubCurrency = (() => {
+    if (targetSub.currency === 'USD' || targetSub.currency === 'USDT') {
+      return Number(paidAmountUsd.toFixed(2));
+    }
+    if (payment.currency === 'VES') {
+      return cleanNominal;
+    }
+    return Number((cleanNominal * rateForSub).toFixed(2));
+  })();
+
+  const cycleState = obtenerEstadoAbonosSuscripcion(
+    targetSub,
+    officialRate,
+    fallbackRate
+  );
+  const completesCycle =
+    !payment.isPartialPayment ||
+    creditedInSubCurrency >= cycleState.remainingInSubCurrency - 0.01;
+
+  const newTransactionId = isExternal
+    ? ''
+    : `txn_sub_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const nextCycleDate = avanzarFechaSiguienteCiclo(
     targetSub.nextBillingDate,
     targetSub.frequency
   );
 
-  const hasBankFee = Boolean(
-    payment.isInterbankTransfer &&
-      payment.interbankFeeAmount !== undefined &&
-      payment.interbankFeeAmount > 0
-  );
-  const cleanFeeNominal = hasBankFee
-    ? Number((payment.interbankFeeAmount || 0).toFixed(2))
-    : 0;
-  const feeTransactionId = hasBankFee
-    ? `txn_sub_fee_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
-    : undefined;
+  const newTransactionsList: Transaction[] = [];
 
-  // 1. Egreso real en la Wallet seleccionada (afecta el Saldo Real)
-  const expenseTransaction: Transaction = {
-    id: newTransactionId,
-    date: payment.paidDate,
-    type: 'expense',
-    status: 'completed',
-    walletId: payment.walletId,
-    description: `Suscripción: ${targetSub.name} (Corte ${targetSub.nextBillingDate})`,
-    categoryId: targetSub.categoryId || 'cat_exp_subscriptions',
-    amount: cleanNominal,
-    currency: payment.currency,
-    exchangeRate: isVes ? appliedRate : null,
-    amountUsd: paidAmountUsd,
-    exchangeRateSource: isVes ? payment.exchangeRateSource : 'none',
-    expenseType: 'fixed',
-    isRecurring: true,
-    paymentMethod: payment.paymentMethod || undefined,
-    isInterbankTransfer: hasBankFee ? true : undefined,
-    interbankFeeType: hasBankFee ? payment.interbankFeeType : undefined,
-    interbankFeeAmount: hasBankFee ? cleanFeeNominal : undefined,
-    interbankFeeTxnId: feeTransactionId,
-    notes:
-      payment.notes?.trim() ||
-      `Pago confirmado de suscripción ${targetSub.frequency === 'annual' ? 'anual' : 'mensual'}. Próximo cobro: ${nextCycleDate}.`,
-    createdAt: new Date().toISOString(),
-    processedAt: new Date().toISOString(),
-  };
+  if (!isExternal) {
+    const hasBankFee = Boolean(
+      payment.isInterbankTransfer &&
+        payment.interbankFeeAmount !== undefined &&
+        payment.interbankFeeAmount > 0
+    );
+    const cleanFeeNominal = hasBankFee
+      ? Number((payment.interbankFeeAmount || 0).toFixed(2))
+      : 0;
+    const feeTransactionId = hasBankFee
+      ? `txn_sub_fee_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+      : undefined;
 
-  const newTransactionsList: Transaction[] = [expenseTransaction];
+    const descriptionText = completesCycle
+      ? cycleState.hasPartialPayments
+        ? `Liquidación suscripción: ${targetSub.name} (Corte ${targetSub.nextBillingDate})`
+        : `Suscripción: ${targetSub.name} (Corte ${targetSub.nextBillingDate})`
+      : `Abono suscripción: ${targetSub.name} (Corte ${targetSub.nextBillingDate})`;
 
-  if (hasBankFee && feeTransactionId && cleanFeeNominal > 0) {
-    const feeCategoryId = obtenerIdCategoriaComisionBancaria(data.categories || []);
-    const feeAmountUsd = isVes
-      ? calcularEquivalenteUsd(cleanFeeNominal, 'VES', appliedRate)
-      : cleanFeeNominal;
-    const feeLabel =
-      payment.interbankFeeType === 'transferencia'
-        ? 'Transferencia'
-        : 'Pago Móvil';
+    const defaultNoteText = completesCycle
+      ? `Pago confirmado de suscripción ${targetSub.frequency === 'annual' ? 'anual' : 'mensual'}. Próximo cobro: ${nextCycleDate}.`
+      : `Abono parcial al ciclo ${targetSub.nextBillingDate} de ${targetSub.name}.`;
 
-    const feeTransaction: Transaction = {
-      id: feeTransactionId,
+    const expenseTransaction: Transaction = {
+      id: newTransactionId,
       date: payment.paidDate,
       type: 'expense',
       status: 'completed',
       walletId: payment.walletId,
-      description: `Comisión bancaria (${feeLabel}) - Suscripción: ${targetSub.name}`,
-      categoryId: feeCategoryId,
-      amount: cleanFeeNominal,
+      description: descriptionText,
+      categoryId: targetSub.categoryId || 'cat_exp_subscriptions',
+      amount: cleanNominal,
       currency: payment.currency,
       exchangeRate: isVes ? appliedRate : null,
-      amountUsd: feeAmountUsd,
+      amountUsd: paidAmountUsd,
       exchangeRateSource: isVes ? payment.exchangeRateSource : 'none',
       expenseType: 'fixed',
-      paymentMethod: payment.paymentMethod || feeLabel,
-      parentTransactionId: newTransactionId,
-      notes: `Comisión generada automáticamente al pagar suscripción (${targetSub.name})`,
+      isRecurring: true,
+      paymentMethod: payment.paymentMethod || undefined,
+      isInterbankTransfer: hasBankFee ? true : undefined,
+      interbankFeeType: hasBankFee ? payment.interbankFeeType : undefined,
+      interbankFeeAmount: hasBankFee ? cleanFeeNominal : undefined,
+      interbankFeeTxnId: feeTransactionId,
+      notes: payment.notes?.trim() || defaultNoteText,
       createdAt: new Date().toISOString(),
       processedAt: new Date().toISOString(),
     };
-    newTransactionsList.unshift(feeTransaction);
+
+    newTransactionsList.push(expenseTransaction);
+
+    if (hasBankFee && feeTransactionId && cleanFeeNominal > 0) {
+      const feeCategoryId = obtenerIdCategoriaComisionBancaria(
+        data.categories || []
+      );
+      const feeAmountUsd = isVes
+        ? calcularEquivalenteUsd(cleanFeeNominal, 'VES', appliedRate)
+        : cleanFeeNominal;
+      const feeLabel =
+        payment.interbankFeeType === 'transferencia'
+          ? 'Transferencia'
+          : 'Pago Móvil';
+
+      const feeTransaction: Transaction = {
+        id: feeTransactionId,
+        date: payment.paidDate,
+        type: 'expense',
+        status: 'completed',
+        walletId: payment.walletId,
+        description: `Comisión bancaria (${feeLabel}) - Suscripción: ${targetSub.name}`,
+        categoryId: feeCategoryId,
+        amount: cleanFeeNominal,
+        currency: payment.currency,
+        exchangeRate: isVes ? appliedRate : null,
+        amountUsd: feeAmountUsd,
+        exchangeRateSource: isVes ? payment.exchangeRateSource : 'none',
+        expenseType: 'fixed',
+        paymentMethod: payment.paymentMethod || feeLabel,
+        parentTransactionId: newTransactionId,
+        notes: `Comisión generada automáticamente al ${completesCycle ? 'pagar' : 'abonar'} suscripción (${targetSub.name})`,
+        createdAt: new Date().toISOString(),
+        processedAt: new Date().toISOString(),
+      };
+      newTransactionsList.unshift(feeTransaction);
+    }
   }
 
-  // 2. Registro histórico del cobro y avance automático al siguiente ciclo
-  const paymentRecord: SubscriptionPaymentRecord = {
-    id: `subpay_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    paidDate: payment.paidDate,
-    previousBillingDate: targetSub.nextBillingDate,
-    nextBillingDateAfterPay: nextCycleDate,
-    walletId: payment.walletId,
-    amount: cleanNominal,
-    currency: payment.currency,
-    exchangeRate: isVes ? appliedRate : null,
-    amountUsd: paidAmountUsd,
+  const appliedRateForRecord = isVes
+    ? appliedRate
+    : targetSub.currency === 'VES'
+      ? rateForSub
+      : null;
+
+  const newPartialEntry: SubscriptionPartialPayment = {
+    id: `subabono_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    date: payment.paidDate,
+    walletId: isExternal ? '' : payment.walletId,
+    amountInSubCurrency: creditedInSubCurrency,
+    amountUsd: Number(paidAmountUsd.toFixed(2)),
+    paymentCurrency: payment.currency,
+    paymentAmountNominal: cleanNominal,
+    exchangeRate: appliedRateForRecord,
     linkedTransactionId: newTransactionId,
+    alreadyPaidExternally: isExternal || undefined,
     notes: payment.notes?.trim() || undefined,
   };
 
   const updatedSubscriptions = (data.subscriptions || []).map((sub) => {
     if (sub.id !== subId) return sub;
+
+    const partialsForCycle = [...(sub.cyclePartialPayments || []), newPartialEntry];
+    return resolverCierreConExcedenteSuscripcion({
+      sub,
+      partialsForCycle,
+      forceCompleteCycle: !payment.isPartialPayment,
+      paidDate: payment.paidDate,
+      walletId: payment.walletId,
+      paymentCurrency: payment.currency,
+      cleanNominal,
+      paidAmountUsd,
+      appliedRateForRecord,
+      fallbackRate,
+      linkedTransactionId: newTransactionId,
+      alreadyPaidExternally: isExternal,
+      notes: payment.notes,
+    });
+  });
+
+  return {
+    ...data,
+    subscriptions: updatedSubscriptions,
+    transactions:
+      newTransactionsList.length > 0
+        ? [...newTransactionsList, ...data.transactions]
+        : data.transactions,
+  };
+}
+
+/**
+ * Edita un abono parcial existente del ciclo actual de una suscripción,
+ * actualizando también su egreso vinculado en `data.transactions` (o su estado externo),
+ * recalculando el saldo pendiente y guardando excedentes si supera el ciclo.
+ */
+export function editarAbonoSuscripcionEnAppData(
+  data: AppDataSchema,
+  subId: string,
+  partialId: string,
+  changes: UpdateSubscriptionPartialInput,
+  officialRate?: number | null
+): AppDataSchema {
+  const targetSub = (data.subscriptions || []).find((s) => s.id === subId);
+  if (!targetSub) return data;
+
+  const currentPartials = targetSub.cyclePartialPayments || [];
+  const targetPartial = currentPartials.find((p) => p.id === partialId);
+  if (!targetPartial) return data;
+
+  const wasExternal =
+    Boolean(targetPartial.alreadyPaidExternally) ||
+    !targetPartial.linkedTransactionId;
+  const willBeExternal =
+    changes.alreadyPaidExternally !== undefined
+      ? Boolean(changes.alreadyPaidExternally)
+      : wasExternal;
+
+  const isVes = changes.currency === 'VES';
+  const fallbackRate =
+    officialRate && officialRate > 0
+      ? officialRate
+      : data.settings?.defaultExchangeRate && data.settings.defaultExchangeRate > 0
+        ? data.settings.defaultExchangeRate
+        : targetSub.exchangeRate || 1;
+
+  const appliedRate = isVes
+    ? changes.exchangeRate && changes.exchangeRate > 0
+      ? changes.exchangeRate
+      : fallbackRate
+    : null;
+
+  const cleanNominal = Math.max(0.01, Number(changes.amountNominal.toFixed(2)));
+  const paidAmountUsd = isVes
+    ? calcularEquivalenteUsd(cleanNominal, 'VES', appliedRate)
+    : cleanNominal;
+
+  const rateForSub =
+    changes.exchangeRate && changes.exchangeRate > 0
+      ? changes.exchangeRate
+      : fallbackRate;
+
+  const creditedInSubCurrency = (() => {
+    if (targetSub.currency === 'USD' || targetSub.currency === 'USDT') {
+      return Number(paidAmountUsd.toFixed(2));
+    }
+    if (changes.currency === 'VES') {
+      return cleanNominal;
+    }
+    return Number((cleanNominal * rateForSub).toFixed(2));
+  })();
+
+  const appliedRateForRecord = isVes
+    ? appliedRate
+    : targetSub.currency === 'VES'
+      ? rateForSub
+      : null;
+
+  let nextLinkedTxnId = targetPartial.linkedTransactionId;
+  let updatedTransactions = [...(data.transactions || [])];
+
+  if (!wasExternal && willBeExternal) {
+    // Eliminamos el movimiento de billetera porque el usuario marcó "Lo pagué antes"
+    const oldId = targetPartial.linkedTransactionId;
+    updatedTransactions = updatedTransactions.filter(
+      (t) => t.id !== oldId && t.parentTransactionId !== oldId
+    );
+    nextLinkedTxnId = '';
+  } else if (!wasExternal && !willBeExternal) {
+    updatedTransactions = updatedTransactions.map((t) => {
+      if (t.id === targetPartial.linkedTransactionId) {
+        return {
+          ...t,
+          date: changes.date,
+          walletId: changes.walletId,
+          amount: cleanNominal,
+          currency: changes.currency,
+          exchangeRate: isVes ? appliedRate : null,
+          amountUsd: paidAmountUsd,
+          exchangeRateSource: isVes ? changes.exchangeRateSource : ('none' as const),
+          notes: changes.notes?.trim() || t.notes,
+        };
+      }
+      if (t.parentTransactionId === targetPartial.linkedTransactionId) {
+        return {
+          ...t,
+          date: changes.date,
+          walletId: changes.walletId,
+        };
+      }
+      return t;
+    });
+  } else if (wasExternal && !willBeExternal) {
+    nextLinkedTxnId = `txn_sub_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const newTxn: Transaction = {
+      id: nextLinkedTxnId,
+      date: changes.date,
+      type: 'expense',
+      status: 'completed',
+      walletId: changes.walletId,
+      description: `Abono suscripción: ${targetSub.name} (Corte ${targetSub.nextBillingDate})`,
+      categoryId: targetSub.categoryId || 'cat_exp_subscriptions',
+      amount: cleanNominal,
+      currency: changes.currency,
+      exchangeRate: isVes ? appliedRate : null,
+      amountUsd: paidAmountUsd,
+      exchangeRateSource: isVes ? changes.exchangeRateSource : 'none',
+      expenseType: 'fixed',
+      isRecurring: true,
+      notes:
+        changes.notes?.trim() ||
+        `Abono parcial al ciclo ${targetSub.nextBillingDate} de ${targetSub.name}.`,
+      createdAt: new Date().toISOString(),
+      processedAt: new Date().toISOString(),
+    };
+    updatedTransactions = [newTxn, ...updatedTransactions];
+  } else {
+    nextLinkedTxnId = '';
+  }
+
+  const updatedPartial: SubscriptionPartialPayment = {
+    ...targetPartial,
+    date: changes.date,
+    walletId: willBeExternal ? '' : changes.walletId,
+    amountInSubCurrency: creditedInSubCurrency,
+    amountUsd: Number(paidAmountUsd.toFixed(2)),
+    paymentCurrency: changes.currency,
+    paymentAmountNominal: cleanNominal,
+    exchangeRate: appliedRateForRecord,
+    linkedTransactionId: nextLinkedTxnId,
+    alreadyPaidExternally: willBeExternal || undefined,
+    isCarryOverCredit: willBeExternal ? targetPartial.isCarryOverCredit : false,
+    notes: changes.notes?.trim() || undefined,
+  };
+
+  const nextPartials = currentPartials.map((p) =>
+    p.id === partialId ? updatedPartial : p
+  );
+
+  const updatedSubscriptions = (data.subscriptions || []).map((sub) => {
+    if (sub.id !== subId) return sub;
+    return resolverCierreConExcedenteSuscripcion({
+      sub,
+      partialsForCycle: nextPartials,
+      forceCompleteCycle: false,
+      paidDate: changes.date,
+      walletId: changes.walletId,
+      paymentCurrency: changes.currency,
+      cleanNominal,
+      paidAmountUsd,
+      appliedRateForRecord,
+      fallbackRate,
+      linkedTransactionId: nextLinkedTxnId,
+      alreadyPaidExternally: willBeExternal,
+      notes: changes.notes,
+    });
+  });
+
+  return {
+    ...data,
+    subscriptions: updatedSubscriptions,
+    transactions: updatedTransactions,
+  };
+}
+
+/**
+ * Elimina un abono parcial o saldo a favor del ciclo actual de una suscripción
+ * junto con su transacción vinculada (si existe) en `data.transactions`.
+ */
+export function eliminarAbonoSuscripcionEnAppData(
+  data: AppDataSchema,
+  subId: string,
+  partialId: string
+): AppDataSchema {
+  const targetSub = (data.subscriptions || []).find((s) => s.id === subId);
+  if (!targetSub) return data;
+
+  const currentPartials = targetSub.cyclePartialPayments || [];
+  const targetPartial = currentPartials.find((p) => p.id === partialId);
+  if (!targetPartial) return data;
+
+  const nextPartials = currentPartials.filter((p) => p.id !== partialId);
+  const nextCyclePaidAmount = Number(
+    Math.min(
+      targetSub.amount,
+      nextPartials.reduce(
+        (acc, p) => acc + (Number(p.amountInSubCurrency) || 0),
+        0
+      )
+    ).toFixed(2)
+  );
+  const nextCyclePaidAmountUsd = Number(
+    nextPartials
+      .reduce((acc, p) => acc + (Number(p.amountUsd) || 0), 0)
+      .toFixed(2)
+  );
+
+  const linkedId = targetPartial.linkedTransactionId;
+  const updatedTransactions = linkedId
+    ? (data.transactions || []).filter(
+        (t) => t.id !== linkedId && t.parentTransactionId !== linkedId
+      )
+    : data.transactions || [];
+
+  const updatedSubscriptions = (data.subscriptions || []).map((sub) => {
+    if (sub.id !== subId) return sub;
     return {
       ...sub,
-      nextBillingDate: nextCycleDate,
-      lastPaidDate: payment.paidDate,
-      defaultWalletId: payment.walletId,
-      paymentHistory: [paymentRecord, ...(sub.paymentHistory || [])],
+      cyclePartialPayments: nextPartials,
+      cyclePaidAmount: nextCyclePaidAmount,
+      cyclePaidAmountUsd: nextCyclePaidAmountUsd,
     };
   });
 
   return {
     ...data,
     subscriptions: updatedSubscriptions,
-    transactions: [...newTransactionsList, ...data.transactions],
+    transactions: updatedTransactions,
   };
 }
 
 /**
- * Calcula métricas consolidadas y enriquece las suscripciones con su estado de alerta
- * y proyección para la interfaz de tarjetas.
+ * Calcula métricas consolidadas y enriquece las suscripciones con su estado de alerta,
+ * abonos parciales del ciclo y proyección para la interfaz de tarjetas.
  */
 export function calcularResumenSuscripciones(
   data: AppDataSchema,
@@ -559,16 +1158,24 @@ export function calcularResumenSuscripciones(
   let pagadoEsteMesUsd = 0;
 
   const items: EnrichedSubscriptionItem[] = subs.map((sub) => {
-    const effectiveAmountUsd = calcularMontoSuscripcionUsd(
+    const abonosState = obtenerEstadoAbonosSuscripcion(
       sub,
       officialRate,
       fallbackRate
     );
+    const effectiveAmountUsd = abonosState.totalUsd;
     const effectiveAmountVes =
       sub.currency === 'VES'
         ? sub.amount
         : fallbackRate && fallbackRate > 0
           ? Number((effectiveAmountUsd * fallbackRate).toFixed(2))
+          : null;
+
+    const remainingVes =
+      sub.currency === 'VES'
+        ? abonosState.remainingInSubCurrency
+        : fallbackRate && fallbackRate > 0
+          ? Number((abonosState.remainingUsd * fallbackRate).toFixed(2))
           : null;
 
     const { daysUntilBilling, alertState, isWithinAlertWindow } =
@@ -581,7 +1188,7 @@ export function calcularResumenSuscripciones(
         enAlertaCount += 1;
       }
       if (isPendingThisMonth) {
-        impactoProyectadoMesUsd += effectiveAmountUsd;
+        impactoProyectadoMesUsd += abonosState.remainingUsd;
       }
       const monthlyEq =
         sub.frequency === 'annual'
@@ -596,10 +1203,15 @@ export function calcularResumenSuscripciones(
       pausadasCount += 1;
     }
 
-    // Sumar pagos confirmados en el mes consultado
+    // Sumar pagos confirmados en el mes consultado (cierres de ciclo + abonos parciales)
     for (const rec of sub.paymentHistory || []) {
       if (rec.paidDate.slice(0, 7) === monthKey) {
         pagadoEsteMesUsd += rec.amountUsd;
+      }
+    }
+    for (const abono of sub.cyclePartialPayments || []) {
+      if (abono.date.slice(0, 7) === monthKey) {
+        pagadoEsteMesUsd += abono.amountUsd;
       }
     }
 
@@ -607,6 +1219,13 @@ export function calcularResumenSuscripciones(
       subscription: sub,
       effectiveAmountUsd,
       effectiveAmountVes,
+      paidInSubCurrency: abonosState.paidInSubCurrency,
+      remainingInSubCurrency: abonosState.remainingInSubCurrency,
+      remainingUsd: abonosState.remainingUsd,
+      remainingVes,
+      progressPct: abonosState.progressPct,
+      hasPartialPayments: abonosState.hasPartialPayments,
+      partialPayments: abonosState.partialPayments,
       daysUntilBilling,
       alertState,
       isWithinAlertWindow,

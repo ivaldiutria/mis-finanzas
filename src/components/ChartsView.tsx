@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { formatearMonto, formatearPorcentaje } from '../services/bcvApi';
+import { formatearPorcentaje } from '../services/bcvApi';
 import {
   DistribucionCategoriaItem,
   SerieMensualItem,
 } from '../utils/calculations';
+import { usePrivacyMode } from '../contexts/PrivacyContext';
 
 interface ChartProps {
   serie: SerieMensualItem[];
@@ -15,6 +16,7 @@ interface ChartProps {
  */
 export const IncomeVsExpenseBarChart: React.FC<ChartProps> = ({ serie, locale }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const { isPrivacyMode, displayMonto } = usePrivacyMode();
 
   const maxVal = Math.max(
     100,
@@ -36,8 +38,8 @@ export const IncomeVsExpenseBarChart: React.FC<ChartProps> = ({ serie, locale })
         </div>
         {hoveredIdx !== null && serie[hoveredIdx] && (
           <div className="text-xs font-mono-tabular text-[var(--text-primary)]">
-            {serie[hoveredIdx].label}: +{formatearMonto(serie[hoveredIdx].ingresosUsd, 'USD', locale)} · -
-            {formatearMonto(serie[hoveredIdx].gastosUsd, 'USD', locale)}
+            {serie[hoveredIdx].label}: +{displayMonto(serie[hoveredIdx].ingresosUsd, 'USD', locale)} · -
+            {displayMonto(serie[hoveredIdx].gastosUsd, 'USD', locale)}
           </div>
         )}
       </div>
@@ -51,7 +53,7 @@ export const IncomeVsExpenseBarChart: React.FC<ChartProps> = ({ serie, locale })
               className="w-full border-b border-dashed border-[var(--border-divider)] flex items-center"
             >
               <span className="text-[10px] font-mono-tabular text-[var(--text-secondary)] -mt-3 bg-[var(--surface)]/80 pr-1">
-                ${Math.round(maxVal * step)}
+                {isPrivacyMode ? '••••' : `$${Math.round(maxVal * step)}`}
               </span>
             </div>
           ))}
@@ -75,14 +77,14 @@ export const IncomeVsExpenseBarChart: React.FC<ChartProps> = ({ serie, locale })
                   className={`w-3.5 sm:w-5 rounded-t-md transition-opacity duration-150 bg-[var(--income-color)] ${
                     isHovered ? 'opacity-100' : 'opacity-85'
                   }`}
-                  title={`Ingresos ${item.label}: ${formatearMonto(item.ingresosUsd, 'USD', locale)}`}
+                  title={`Ingresos ${item.label}: ${displayMonto(item.ingresosUsd, 'USD', locale)}`}
                 />
                 <div
                   style={{ height: `${expHeight}px` }}
                   className={`w-3.5 sm:w-5 rounded-t-md transition-opacity duration-150 bg-[var(--pink-primary)] ${
                     isHovered ? 'opacity-100' : 'opacity-85'
                   }`}
-                  title={`Gastos ${item.label}: ${formatearMonto(item.gastosUsd, 'USD', locale)}`}
+                  title={`Gastos ${item.label}: ${displayMonto(item.gastosUsd, 'USD', locale)}`}
                 />
               </div>
             </div>
@@ -111,6 +113,7 @@ export const MonthlyBalanceLineChart: React.FC<
   ChartProps & { showIncomeAndExpenseLines?: boolean }
 > = ({ serie, locale, showIncomeAndExpenseLines = false }) => {
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
+  const { displayMonto } = usePrivacyMode();
 
   const values = serie.flatMap((s) =>
     showIncomeAndExpenseLines
@@ -165,7 +168,7 @@ export const MonthlyBalanceLineChart: React.FC<
         {activeIdx !== null && serie[activeIdx] && (
           <div className="text-xs font-mono-tabular text-[var(--text-primary)]">
             {serie[activeIdx].label}: Balance{' '}
-            {formatearMonto(serie[activeIdx].balanceUsd, 'USD', locale)}
+            {displayMonto(serie[activeIdx].balanceUsd, 'USD', locale)}
           </div>
         )}
       </div>
@@ -257,6 +260,7 @@ export const CategoryDonutChart: React.FC<{
   items: DistribucionCategoriaItem[];
   locale: 'es-VE' | 'en-US';
 }> = ({ items, locale }) => {
+  const { displayMonto } = usePrivacyMode();
   const total = items.reduce((acc, i) => acc + i.amountUsd, 0);
 
   if (items.length === 0 || total <= 0) {
@@ -306,7 +310,7 @@ export const CategoryDonutChart: React.FC<{
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
           <span className="text-[11px] text-[var(--text-secondary)]">Total gastos</span>
           <span className="text-sm font-semibold font-mono-tabular text-[var(--text-primary)]">
-            {formatearMonto(total, 'USD', locale)}
+            {displayMonto(total, 'USD', locale)}
           </span>
         </div>
       </div>
@@ -326,7 +330,7 @@ export const CategoryDonutChart: React.FC<{
             </div>
             <div className="flex items-center gap-2 shrink-0 font-mono-tabular">
               <span className="text-[var(--text-primary)] font-medium">
-                {formatearMonto(item.amountUsd, 'USD', locale)}
+                {displayMonto(item.amountUsd, 'USD', locale)}
               </span>
               <span className="text-[var(--text-secondary)]">·</span>
               <span className="text-[var(--text-secondary)] w-12 text-right">
@@ -344,6 +348,7 @@ export const CategoryDonutChart: React.FC<{
  * 4. Gráfica del progreso acumulado de los ahorros y patrimonio
  */
 export const SavingsProgressChart: React.FC<ChartProps> = ({ serie, locale }) => {
+  const { displayMonto } = usePrivacyMode();
   const maxVal = Math.max(
     100,
     ...serie.map((s) => Math.max(s.ahorroAcumuladoUsd, s.patrimonioAcumuladoUsd))
@@ -373,12 +378,12 @@ export const SavingsProgressChart: React.FC<ChartProps> = ({ serie, locale }) =>
                 <div
                   style={{ height: `${savH}px` }}
                   className="w-4 sm:w-5 bg-[var(--lavender-accent)] rounded-t-md transition-opacity hover:opacity-90"
-                  title={`Ahorro acumulado (${s.label}): ${formatearMonto(s.ahorroAcumuladoUsd, 'USD', locale)}`}
+                  title={`Ahorro acumulado (${s.label}): ${displayMonto(s.ahorroAcumuladoUsd, 'USD', locale)}`}
                 />
                 <div
                   style={{ height: `${patH}px` }}
                   className="w-4 sm:w-5 bg-[var(--pink-soft)] rounded-t-md transition-opacity hover:opacity-90"
-                  title={`Patrimonio (${s.label}): ${formatearMonto(s.patrimonioAcumuladoUsd, 'USD', locale)}`}
+                  title={`Patrimonio (${s.label}): ${displayMonto(s.patrimonioAcumuladoUsd, 'USD', locale)}`}
                 />
               </div>
               <span className="text-[11px] text-[var(--text-secondary)] mt-2">{s.label}</span>
@@ -401,6 +406,7 @@ export const BudgetComparisonChart: React.FC<{
   }[];
   locale: 'es-VE' | 'en-US';
 }> = ({ items, locale }) => {
+  const { displayMonto } = usePrivacyMode();
   if (items.length === 0) {
     return (
       <div className="h-[190px] flex items-center justify-center text-center px-4">
@@ -430,8 +436,8 @@ export const BudgetComparisonChart: React.FC<{
                 {row.categoryName}
               </span>
               <span className="font-mono-tabular text-[var(--text-secondary)]">
-                {formatearMonto(row.actualUsd, 'USD', locale)} /{' '}
-                {formatearMonto(row.plannedUsd, 'USD', locale)} (
+                {displayMonto(row.actualUsd, 'USD', locale)} /{' '}
+                {displayMonto(row.plannedUsd, 'USD', locale)} (
                 {formatearPorcentaje(pct, 0, locale)})
               </span>
             </div>

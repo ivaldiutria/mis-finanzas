@@ -27,21 +27,26 @@ import {
   MonthlyFinancialSummary,
   Subscription,
   SubscriptionFrequency,
+  SubscriptionPartialPayment,
   SubscriptionStatus,
   WalletAccount,
 } from '../types/finance';
 import { formatearMonto, formatearTasa } from '../services/bcvApi';
+import { usePrivacyMode } from '../contexts/PrivacyContext';
 import { obtenerFechaLocalIso } from '../utils/calculations';
 import {
   actualizarSuscripcionEnAppData,
   alternarEstadoSuscripcionEnAppData,
   avanzarFechaSiguienteCiclo,
-  calcularMontoSuscripcionUsd,
   calcularResumenSuscripciones,
   crearSuscripcion,
+  editarAbonoSuscripcionEnAppData,
+  eliminarAbonoSuscripcionEnAppData,
   eliminarSuscripcionEnAppData,
+  obtenerEstadoAbonosSuscripcion,
   PaySubscriptionInput,
   registrarPagoSuscripcionEnAppData,
+  UpdateSubscriptionPartialInput,
 } from '../utils/subscriptionsController';
 import { PushModuleInlineBar } from './PushNotificationCenter';
 import { UsdToVesHelper } from './UsdToVesHelper';
@@ -57,13 +62,18 @@ interface PaySubscriptionModalProps {
   preferManualByDefault?: boolean;
   locale?: string;
   onConfirmPay: (subId: string, payment: PaySubscriptionInput) => void;
+  editingPartial?: SubscriptionPartialPayment | null;
+  onConfirmEditPartial?: (
+    subId: string,
+    partialId: string,
+    changes: UpdateSubscriptionPartialInput
+  ) => void;
 }
 
 /**
- * MODAL DE CONFIRMACIÓN DE PAGO DE SUSCRIPCIÓN:
+ * MODAL DE CONFIRMACIÓN DE PAGO / EDICIÓN DE ABONO DE SUSCRIPCIÓN:
  * Genera un egreso estándar ('completed') en la billetera seleccionada
- * (aplicando la tasa oficial BCV o manual si se ejecuta en Bs) y avanza
- * automáticamente la 'Fecha de Próximo Cobro' al siguiente ciclo.
+ * (aplicando la tasa oficial BCV o tasa manual) o modifica un abono existente.
  */
 export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
   isOpen,
@@ -75,11 +85,17 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
   preferManualByDefault = false,
   locale = 'es-VE',
   onConfirmPay,
+  editingPartial = null,
+  onConfirmEditPartial,
 }) => {
   const activeWallets = useMemo(
     () => wallets.filter((w) => w.active && !w.isThirdPartyExpenseAccount),
     [wallets]
   );
+
+  const isEditingPartial = Boolean(editingPartial);
+  const needsConversionRate =
+    currencyIsVesNeeded(subscription) || false;
 
   const [paidDate, setPaidDate] = useState<string>(() =>
     obtenerFechaLocalIso()
@@ -98,6 +114,8 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
         ? String(officialRate)
         : ''
   );
+  const [paymentMode, setPaymentMode] = useState<'full' | 'partial'>('full');
+  const [alreadyPaidExternally, setAlreadyPaidExternally] = useState<boolean>(false);
   const [amountInputStr, setAmountInputStr] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
@@ -109,19 +127,26 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
   const [interbankFeeTransferMode, setInterbankFeeTransferMode] = useState<'percent' | 'fixed_ves'>('fixed_ves');
   const [interbankFeeValueStr, setInterbankFeeValueStr] = useState<string>('0.3');
 
+  function currencyIsVesNeeded(sub: Subscription | null): boolean {
+    return Boolean(sub && sub.currency === 'VES');
+  }
+
+  const showRateControls =
+    currency === 'VES' || (subscription?.currency === 'VES');
+
   const selectedWalletObj = useMemo(
     () => activeWallets.find((w) => w.id === walletId),
     [activeWallets, walletId]
   );
 
   const effectiveRate = useMemo(() => {
-    if (currency === 'USD' || currency === 'USDT') return null;
+    if (!showRateControls && !needsConversionRate) return null;
     if (rateSource === 'bcv' && officialRate && officialRate > 0) {
       return officialRate;
     }
     const parsed = Number(customRateStr.replace(',', '.'));
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-  }, [currency, rateSource, officialRate, customRateStr]);
+  }, [showRateControls, needsConversionRate, rateSource, officialRate, customRateStr]);
 
   const applyWalletFeeDefaults = (
     w: WalletAccount | undefined,
@@ -147,11 +172,53 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
     }
   };
 
-  // Sincronizar valores iniciales al abrir el modal con la suscripción seleccionada
+  // Sincronizar valores iniciales al abrir el modal con la suscripción seleccionada (o abono en edición)
   useEffect(() => {
     if (!subscription || !isOpen) return;
-    setPaidDate(obtenerFechaLocalIso());
     setError(null);
+
+    if (editingPartial) {
+      const wasExternal =
+        Boolean(editingPartial.alreadyPaidExternally) ||
+        !editingPartial.linkedTransactionId;
+      setPaidDate(editingPartial.date);
+      setWalletId(editingPartial.walletId || activeWallets[0]?.id || 'wallet_zelle');
+      setCurrency(editingPartial.paymentCurrency);
+      setPaymentMode('partial');
+      setAlreadyPaidExternally(wasExternal);
+      setNotes(editingPartial.notes || '');
+      setIsInterbankTransfer(false);
+
+      const usedPartialRate = editingPartial.exchangeRate;
+      const matchesOfficial =
+        usedPartialRate &&
+        officialRate &&
+        Math.abs(usedPartialRate - officialRate) < 0.005;
+
+      if (usedPartialRate && usedPartialRate > 0 && !matchesOfficial) {
+        setRateSource('manual');
+        setCustomRateStr(String(Number(usedPartialRate.toFixed(2))));
+      } else if (officialRate && officialRate > 0 && (matchesOfficial || !preferManualByDefault)) {
+        setRateSource('bcv');
+        const fallbackMan =
+          defaultManualRate && defaultManualRate > 0
+            ? defaultManualRate
+            : officialRate;
+        setCustomRateStr(String(Number(fallbackMan.toFixed(2))));
+      } else {
+        setRateSource(preferManualByDefault && defaultManualRate ? 'manual' : 'bcv');
+        const initMan =
+          usedPartialRate || defaultManualRate || officialRate || subscription.exchangeRate || 0;
+        setCustomRateStr(initMan > 0 ? String(Number(initMan.toFixed(2))) : '');
+      }
+
+      setAmountInputStr(editingPartial.paymentAmountNominal.toFixed(2));
+      return;
+    }
+
+    setPaidDate(obtenerFechaLocalIso());
+    setPaymentMode('full');
+    setAlreadyPaidExternally(false);
     setNotes('');
 
     const preferredWallet =
@@ -183,9 +250,30 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
       applyWalletFeeDefaults(preferredWallet, 'pago_movil', initialCurrency);
     }
 
+    const initialRateSource: ExchangeRateSource =
+      preferManualByDefault && defaultManualRate && defaultManualRate > 0
+        ? 'manual'
+        : officialRate && officialRate > 0
+          ? 'bcv'
+          : 'manual';
+    setRateSource(initialRateSource);
+
+    const initialManualVal =
+      defaultManualRate && defaultManualRate > 0
+        ? defaultManualRate
+        : officialRate && officialRate > 0
+          ? officialRate
+          : subscription.exchangeRate || 0;
+    setCustomRateStr(
+      initialManualVal > 0 ? String(Number(initialManualVal.toFixed(2))) : ''
+    );
+
     const rateForCalc =
-      officialRate || subscription.exchangeRate || defaultManualRate || 1;
-    const subUsd = calcularMontoSuscripcionUsd(
+      initialRateSource === 'manual'
+        ? initialManualVal || officialRate || subscription.exchangeRate || 1
+        : officialRate || subscription.exchangeRate || defaultManualRate || 1;
+
+    const cycleState = obtenerEstadoAbonosSuscripcion(
       subscription,
       officialRate,
       defaultManualRate
@@ -194,42 +282,116 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
     if (initialCurrency === 'VES') {
       const vesAmount =
         subscription.currency === 'VES'
-          ? subscription.amount
-          : Number((subUsd * rateForCalc).toFixed(2));
+          ? cycleState.remainingInSubCurrency
+          : Number((cycleState.remainingUsd * rateForCalc).toFixed(2));
       setAmountInputStr(vesAmount.toFixed(2));
     } else {
-      setAmountInputStr(subUsd.toFixed(2));
+      const usdAmount =
+        subscription.currency === 'VES'
+          ? Number((cycleState.remainingInSubCurrency / rateForCalc).toFixed(2))
+          : cycleState.remainingUsd;
+      setAmountInputStr(usdAmount.toFixed(2));
     }
-  }, [subscription, isOpen, activeWallets, officialRate, defaultManualRate]);
+  }, [
+    subscription,
+    isOpen,
+    editingPartial,
+    activeWallets,
+    officialRate,
+    defaultManualRate,
+    preferManualByDefault,
+  ]);
 
   if (!isOpen || !subscription) return null;
 
-  const baseUsd = calcularMontoSuscripcionUsd(
+  const cycleState = obtenerEstadoAbonosSuscripcion(
     subscription,
     officialRate,
     defaultManualRate
   );
+  const maxAllowedInSubCurrency = editingPartial
+    ? Number(
+        (
+          cycleState.remainingInSubCurrency +
+          editingPartial.amountInSubCurrency
+        ).toFixed(2)
+      )
+    : cycleState.remainingInSubCurrency;
+
   const nextCyclePreview = avanzarFechaSiguienteCiclo(
     subscription.nextBillingDate,
     subscription.frequency
   );
 
+  const resolveActiveRateForFallback = (): number => {
+    if (effectiveRate && effectiveRate > 0) return effectiveRate;
+    return (
+      officialRate ||
+      subscription.exchangeRate ||
+      defaultManualRate ||
+      1
+    );
+  };
+
+  const getSuggestedFullNominal = (
+    targetCurrency: CurrencyCode,
+    rateVal: number | null
+  ): number => {
+    const resolvedRate =
+      rateVal && rateVal > 0 ? rateVal : resolveActiveRateForFallback();
+    const targetSubAmount = editingPartial
+      ? maxAllowedInSubCurrency
+      : cycleState.remainingInSubCurrency;
+
+    if (targetCurrency === 'VES') {
+      return subscription.currency === 'VES'
+        ? targetSubAmount
+        : Number((targetSubAmount * resolvedRate).toFixed(2));
+    }
+    return subscription.currency === 'VES'
+      ? Number((targetSubAmount / resolvedRate).toFixed(2))
+      : targetSubAmount;
+  };
+
+  const recalculateFullNominalIfRateApplies = (
+    nextRate: number | null,
+    targetCurrency: CurrencyCode = currency
+  ) => {
+    if (isEditingPartial || paymentMode !== 'full') return;
+    if (!nextRate || nextRate <= 0) return;
+    const rateAffectsAmount =
+      (subscription.currency !== 'VES' && targetCurrency === 'VES') ||
+      (subscription.currency === 'VES' && targetCurrency === 'USD');
+    if (rateAffectsAmount) {
+      setAmountInputStr(
+        getSuggestedFullNominal(targetCurrency, nextRate).toFixed(2)
+      );
+    }
+  };
+
   const handleCurrencySwitch = (nextCurr: CurrencyCode) => {
     setCurrency(nextCurr);
+    const parsedCustom = Number(customRateStr.replace(',', '.'));
     const rate =
-      (rateSource === 'bcv' && officialRate ? officialRate : null) ||
-      Number(customRateStr.replace(',', '.')) ||
-      subscription.exchangeRate ||
-      1;
+      rateSource === 'manual' && Number.isFinite(parsedCustom) && parsedCustom > 0
+        ? parsedCustom
+        : (rateSource === 'bcv' && officialRate ? officialRate : null) ||
+          (Number.isFinite(parsedCustom) && parsedCustom > 0 ? parsedCustom : null) ||
+          subscription.exchangeRate ||
+          defaultManualRate ||
+          1;
 
-    if (nextCurr === 'VES') {
-      const vesVal =
-        subscription.currency === 'VES'
-          ? subscription.amount
-          : Number((baseUsd * rate).toFixed(2));
-      setAmountInputStr(vesVal.toFixed(2));
+    if (paymentMode === 'full') {
+      setAmountInputStr(getSuggestedFullNominal(nextCurr, rate).toFixed(2));
     } else {
-      setAmountInputStr(baseUsd.toFixed(2));
+      const currVal = Number(amountInputStr.replace(',', '.')) || 0;
+      if (currVal > 0 && nextCurr !== currency) {
+        const converted =
+          nextCurr === 'VES'
+            ? Number((currVal * rate).toFixed(2))
+            : Number((currVal / rate).toFixed(2));
+        setAmountInputStr(converted.toFixed(2));
+      }
     }
   };
 
@@ -239,7 +401,9 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
     if (selectedW) {
       const nextCurr: CurrencyCode = selectedW.currency === 'VES' ? 'VES' : 'USD';
       handleCurrencySwitch(nextCurr);
-      applyWalletFeeDefaults(selectedW, interbankFeeType, nextCurr);
+      if (!isEditingPartial) {
+        applyWalletFeeDefaults(selectedW, interbankFeeType, nextCurr);
+      }
     }
   };
 
@@ -258,17 +422,90 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
     }
   };
 
-    const parsedNominal = Number(amountInputStr.replace(',', '.')) || 0;
+  const handleSwitchPaymentMode = (nextMode: 'full' | 'partial') => {
+    setPaymentMode(nextMode);
+    setError(null);
+    const rate = resolveActiveRateForFallback();
+    if (nextMode === 'full') {
+      setAmountInputStr(getSuggestedFullNominal(currency, rate).toFixed(2));
+    } else {
+      const fullVal = getSuggestedFullNominal(currency, rate);
+      setAmountInputStr((fullVal / 2).toFixed(2));
+    }
+  };
+
+  const parsedNominal = Number(amountInputStr.replace(',', '.')) || 0;
+  const activeRateForPreview = effectiveRate || resolveActiveRateForFallback();
+
   const equivalentUsdPreview =
     currency === 'VES'
-      ? effectiveRate && effectiveRate > 0
-        ? Number((parsedNominal / effectiveRate).toFixed(2))
+      ? activeRateForPreview > 0
+        ? Number((parsedNominal / activeRateForPreview).toFixed(2))
         : 0
       : parsedNominal;
 
+  const creditedInSubCurrencyPreview = (() => {
+    if (subscription.currency === 'USD' || subscription.currency === 'USDT') {
+      return equivalentUsdPreview;
+    }
+    if (currency === 'VES') {
+      return parsedNominal;
+    }
+    return Number((parsedNominal * activeRateForPreview).toFixed(2));
+  })();
+
+  const remainingAfterPreview = Math.max(
+    0,
+    Number(
+      (maxAllowedInSubCurrency - creditedInSubCurrencyPreview).toFixed(2)
+    )
+  );
+
+  const otherPartialsInSub =
+    isEditingPartial && editingPartial
+      ? (subscription.cyclePartialPayments || [])
+          .filter((p) => p.id !== editingPartial.id)
+          .reduce((acc, p) => acc + (Number(p.amountInSubCurrency) || 0), 0)
+      : cycleState.paidInSubCurrency;
+
+  const totalCoveredPreview = Number(
+    (otherPartialsInSub + creditedInSubCurrencyPreview).toFixed(2)
+  );
+
+  let previewNextDate = subscription.nextBillingDate;
+  let previewCarry = 0;
+  let previewCyclesClosed = 0;
+
+  if (totalCoveredPreview >= subscription.amount - 0.01) {
+    let rem = totalCoveredPreview;
+    while (rem >= subscription.amount - 0.01 && previewCyclesClosed < 120) {
+      previewCyclesClosed += 1;
+      previewNextDate = avanzarFechaSiguienteCiclo(
+        previewNextDate,
+        subscription.frequency
+      );
+      rem = Number(Math.max(0, rem - subscription.amount).toFixed(2));
+    }
+    previewCarry = rem > 0.01 ? rem : 0;
+  } else if (!isEditingPartial && paymentMode === 'full') {
+    previewCyclesClosed = 1;
+    previewNextDate = nextCyclePreview;
+    previewCarry = 0;
+  }
+
+  const willCompleteCycle = previewCyclesClosed > 0;
+  const surplusAfterPreview = previewCarry;
+
   const parsedFeeVal = parseNumberInput(interbankFeeValueStr);
   const calculatedInterbankFee = (() => {
-    if (!isInterbankTransfer || parsedNominal <= 0 || parsedFeeVal === null || parsedFeeVal <= 0) {
+    if (
+      isEditingPartial ||
+      alreadyPaidExternally ||
+      !isInterbankTransfer ||
+      parsedNominal <= 0 ||
+      parsedFeeVal === null ||
+      parsedFeeVal <= 0
+    ) {
       return 0;
     }
     if (interbankFeeType === 'pago_movil') {
@@ -289,33 +526,56 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
     e.preventDefault();
     setError(null);
 
-    if (!walletId) {
-      setError('Selecciona una billetera para debitar el pago.');
+    if (!alreadyPaidExternally && !walletId) {
+      setError('Selecciona una billetera para debitar el pago o abono.');
       return;
     }
     if (parsedNominal <= 0) {
       setError('El monto a pagar debe ser mayor que 0.');
       return;
     }
-    if (currency === 'VES' && (!effectiveRate || effectiveRate <= 0)) {
+    if (showRateControls && (!effectiveRate || effectiveRate <= 0)) {
       setError(
-        'Ingresa o actualiza una tasa de cambio válida (Bs/USD) para pagar en Bolívares.'
+        'Ingresa o actualiza una tasa de cambio válida (Bs/USD) para calcular la conversión.'
       );
+      return;
+    }
+
+    if (isEditingPartial && editingPartial && onConfirmEditPartial) {
+      onConfirmEditPartial(subscription.id, editingPartial.id, {
+        date: paidDate,
+        walletId: alreadyPaidExternally ? '' : walletId,
+        currency,
+        amountNominal: parsedNominal,
+        exchangeRate: showRateControls ? effectiveRate : null,
+        exchangeRateSource: currency === 'VES' ? rateSource : 'none',
+        alreadyPaidExternally,
+        notes: notes.trim() || undefined,
+      });
+      onClose();
       return;
     }
 
     onConfirmPay(subscription.id, {
       paidDate,
-      walletId,
+      walletId: alreadyPaidExternally ? '' : walletId,
       currency,
       amountNominal: parsedNominal,
-      exchangeRate: currency === 'VES' ? effectiveRate : null,
+      exchangeRate: showRateControls ? effectiveRate : null,
       exchangeRateSource: currency === 'VES' ? rateSource : 'none',
+      isPartialPayment: paymentMode === 'partial',
+      alreadyPaidExternally,
       notes: notes.trim() || undefined,
-      paymentMethod,
-      isInterbankTransfer,
-      interbankFeeType: isInterbankTransfer ? interbankFeeType : undefined,
-      interbankFeeAmount: isInterbankTransfer ? calculatedInterbankFee : 0,
+      paymentMethod: alreadyPaidExternally ? undefined : paymentMethod,
+      isInterbankTransfer: alreadyPaidExternally ? false : isInterbankTransfer,
+      interbankFeeType:
+        !alreadyPaidExternally && isInterbankTransfer
+          ? interbankFeeType
+          : undefined,
+      interbankFeeAmount:
+        !alreadyPaidExternally && isInterbankTransfer
+          ? calculatedInterbankFee
+          : 0,
     });
     onClose();
   };
@@ -336,10 +596,14 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
             </div>
             <div className="min-w-0">
               <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)] truncate">
-                Registrar Pago · {subscription.name}
+                {isEditingPartial
+                  ? `Editar Abono · ${subscription.name}`
+                  : `Registrar Pago · ${subscription.name}`}
               </h3>
               <p className="text-xs text-[var(--text-secondary)] truncate">
-                Corte: {subscription.nextBillingDate} → Próximo: {nextCyclePreview}
+                {isEditingPartial && editingPartial
+                  ? `Abono registrado: ${formatearMonto(editingPartial.paymentAmountNominal, editingPartial.paymentCurrency, locale)} (${editingPartial.date})`
+                  : `Corte: ${subscription.nextBillingDate} → Próximo: ${nextCyclePreview}`}
               </p>
             </div>
           </div>
@@ -360,8 +624,131 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
             </div>
           )}
 
+          {/* Banner de progreso si ya existen abonos previos en este ciclo */}
+          {cycleState.hasPartialPayments && (
+            <div className="p-3.5 rounded-2xl bg-[var(--pink-light)]/75 border border-[var(--pink-primary)]/35 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-[var(--pink-primary)]">
+                  Abonos acumulados en este ciclo ({cycleState.progressPct}%)
+                </span>
+                <span className="font-mono-tabular font-bold text-[var(--text-primary)]">
+                  Resta:{' '}
+                  {formatearMonto(
+                    cycleState.remainingInSubCurrency,
+                    subscription.currency,
+                    locale
+                  )}
+                </span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-[var(--surface)] overflow-hidden">
+                <div
+                  className="h-full bg-[var(--pink-primary)] transition-all"
+                  style={{ width: `${cycleState.progressPct}%` }}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+                <span>
+                  Abonado:{' '}
+                  <strong className="font-mono-tabular text-[var(--text-primary)]">
+                    {formatearMonto(
+                      cycleState.paidInSubCurrency,
+                      subscription.currency,
+                      locale
+                    )}
+                  </strong>
+                </span>
+                <span>
+                  Total ciclo:{' '}
+                  <strong className="font-mono-tabular text-[var(--text-primary)]">
+                    {formatearMonto(
+                      cycleState.totalInSubCurrency,
+                      subscription.currency,
+                      locale
+                    )}
+                  </strong>
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Selector de modalidad: Liquidar Total/Restante vs. Abono Parcial */}
+          {!isEditingPartial && (
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
+              <button
+                type="button"
+                onClick={() => handleSwitchPaymentMode('full')}
+                className={`py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  paymentMode === 'full'
+                    ? 'bg-[var(--pink-primary)] text-white shadow-xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {cycleState.hasPartialPayments
+                  ? 'Liquidar Saldo Restante'
+                  : 'Pagar Ciclo Completo'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchPaymentMode('partial')}
+                className={`py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  paymentMode === 'partial'
+                    ? 'bg-[var(--pink-primary)] text-white shadow-xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Hacer Abono Parcial
+              </button>
+            </div>
+          )}
+
+          {/* Selector de origen: Descontar de billetera vs. Lo pagué antes */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
+              <span className="text-xs font-bold text-[var(--text-primary)]">
+                Origen del pago
+              </span>
+              <div className="inline-flex p-0.5 bg-[var(--surface)] rounded-xl border border-[var(--border-hairline)]">
+                <button
+                  type="button"
+                  onClick={() => setAlreadyPaidExternally(false)}
+                  className={`py-1 px-2.5 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                    !alreadyPaidExternally
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  Descontar de billetera
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAlreadyPaidExternally(true)}
+                  className={`py-1 px-2.5 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                    alreadyPaidExternally
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  Lo pagué antes
+                </button>
+              </div>
+            </div>
+
+            {alreadyPaidExternally && (
+              <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-2">
+                <Info className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  Modo <strong>Lo pagué antes</strong>: registra este pago o abono (y cualquier excedente a favor) en la suscripción sin crear egreso ni descontar saldo de tus billeteras.
+                </span>
+              </div>
+            )}
+          </div>
+
           {/* 1. Fecha de pago y Cuenta (Antes del monto) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div
+            className={`grid grid-cols-1 ${
+              !alreadyPaidExternally ? 'sm:grid-cols-2' : ''
+            } gap-3.5`}
+          >
             <div>
               <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1.5">
                 Fecha de pago *
@@ -375,22 +762,24 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1.5">
-                Cuenta a debitar *
-              </label>
-              <select
-                value={walletId}
-                onChange={(e) => handleWalletChange(e.target.value)}
-                className="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
-              >
-                {activeWallets.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name} ({w.currency})
-                  </option>
-                ))}
-              </select>
-            </div>
+            {!alreadyPaidExternally && (
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1.5">
+                  Cuenta a debitar *
+                </label>
+                <select
+                  value={walletId}
+                  onChange={(e) => handleWalletChange(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)]"
+                >
+                  {activeWallets.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} ({w.currency})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {/* 2. Tarjeta Principal de Monto y Moneda */}
@@ -398,10 +787,14 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div>
                 <label className="text-xs font-bold text-[var(--text-secondary)] uppercase tracking-wider block">
-                  Monto a debitar *
+                  {paymentMode === 'partial'
+                    ? 'Monto del abono *'
+                    : 'Monto a debitar *'}
                 </label>
                 <span className="text-[11px] text-[var(--text-secondary)]">
-                  Pactado: {formatearMonto(subscription.amount, subscription.currency, locale)}
+                  {cycleState.hasPartialPayments
+                    ? `Pendiente: ${formatearMonto(cycleState.remainingInSubCurrency, subscription.currency, locale)} (de ${formatearMonto(subscription.amount, subscription.currency, locale)})`
+                    : `Pactado: ${formatearMonto(subscription.amount, subscription.currency, locale)}`}
                 </span>
               </div>
               <div className="inline-flex p-0.5 bg-[var(--surface)] border border-[var(--border-input)] rounded-xl">
@@ -444,6 +837,82 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
               />
             </div>
 
+            {(paymentMode === 'partial' || isEditingPartial || surplusAfterPreview > 0.01) && (
+              <div className="space-y-2">
+                {paymentMode === 'partial' && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[var(--text-secondary)]">Atajos:</span>
+                      {[
+                        { label: '25%', factor: 0.25 },
+                        { label: '50%', factor: 0.5 },
+                        { label: 'Restante', factor: 1 },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            const fullVal = getSuggestedFullNominal(
+                              currency,
+                              effectiveRate
+                            );
+                            setAmountInputStr(
+                              (fullVal * preset.factor).toFixed(2)
+                            );
+                          }}
+                          className="px-2 py-0.5 rounded-md font-semibold bg-[var(--surface)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--pink-primary)] transition-colors"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                    {!willCompleteCycle && (
+                      <span className="font-mono-tabular font-semibold text-[var(--pink-primary)]">
+                        Quedará pendiente:{' '}
+                        {formatearMonto(
+                          remainingAfterPreview,
+                          subscription.currency,
+                          locale
+                        )}
+                      </span>
+                    )}
+                    {willCompleteCycle && surplusAfterPreview <= 0.01 && (
+                      <span className="font-mono-tabular font-semibold text-emerald-600 dark:text-emerald-400">
+                        Completa{' '}
+                        {previewCyclesClosed > 1
+                          ? `${previewCyclesClosed} ciclos`
+                          : 'el ciclo'}{' '}
+                        → {previewNextDate}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {surplusAfterPreview > 0.01 && (
+                  <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-800 dark:text-emerald-300 flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      Completa{' '}
+                      <strong>
+                        {previewCyclesClosed > 1
+                          ? `${previewCyclesClosed} ciclos`
+                          : 'este ciclo'}
+                      </strong>{' '}
+                      (próximo cobro: <strong className="font-mono-tabular">{previewNextDate}</strong>) y guarda{' '}
+                      <strong className="font-mono-tabular">
+                        {formatearMonto(
+                          surplusAfterPreview,
+                          subscription.currency,
+                          locale
+                        )}
+                      </strong>{' '}
+                      como saldo a favor para el siguiente corte.
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
             {currency === 'VES' && (
               <UsdToVesHelper
                 officialRate={officialRate}
@@ -452,6 +921,13 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
                 rateSource={rateSource === 'manual' ? 'manual' : 'bcv'}
                 locale={locale}
                 compact
+                onRateChange={(usedRate, src) => {
+                  setRateSource(src);
+                  if (src === 'manual') {
+                    setCustomRateStr(String(usedRate));
+                  }
+                  recalculateFullNominalIfRateApplies(usedRate);
+                }}
                 onApplyVesAmount={(vesStr, usedRate, src) => {
                   setAmountInputStr(vesStr);
                   setRateSource(src);
@@ -462,7 +938,7 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
               />
             )}
 
-            {currency === 'VES' && (
+            {showRateControls && (
               <div className="pt-2.5 border-t border-[var(--border-hairline)] space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-1.5 text-[var(--text-secondary)]">
@@ -472,8 +948,8 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
                         type="button"
                         onClick={() => {
                           setRateSource('bcv');
-                          if (officialRate && subscription.currency === 'USD') {
-                            setAmountInputStr((baseUsd * officialRate).toFixed(2));
+                          if (officialRate && officialRate > 0) {
+                            recalculateFullNominalIfRateApplies(officialRate);
                           }
                         }}
                         className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
@@ -486,7 +962,31 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setRateSource('manual')}
+                        onClick={() => {
+                          setRateSource('manual');
+                          const parsedCur = Number(
+                            customRateStr.replace(',', '.')
+                          );
+                          const fallbackMan =
+                            Number.isFinite(parsedCur) && parsedCur > 0
+                              ? parsedCur
+                              : defaultManualRate && defaultManualRate > 0
+                                ? defaultManualRate
+                                : officialRate && officialRate > 0
+                                  ? officialRate
+                                  : 0;
+                          if (
+                            (!customRateStr || !Number.isFinite(parsedCur) || parsedCur <= 0) &&
+                            fallbackMan > 0
+                          ) {
+                            setCustomRateStr(
+                              String(Number(fallbackMan.toFixed(2)))
+                            );
+                          }
+                          if (fallbackMan > 0) {
+                            recalculateFullNominalIfRateApplies(fallbackMan);
+                          }
+                        }}
                         className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
                           rateSource === 'manual'
                             ? 'bg-[var(--pink-primary)] text-white'
@@ -498,7 +998,9 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
                     </div>
                   </div>
                   <span className="font-mono-tabular font-bold text-[var(--text-primary)]">
-                    ≈ {formatearMonto(equivalentUsdPreview, 'USD', locale)}
+                    {currency === 'VES'
+                      ? `≈ ${formatearMonto(equivalentUsdPreview, 'USD', locale)}`
+                      : `≈ ${formatearMonto(creditedInSubCurrencyPreview, subscription.currency, locale)}`}
                   </span>
                 </div>
 
@@ -507,7 +1009,14 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
                     type="text"
                     inputMode="decimal"
                     value={customRateStr}
-                    onChange={(e) => setCustomRateStr(sanitizeDecimalInput(e.target.value))}
+                    onChange={(e) => {
+                      const clean = sanitizeDecimalInput(e.target.value);
+                      setCustomRateStr(clean);
+                      const parsed = Number(clean.replace(',', '.'));
+                      if (Number.isFinite(parsed) && parsed > 0) {
+                        recalculateFullNominalIfRateApplies(parsed);
+                      }
+                    }}
                     placeholder="Ej: 65.50"
                     className="w-full px-3 py-1.5 text-xs font-mono-tabular rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
                   />
@@ -517,6 +1026,7 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
           </div>
 
           {/* 3. Comisión Bancaria y Método de Pago */}
+          {!isEditingPartial && !alreadyPaidExternally && (
           <div className="p-3.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[var(--text-primary)]">
@@ -655,30 +1165,37 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
               </div>
             )}
           </div>
+          )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                Método de pago
-              </label>
-              <select
-                value={paymentMethod}
-                onChange={(e) => handleSelectPaymentMethod(e.target.value)}
-                className="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
-              >
-                {[
-                  'Pago Móvil',
-                  'Transferencia',
-                  'Tarjeta / Débito',
-                  'Zelle / Digital',
-                  'Efectivo',
-                ].map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div
+            className={`grid grid-cols-1 ${
+              !alreadyPaidExternally ? 'sm:grid-cols-2' : ''
+            } gap-3`}
+          >
+            {!alreadyPaidExternally && (
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  Método de pago
+                </label>
+                <select
+                  value={paymentMethod}
+                  onChange={(e) => handleSelectPaymentMethod(e.target.value)}
+                  className="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl bg-[var(--surface)] border border-[var(--border-input)] text-[var(--text-primary)]"
+                >
+                  {[
+                    'Pago Móvil',
+                    'Transferencia',
+                    'Tarjeta / Débito',
+                    'Zelle / Digital',
+                    'Efectivo',
+                  ].map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
@@ -704,10 +1221,20 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
             </button>
             <button
               type="submit"
-              className="px-5 py-2.5 text-xs font-bold rounded-xl bg-[var(--pink-primary)] text-white hover:bg-[var(--pink-dark)] flex items-center gap-1.5 shadow-sm"
+              className="px-5 py-2.5 text-xs font-bold rounded-xl bg-[var(--pink-primary)] text-white hover:bg-[var(--pink-dark)] flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0"
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>Confirmar Pago</span>
+              <span>
+                {isEditingPartial
+                  ? 'Guardar Cambios del Abono'
+                  : alreadyPaidExternally
+                    ? willCompleteCycle
+                      ? 'Registrar Pago (Ya pagado)'
+                      : 'Registrar Abono (Ya pagado)'
+                    : willCompleteCycle
+                      ? 'Confirmar Pago'
+                      : 'Confirmar Abono'}
+              </span>
             </button>
           </div>
         </form>
@@ -815,6 +1342,7 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
   autoOpenTrigger,
 }) => {
   const subscriptions = appData.subscriptions || [];
+  const { displayMonto } = usePrivacyMode();
   const activeWallets = useMemo(
     () =>
       (appData.wallets || []).filter(
@@ -872,9 +1400,13 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
     'all' | 'active' | 'alert' | 'paused'
   >('all');
 
-  // Estado del modal de pago
+  // Estado del modal de pago y edición de abono
   const [payingSubscription, setPayingSubscription] =
     useState<Subscription | null>(null);
+  const [editingPartialTarget, setEditingPartialTarget] = useState<{
+    sub: Subscription;
+    partial: SubscriptionPartialPayment;
+  } | null>(null);
 
   const summary = useMemo(
     () =>
@@ -1038,24 +1570,153 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
     payment: PaySubscriptionInput
   ) => {
     const targetSub = subscriptions.find((s) => s.id === subId);
-    const nextDate = targetSub
+    const prevState = targetSub
+      ? obtenerEstadoAbonosSuscripcion(
+          targetSub,
+          officialRate,
+          appData.settings.defaultExchangeRate
+        )
+      : null;
+
+    let completedCycle = true;
+    let remainingAfter = 0;
+    let carryOverAfter = 0;
+    let nextDate = targetSub
       ? avanzarFechaSiguienteCiclo(
           targetSub.nextBillingDate,
           targetSub.frequency
         )
       : '';
 
+    if (targetSub && prevState) {
+      const rateForCalc =
+        payment.exchangeRate && payment.exchangeRate > 0
+          ? payment.exchangeRate
+          : officialRate ||
+            appData.settings.defaultExchangeRate ||
+            targetSub.exchangeRate ||
+            1;
+      const paidUsd =
+        payment.currency === 'VES'
+          ? payment.amountNominal / rateForCalc
+          : payment.amountNominal;
+      const credited =
+        targetSub.currency === 'USD' || targetSub.currency === 'USDT'
+          ? paidUsd
+          : payment.currency === 'VES'
+            ? payment.amountNominal
+            : payment.amountNominal * rateForCalc;
+
+      const totalCovered = Number(
+        (prevState.paidInSubCurrency + credited).toFixed(2)
+      );
+
+      if (totalCovered >= targetSub.amount - 0.01) {
+        completedCycle = true;
+        let rem = totalCovered;
+        let curDate = targetSub.nextBillingDate;
+        let iter = 0;
+        while (rem >= targetSub.amount - 0.01 && iter < 120) {
+          iter += 1;
+          curDate = avanzarFechaSiguienteCiclo(curDate, targetSub.frequency);
+          rem = Number(Math.max(0, rem - targetSub.amount).toFixed(2));
+        }
+        nextDate = curDate;
+        carryOverAfter = rem > 0.01 ? rem : 0;
+      } else if (payment.isPartialPayment) {
+        completedCycle = false;
+        remainingAfter = Math.max(
+          0,
+          Number((prevState.remainingInSubCurrency - credited).toFixed(2))
+        );
+      }
+    }
+
     setAppData((prev) =>
       registrarPagoSuscripcionEnAppData(prev, subId, payment, officialRate)
     );
+
+    const isExternal = Boolean(payment.alreadyPaidExternally);
     const feeMsg =
-      payment.isInterbankTransfer && payment.interbankFeeAmount && payment.interbankFeeAmount > 0
+      !isExternal &&
+      payment.isInterbankTransfer &&
+      payment.interbankFeeAmount &&
+      payment.interbankFeeAmount > 0
         ? ` (+ comisión bancaria de ${formatearMonto(payment.interbankFeeAmount, payment.currency, locale)})`
         : '';
+
+    const carryMsg =
+      carryOverAfter > 0.01 && targetSub
+        ? ` y guardó ${formatearMonto(carryOverAfter, targetSub.currency, locale)} a favor`
+        : '';
+
+    if (completedCycle) {
+      showToast(
+        isExternal
+          ? `Pago externo registrado (sin afectar billeteras). Próximo cobro: ${nextDate}${carryMsg}.`
+          : `Pago (${payment.paymentMethod || 'Suscripción'})${feeMsg} registrado en tu billetera. Próximo cobro: ${nextDate}${carryMsg}.`,
+        'success'
+      );
+    } else if (targetSub) {
+      showToast(
+        isExternal
+          ? `Abono externo registrado (sin afectar billeteras). Resta por pagar ${formatearMonto(remainingAfter, targetSub.currency, locale)} para el corte ${targetSub.nextBillingDate}.`
+          : `Abono registrado en tu billetera${feeMsg}. Resta por pagar ${formatearMonto(remainingAfter, targetSub.currency, locale)} para el corte ${targetSub.nextBillingDate}.`,
+        'success'
+      );
+    }
+  };
+
+  const handleConfirmEditPartial = (
+    subId: string,
+    partialId: string,
+    changes: UpdateSubscriptionPartialInput
+  ) => {
+    setAppData((prev) =>
+      editarAbonoSuscripcionEnAppData(
+        prev,
+        subId,
+        partialId,
+        changes,
+        officialRate
+      )
+    );
     showToast(
-      `Pago (${payment.paymentMethod || 'Suscripción'})${feeMsg} registrado en tu billetera. El próximo cobro avanzó al ${nextDate}.`,
+      changes.alreadyPaidExternally
+        ? 'Abono actualizado (sin descontar de billetera).'
+        : 'Abono actualizado junto con su movimiento en billetera.',
       'success'
     );
+  };
+
+  const handleDeletePartial = (
+    sub: Subscription,
+    partial: SubscriptionPartialPayment
+  ) => {
+    const hasLinkedTxn = Boolean(partial.linkedTransactionId);
+    const extraMsg = hasLinkedTxn
+      ? 'También se eliminará el egreso vinculado de tu billetera.'
+      : partial.isCarryOverCredit
+        ? 'Este saldo a favor no tiene egreso vinculado y no modificará tus billeteras.'
+        : 'Este abono fue marcado como "Lo pagué antes" y no modificará tus billeteras.';
+
+    setConfirmDialog({
+      title: 'Eliminar abono de suscripción',
+      message: `¿Deseas eliminar el abono del ${partial.date} por ${formatearMonto(
+        partial.paymentAmountNominal,
+        partial.paymentCurrency,
+        locale
+      )} en "${sub.name}"? ${extraMsg}`,
+      confirmLabel: 'Sí, eliminar abono',
+      danger: true,
+      onConfirm: () => {
+        setAppData((prev) =>
+          eliminarAbonoSuscripcionEnAppData(prev, sub.id, partial.id)
+        );
+        setConfirmDialog(null);
+        showToast('Abono eliminado y saldo actualizado.', 'info');
+      },
+    });
   };
 
   const getCategoryName = (catId: string): string =>
@@ -1119,7 +1780,7 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
             <Wallet className="w-4 h-4 text-[var(--income-color)]" />
           </div>
           <div className="text-2xl font-bold font-mono-tabular text-[var(--text-primary)]">
-            {formatearMonto(
+            {displayMonto(
               resumenMes.dineroDisponibleEstimadoUsd,
               'USD',
               locale
@@ -1136,7 +1797,7 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
             <RefreshCw className="w-4 h-4 text-[var(--expense-color)]" />
           </div>
           <div className="text-2xl font-bold font-mono-tabular text-[var(--expense-color)]">
-            -{formatearMonto(summary.impactoProyectadoMesUsd, 'USD', locale)}
+            -{displayMonto(summary.impactoProyectadoMesUsd, 'USD', locale)}
           </div>
           <p className="text-[11px] text-[var(--text-secondary)]">
             {summary.activasCount} activa(s) · Restan solo al Saldo Proyectado del mes.
@@ -1149,7 +1810,7 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
             <Layers className="w-4 h-4 text-[var(--pink-primary)]" />
           </div>
           <div className="text-2xl font-bold font-mono-tabular text-[var(--pink-primary)]">
-            {formatearMonto(resumenMes.saldoProyectadoUsd, 'USD', locale)}
+            {displayMonto(resumenMes.saldoProyectadoUsd, 'USD', locale)}
           </div>
           <p className="text-[11px] text-[var(--text-secondary)]">
             Disponible tras descontar tus suscripciones activas y pendientes.
@@ -1174,7 +1835,7 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
           </div>
           <p className="text-[11px] text-[var(--text-secondary)]">
             Costo mensual equiv.:{' '}
-            {formatearMonto(summary.gastoMensualEquivalenteUsd, 'USD', locale)}/mes
+            {displayMonto(summary.gastoMensualEquivalenteUsd, 'USD', locale)}/mes
           </p>
         </div>
       </div>
@@ -1557,6 +2218,13 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
                 subscription: sub,
                 effectiveAmountUsd,
                 effectiveAmountVes,
+                paidInSubCurrency,
+                remainingInSubCurrency,
+                remainingUsd,
+                remainingVes,
+                progressPct,
+                hasPartialPayments,
+                partialPayments,
                 daysUntilBilling,
                 alertState,
                 isWithinAlertWindow,
@@ -1637,17 +2305,126 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
 
                       <div className="text-right shrink-0">
                         <div className="text-lg font-bold font-mono-tabular text-[var(--text-primary)]">
-                          {formatearMonto(sub.amount, sub.currency, locale)}
+                          {hasPartialPayments
+                            ? displayMonto(
+                                remainingInSubCurrency,
+                                sub.currency,
+                                locale
+                              )
+                            : displayMonto(sub.amount, sub.currency, locale)}
                         </div>
-                        <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-                          {sub.currency === 'VES'
-                            ? `≈ ${formatearMonto(effectiveAmountUsd, 'USD', locale)}`
-                            : effectiveAmountVes
-                              ? `≈ ${formatearMonto(effectiveAmountVes, 'VES', locale)}`
-                              : ''}
-                        </div>
+                        {hasPartialPayments ? (
+                          <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                            Resta de{' '}
+                            {displayMonto(sub.amount, sub.currency, locale)}
+                          </div>
+                        ) : (
+                          <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                            {sub.currency === 'VES'
+                              ? `≈ ${displayMonto(effectiveAmountUsd, 'USD', locale)}`
+                              : effectiveAmountVes
+                                ? `≈ ${displayMonto(effectiveAmountVes, 'VES', locale)}`
+                                : ''}
+                          </div>
+                        )}
                       </div>
                     </div>
+
+                    {/* Barra de progreso si tiene abonos o saldo a favor en este ciclo */}
+                    {hasPartialPayments && (
+                      <div className="p-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-semibold text-[var(--pink-primary)]">
+                            {partialPayments.length > 0 &&
+                            partialPayments.every((p) => p.isCarryOverCredit)
+                              ? 'Saldo a favor:'
+                              : 'Abonado:'}{' '}
+                            <span className="font-mono-tabular">
+                              {displayMonto(
+                                paidInSubCurrency,
+                                sub.currency,
+                                locale
+                              )}
+                            </span>
+                          </span>
+                          <span className="font-mono-tabular font-bold text-[var(--text-primary)]">
+                            {progressPct}%
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
+                          <div
+                            className="h-full bg-[var(--pink-primary)] transition-all"
+                            style={{ width: `${progressPct}%` }}
+                          />
+                        </div>
+                        {partialPayments.length > 0 && (
+                          <div className="space-y-1 pt-1">
+                            {partialPayments.map((ab) => (
+                              <div
+                                key={ab.id}
+                                className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg text-[11px] bg-[var(--surface)] border border-[var(--border-hairline)]"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-1.5 font-mono-tabular text-[var(--text-primary)] font-semibold">
+                                    <span>{ab.date}</span>
+                                    <span className="text-[var(--text-secondary)]">·</span>
+                                    <span>
+                                      {displayMonto(
+                                        ab.paymentAmountNominal,
+                                        ab.paymentCurrency,
+                                        locale
+                                      )}
+                                    </span>
+                                    {ab.paymentCurrency !== sub.currency && (
+                                      <span className="text-[10px] font-normal text-[var(--text-secondary)]">
+                                        ({displayMonto(ab.amountInSubCurrency, sub.currency, locale)}
+                                        {ab.exchangeRate ? ` @ ${formatearTasa(ab.exchangeRate, locale)}` : ''})
+                                      </span>
+                                    )}
+                                    {ab.isCarryOverCredit ? (
+                                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[9px] font-sans font-bold">
+                                        Saldo a favor
+                                      </span>
+                                    ) : (ab.alreadyPaidExternally || !ab.linkedTransactionId) ? (
+                                      <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[9px] font-sans font-bold">
+                                        Pagado antes
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  {ab.notes && (
+                                    <div className="text-[10px] text-[var(--text-secondary)] truncate">
+                                      {ab.notes}
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditingPartialTarget({ sub, partial: ab })
+                                    }
+                                    title="Modificar abono"
+                                    aria-label={`Modificar abono del ${ab.date}`}
+                                    className="p-1 rounded-md text-[var(--text-secondary)] hover:text-[var(--pink-primary)] hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
+                                  >
+                                    <Edit3 className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeletePartial(sub, ab)}
+                                    title="Eliminar abono"
+                                    aria-label={`Eliminar abono del ${ab.date}`}
+                                    className="p-1 rounded-md text-[var(--text-secondary)] hover:text-[var(--expense-color)] hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Detalles de Próximo Cobro, Alerta y Estado en Proyección */}
                     <div className="pt-2.5 border-t border-[var(--border-divider)] space-y-1.5 text-xs">
@@ -1682,10 +2459,25 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
                           {isPaused
                             ? 'Sin impacto (Pausada)'
                             : isPendingThisMonth
-                              ? `Resta ${formatearMonto(effectiveAmountUsd, 'USD', locale)} al Proyectado`
+                              ? `Resta ${displayMonto(
+                                  hasPartialPayments
+                                    ? remainingUsd
+                                    : effectiveAmountUsd,
+                                  'USD',
+                                  locale
+                                )} al Proyectado`
                               : 'Cubierta en el mes actual'}
                         </span>
                       </div>
+
+                      {sub.currency === 'USD' && remainingVes && hasPartialPayments && (
+                        <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                          <span>Restante en Bs:</span>
+                          <span className="font-mono-tabular font-semibold">
+                            ≈ {displayMonto(remainingVes, 'VES', locale)}
+                          </span>
+                        </div>
+                      )}
 
                       <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
                         <span>
@@ -1706,7 +2498,11 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
                       className="w-full py-2 px-3 rounded-xl bg-[var(--pink-primary)] text-white text-xs font-semibold hover:bg-[var(--pink-dark)] transition-colors flex items-center justify-center gap-1.5"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Registrar Pago (Avanzar Ciclo)</span>
+                      <span>
+                        {hasPartialPayments
+                          ? `Abonar / Completar (${displayMonto(remainingInSubCurrency, sub.currency, locale)})`
+                          : 'Pagar / Abonar Ciclo'}
+                      </span>
                     </button>
 
                     <div className="flex items-center justify-between gap-2">
@@ -1754,17 +2550,22 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
         )}
       </div>
 
-      {/* Modal de Confirmación de Pago */}
+      {/* Modal de Confirmación de Pago / Edición de Abono */}
       <PaySubscriptionModal
-        isOpen={Boolean(payingSubscription)}
-        onClose={() => setPayingSubscription(null)}
-        subscription={payingSubscription}
+        isOpen={Boolean(payingSubscription || editingPartialTarget)}
+        onClose={() => {
+          setPayingSubscription(null);
+          setEditingPartialTarget(null);
+        }}
+        subscription={editingPartialTarget?.sub || payingSubscription}
+        editingPartial={editingPartialTarget?.partial || null}
         wallets={appData.wallets || []}
         officialRate={officialRate}
         defaultManualRate={appData.settings.defaultExchangeRate}
         preferManualByDefault={appData.settings.preferManualRateByDefault}
         locale={locale}
         onConfirmPay={handleConfirmPaySubscription}
+        onConfirmEditPartial={handleConfirmEditPartial}
       />
     </div>
   );

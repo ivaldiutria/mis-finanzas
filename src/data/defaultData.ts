@@ -24,6 +24,8 @@ export const INITIAL_SETTINGS: AppSettings = {
   lastOfficialRateTime: null,
   lastOfficialRateUpdatedAt: null,
   lastSuccessfulFetchAt: null,
+  pendingOfficialRate: null,
+  pendingOfficialRateDate: null,
   startingBalanceUsd: 0,
   trackingStartDate: '2026-01-01',
   numberFormatLocale: 'es-VE',
@@ -39,6 +41,7 @@ export const INITIAL_CATEGORIES: Category[] = [
   { id: 'cat_inc_commissions', name: 'Comisiones', type: 'income', color: '#B76E79', icon: 'TrendingUp', active: true, isDefault: true },
   { id: 'cat_inc_bonus', name: 'Bonificaciones', type: 'income', color: '#C86D85', icon: 'Award', active: true, isDefault: true },
   { id: 'cat_inc_gifts', name: 'Regalos', type: 'income', color: '#D48C9E', icon: 'Gift', active: true, isDefault: true },
+  { id: 'cat_inc_reconciliation', name: 'Ajuste / Conciliación', type: 'income', color: '#10B981', icon: 'Scale', active: true, isDefault: true },
   { id: 'cat_inc_other', name: 'Otros ingresos', type: 'income', color: '#9E8B92', icon: 'PlusCircle', active: true, isDefault: true },
 
   // Categorías de Gastos
@@ -61,6 +64,7 @@ export const INITIAL_CATEGORIES: Category[] = [
   { id: 'cat_exp_gifts', name: 'Regalos', type: 'expense', color: '#DB8A9E', icon: 'Gift', active: true, isDefault: true },
   { id: 'cat_exp_personal', name: 'Compras personales', type: 'expense', color: '#CC788E', icon: 'ShoppingBag', active: true, isDefault: true },
   { id: 'cat_exp_bank_fees', name: 'Comisiones Bancarias', type: 'expense', color: '#E11D48', icon: 'Landmark', active: true, isDefault: true },
+  { id: 'cat_exp_reconciliation', name: 'Ajuste / Conciliación', type: 'expense', color: '#F59E0B', icon: 'Scale', active: true, isDefault: true },
   { id: 'cat_exp_other', name: 'Otros gastos', type: 'expense', color: '#8E7C83', icon: 'MoreHorizontal', active: true, isDefault: true },
 
   // Categorías de Ahorros
@@ -147,12 +151,16 @@ export function createInitialAppData(): AppDataSchema {
     rateHistory: [],
     wishlist: [],
     creditPurchases: [],
+    creditLineLimits: [],
     p2pOperations: [],
+    p2pContacts: [],
     subscriptions: [],
     appCredits: [],
     marketLists: [],
     walletTransfers: [],
     assets: [],
+    plants: [],
+    tasks: [],
     romanceFund: {
       balanceUsd: 0,
       movements: [],

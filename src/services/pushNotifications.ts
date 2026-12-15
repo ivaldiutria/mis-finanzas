@@ -8,7 +8,9 @@ import {
   Debt,
   NavigationSection,
   P2POperation,
+  PlantItem,
   Subscription,
+  TaskItem,
   Transaction,
 } from '../types/finance';
 import { formatearMonto } from './bcvApi';
@@ -32,7 +34,9 @@ export type PushReminderKind =
   | 'app_credit'
   | 'subscription'
   | 'pending_expense'
-  | 'debt_payable';
+  | 'debt_payable'
+  | 'plant_care'
+  | 'task';
 
 export type PushReminderUrgency = 'overdue' | 'due_today' | 'upcoming';
 
@@ -54,6 +58,16 @@ export interface PushNotificationConfig {
   /** 5. Deudas por Pagar y Compromisos P2P por Entregar */
   notifyDebtsPayable: boolean;
   debtPayableDaysBefore: number;
+  /** 6. Riego y cuidado de Mis Matas */
+  notifyPlants: boolean;
+  plantDaysBefore: number;
+  plantNotifyFertilizing: boolean;
+  /** Hora sugerida para avisos de riego (HH:MM en 24h, ej. "08:00") */
+  plantReminderTime: string;
+  /** 7. Tareas y pendientes del hogar */
+  notifyTasks: boolean;
+  /** Hora predeterminada para tareas con fecha pero sin hora específica (HH:MM en 24h, ej. "09:00") */
+  taskDefaultReminderTime: string;
   /** Incluir egresos pendientes con fecha ya vencida */
   notifyOverdue: boolean;
   /** Mostrar todos los pagos/egresos pendientes en la cola de notificaciones aunque falten más días */
@@ -77,6 +91,8 @@ export interface PushReminderItem {
   appNameOrService: string;
   installmentNumber?: number;
   totalInstallments?: number;
+  /** Hora preferida opcional (HH:MM) para disparar el aviso (usado en plantas) */
+  preferredTime?: string;
 }
 
 export interface PushEnvironmentStatus {
@@ -108,6 +124,12 @@ export const DEFAULT_PUSH_CONFIG: PushNotificationConfig = {
   pendingExpenseDaysBefore: 7,
   notifyDebtsPayable: true,
   debtPayableDaysBefore: 7,
+  notifyPlants: true,
+  plantDaysBefore: 0,
+  plantNotifyFertilizing: true,
+  plantReminderTime: '08:00',
+  notifyTasks: true,
+  taskDefaultReminderTime: '09:00',
   notifyOverdue: true,
   showAllPendingInQueue: true,
 };
@@ -115,6 +137,13 @@ export const DEFAULT_PUSH_CONFIG: PushNotificationConfig = {
 function sanitizeDays(value: unknown, fallback: number): number {
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 60) {
     return Math.round(value);
+  }
+  return fallback;
+}
+
+function sanitizeTimeHHMM(value: unknown, fallback: string): string {
+  if (typeof value === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(value)) {
+    return value;
   }
   return fallback;
 }
@@ -175,6 +204,30 @@ export function loadPushNotificationConfig(): PushNotificationConfig {
       debtPayableDaysBefore: sanitizeDays(
         parsed.debtPayableDaysBefore,
         DEFAULT_PUSH_CONFIG.debtPayableDaysBefore
+      ),
+      notifyPlants:
+        typeof parsed.notifyPlants === 'boolean'
+          ? parsed.notifyPlants
+          : DEFAULT_PUSH_CONFIG.notifyPlants,
+      plantDaysBefore: sanitizeDays(
+        parsed.plantDaysBefore,
+        DEFAULT_PUSH_CONFIG.plantDaysBefore
+      ),
+      plantNotifyFertilizing:
+        typeof parsed.plantNotifyFertilizing === 'boolean'
+          ? parsed.plantNotifyFertilizing
+          : DEFAULT_PUSH_CONFIG.plantNotifyFertilizing,
+      plantReminderTime: sanitizeTimeHHMM(
+        parsed.plantReminderTime,
+        DEFAULT_PUSH_CONFIG.plantReminderTime
+      ),
+      notifyTasks:
+        typeof parsed.notifyTasks === 'boolean'
+          ? parsed.notifyTasks
+          : DEFAULT_PUSH_CONFIG.notifyTasks,
+      taskDefaultReminderTime: sanitizeTimeHHMM(
+        parsed.taskDefaultReminderTime,
+        DEFAULT_PUSH_CONFIG.taskDefaultReminderTime
       ),
       notifyOverdue:
         typeof parsed.notifyOverdue === 'boolean'
@@ -263,6 +316,10 @@ export function getPushReminderKindLabel(kind: PushReminderKind): string {
       return 'Egreso Pendiente';
     case 'debt_payable':
       return 'Deuda por Pagar';
+    case 'plant_care':
+      return 'Riego de Matas';
+    case 'task':
+      return 'Tareas del Hogar';
   }
 }
 
@@ -706,6 +763,221 @@ export function scanPushReminders(
     }
   }
 
+  // 6. Escanear Riego y Abono de Mis Matas (`appData.plants`)
+  if (config.notifyPlants) {
+    const plants: PlantItem[] = appData.plants ?? [];
+    for (const plant of plants) {
+      if (plant.notifyWatering === false) continue;
+
+      const preferredTime = plant.reminderTime || config.plantReminderTime || '08:00';
+
+      // 6a. Riego programado
+      if (plant.nextWateringDate && /^\d{4}-\d{2}-\d{2}$/.test(plant.nextWateringDate)) {
+        const daysUntilWater = calculateDaysUntilDue(plant.nextWateringDate, todayIso);
+        const withinWindow =
+          (daysUntilWater < 0 && config.notifyOverdue) ||
+          (daysUntilWater >= 0 && daysUntilWater <= config.plantDaysBefore);
+
+        if (withinWindow) {
+          const urgency: PushReminderUrgency =
+            daysUntilWater < 0
+              ? 'overdue'
+              : daysUntilWater === 0
+                ? 'due_today'
+                : 'upcoming';
+
+          const formattedDate = formatDateReadable(plant.nextWateringDate);
+          const absDays = Math.abs(daysUntilWater);
+          const timingText =
+            daysUntilWater < 0
+              ? absDays === 1
+                ? `Atrasado 1 día (${formattedDate})`
+                : `Atrasado ${absDays} días (${formattedDate})`
+              : daysUntilWater === 0
+                ? `Toca regar HOY (${formattedDate})`
+                : daysUntilWater === 1
+                  ? `Toca regar MAÑANA (${formattedDate})`
+                  : `Toca regar en ${daysUntilWater} días (${formattedDate})`;
+
+          const title =
+            urgency === 'overdue'
+              ? `Riego atrasado: ${plant.name}`
+              : urgency === 'due_today'
+                ? `Toca regar hoy: ${plant.name}`
+                : `Próximo riego: ${plant.name}`;
+
+          const body = `${timingText} · Ubicación: ${plant.location || 'Hogar'} · Cada ${plant.wateringFrequencyDays} día(s).`;
+          const shortLabel = `Regar ${plant.name} (${plant.location || 'Hogar'}) — ${timingText}`;
+
+          items.push({
+            id: `plant_water::${plant.id}::${plant.nextWateringDate}`,
+            kind: 'plant_care',
+            section: 'plants',
+            parentId: plant.id,
+            title,
+            body,
+            shortLabel,
+            dueDate: plant.nextWateringDate,
+            daysUntilDue: daysUntilWater,
+            urgency,
+            amount: 0,
+            currency: 'USD',
+            amountUsd: 0,
+            appNameOrService: `${plant.name} · Riego (${plant.location || 'Hogar'})`,
+            preferredTime,
+          });
+        }
+      }
+
+      // 6b. Abono / Fertilizante opcional
+      if (
+        config.plantNotifyFertilizing &&
+        plant.fertilizingFrequencyDays &&
+        plant.fertilizingFrequencyDays > 0 &&
+        plant.nextFertilizingDate &&
+        /^\d{4}-\d{2}-\d{2}$/.test(plant.nextFertilizingDate)
+      ) {
+        const daysUntilFert = calculateDaysUntilDue(plant.nextFertilizingDate, todayIso);
+        const withinWindow =
+          (daysUntilFert < 0 && config.notifyOverdue) ||
+          (daysUntilFert >= 0 && daysUntilFert <= config.plantDaysBefore);
+
+        if (withinWindow) {
+          const urgency: PushReminderUrgency =
+            daysUntilFert < 0
+              ? 'overdue'
+              : daysUntilFert === 0
+                ? 'due_today'
+                : 'upcoming';
+
+          const formattedDate = formatDateReadable(plant.nextFertilizingDate);
+          const absDays = Math.abs(daysUntilFert);
+          const timingText =
+            daysUntilFert < 0
+              ? absDays === 1
+                ? `Atrasado 1 día (${formattedDate})`
+                : `Atrasado ${absDays} días (${formattedDate})`
+              : daysUntilFert === 0
+                ? `Toca abonar HOY (${formattedDate})`
+                : daysUntilFert === 1
+                  ? `Toca abonar MAÑANA (${formattedDate})`
+                  : `Toca abonar en ${daysUntilFert} días (${formattedDate})`;
+
+          const fertName = plant.fertilizerType?.trim()
+            ? ` (${plant.fertilizerType.trim()})`
+            : '';
+          const title =
+            urgency === 'overdue'
+              ? `Abono atrasado: ${plant.name}`
+              : urgency === 'due_today'
+                ? `Toca abonar hoy: ${plant.name}`
+                : `Próximo abono: ${plant.name}`;
+
+          const body = `${timingText}${fertName} · Ubicación: ${plant.location || 'Hogar'}.`;
+          const shortLabel = `Abonar ${plant.name}${fertName} — ${timingText}`;
+
+          items.push({
+            id: `plant_fert::${plant.id}::${plant.nextFertilizingDate}`,
+            kind: 'plant_care',
+            section: 'plants',
+            parentId: plant.id,
+            title,
+            body,
+            shortLabel,
+            dueDate: plant.nextFertilizingDate,
+            daysUntilDue: daysUntilFert,
+            urgency,
+            amount: 0,
+            currency: 'USD',
+            amountUsd: 0,
+            appNameOrService: `${plant.name} · Abono${fertName}`,
+            preferredTime,
+          });
+        }
+      }
+    }
+  }
+
+  // 7. Escanear Tareas y Pendientes del Hogar (`appData.tasks`)
+  if (config.notifyTasks) {
+    const tasks: TaskItem[] = appData.tasks ?? [];
+    for (const task of tasks) {
+      if (task.completed) continue;
+      if (task.notifyEnabled === false) continue;
+      if (!task.dueDate || !/^\d{4}-\d{2}-\d{2}$/.test(task.dueDate)) continue;
+
+      const daysUntilDue = calculateDaysUntilDue(task.dueDate, todayIso);
+      const taskAlertWindow =
+        typeof task.notifyDaysBefore === 'number' &&
+        Number.isFinite(task.notifyDaysBefore) &&
+        task.notifyDaysBefore >= 0
+          ? Math.round(task.notifyDaysBefore)
+          : 0;
+
+      const withinWindow =
+        (daysUntilDue < 0 && config.notifyOverdue) ||
+        (daysUntilDue >= 0 && daysUntilDue <= taskAlertWindow);
+
+      if (!withinWindow) continue;
+
+      const urgency: PushReminderUrgency =
+        daysUntilDue < 0
+          ? 'overdue'
+          : daysUntilDue === 0
+            ? 'due_today'
+            : 'upcoming';
+
+      const formattedDate = formatDateReadable(task.dueDate);
+      const absDays = Math.abs(daysUntilDue);
+      const timeLabel = task.dueTime ? ` a las ${task.dueTime}` : '';
+      const timingText =
+        daysUntilDue < 0
+          ? absDays === 1
+            ? `Atrasada 1 día (${formattedDate})`
+            : `Atrasada ${absDays} días (${formattedDate})`
+          : daysUntilDue === 0
+            ? `Para HOY${timeLabel} (${formattedDate})`
+            : daysUntilDue === 1
+              ? `Para MAÑANA${timeLabel} (${formattedDate})`
+              : `En ${daysUntilDue} días (${formattedDate})${timeLabel}`;
+
+      const completedSteps = (task.subtasks || []).filter((s) => s.completed).length;
+      const totalSteps = (task.subtasks || []).length;
+      const stepsSuffix =
+        totalSteps > 0 ? ` · Pasos: ${completedSteps}/${totalSteps}` : '';
+
+      const title =
+        urgency === 'overdue'
+          ? `Tarea atrasada: ${task.title}`
+          : urgency === 'due_today'
+            ? `Tarea para hoy: ${task.title}`
+            : `Próxima tarea: ${task.title}`;
+
+      const body = `${timingText}${stepsSuffix}${task.notes ? ` · ${task.notes.slice(0, 80)}` : ''}`;
+      const shortLabel = `${task.title} — ${timingText}`;
+      const preferredTime =
+        task.dueTime || config.taskDefaultReminderTime || '09:00';
+
+      items.push({
+        id: `task::${task.id}::${task.dueDate}`,
+        kind: 'task',
+        section: 'tasks',
+        parentId: task.id,
+        title,
+        body,
+        shortLabel,
+        dueDate: task.dueDate,
+        daysUntilDue,
+        urgency,
+        amount: 0,
+        currency: 'USD',
+        amountUsd: 0,
+        appNameOrService: task.title,
+        preferredTime,
+      });
+    }
+  }
+
   // Ordenar por urgencia (más vencidos/próximos primero) y luego por monto USD descendente
   items.sort((a, b) => {
     if (a.daysUntilDue !== b.daysUntilDue) {
@@ -1034,12 +1306,33 @@ export async function syncAndDispatchDueReminders(
   }
 
   const sentLog = loadSentLog();
+  const now = new Date();
+  const currentMinutesOfDay = now.getHours() * 60 + now.getMinutes();
+
+  const isAfterPreferredTime = (hhmm?: string): boolean => {
+    if (!hhmm || !/^([01]\d|2[0-3]):([0-5]\d)$/.test(hhmm)) return true;
+    const [hh, mm] = hhmm.split(':').map(Number);
+    return currentMinutesOfDay >= hh * 60 + mm;
+  };
+
   // Si no es forceAll, al iniciar la app notificamos los que están dentro de la ventana de alerta o vencidos/hoy
   // (o todos si el usuario pulsa enviar ahora)
   const candidates = options?.forceAll
     ? reminders
     : reminders.filter((r) => {
         if (sentLog[r.id] === todayIso) return false;
+        if (r.kind === 'plant_care') {
+          if (r.urgency !== 'overdue' && !isAfterPreferredTime(r.preferredTime)) {
+            return false;
+          }
+          return r.daysUntilDue <= config.plantDaysBefore;
+        }
+        if (r.kind === 'task') {
+          if (r.urgency !== 'overdue' && !isAfterPreferredTime(r.preferredTime)) {
+            return false;
+          }
+          return true;
+        }
         if (r.urgency === 'overdue' || r.urgency === 'due_today') return true;
         if (r.kind === 'installment') return r.daysUntilDue <= config.installmentDaysBefore;
         if (r.kind === 'app_credit') return r.daysUntilDue <= config.appCreditDaysBefore;
@@ -1093,6 +1386,8 @@ export async function syncAndDispatchDueReminders(
     const subsCount = candidates.filter((r) => r.kind === 'subscription').length;
     const pendingExpCount = candidates.filter((r) => r.kind === 'pending_expense').length;
     const debtsCount = candidates.filter((r) => r.kind === 'debt_payable').length;
+    const plantsCount = candidates.filter((r) => r.kind === 'plant_care').length;
+    const tasksCount = candidates.filter((r) => r.kind === 'task').length;
 
     const parts: string[] = [];
     if (installmentsCount > 0) parts.push(`${installmentsCount} cuota(s) Cashea/Compras`);
@@ -1100,10 +1395,18 @@ export async function syncAndDispatchDueReminders(
     if (subsCount > 0) parts.push(`${subsCount} suscripción(es)`);
     if (pendingExpCount > 0) parts.push(`${pendingExpCount} egreso(s) pendiente(s)`);
     if (debtsCount > 0) parts.push(`${debtsCount} deuda(s) por pagar`);
+    if (plantsCount > 0) parts.push(`${plantsCount} riego/cuidado de mata(s)`);
+    if (tasksCount > 0) parts.push(`${tasksCount} tarea(s) pendiente(s)`);
 
+    const onlyPlants = plantsCount === candidates.length;
+    const onlyTasks = tasksCount === candidates.length;
     lastResult = await dispatchPushNotification({
-      title: `🔔 ${candidates.length} pagos pendientes en Mis Finanzas`,
-      body: `Tienes ${parts.join(', ')} por atender. Pulsa para revisar tus compromisos.`,
+      title: onlyPlants
+        ? `${plantsCount} matas necesitan atención hoy`
+        : onlyTasks
+          ? `${tasksCount} tareas pendientes hoy`
+          : `${candidates.length} recordatorios pendientes`,
+      body: `Tienes ${parts.join(', ')} por atender. Pulsa para revisar.`,
       tag: `reminder-summary-${todayIso}`,
       section: mostUrgent.section,
       itemId: mostUrgent.parentId,

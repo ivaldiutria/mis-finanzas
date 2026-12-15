@@ -9,6 +9,7 @@ export interface UsdToVesHelperProps {
   rateSource?: 'bcv' | 'manual';
   locale?: string;
   onApplyVesAmount: (vesAmountStr: string, usedRate: number, source: 'bcv' | 'manual') => void;
+  onRateChange?: (usedRate: number, source: 'bcv' | 'manual') => void;
   label?: string;
   compact?: boolean;
 }
@@ -20,6 +21,7 @@ export const UsdToVesHelper: React.FC<UsdToVesHelperProps> = ({
   rateSource = 'bcv',
   locale = 'es-VE',
   onApplyVesAmount,
+  onRateChange,
   label = '¿Conoces el monto en Dólares ($)? Ingrésalo para calcular los Bs:',
   compact = false,
 }) => {
@@ -47,10 +49,13 @@ export const UsdToVesHelper: React.FC<UsdToVesHelperProps> = ({
     }
   }, [rateSource, officialRate]);
 
-  // Sync manualRateStr if parent currentRate changes while in manual mode and user hasn't typed custom
+  // Sync manualRateStr if parent currentRate changes while in manual mode
   useEffect(() => {
-    if (currentRate && currentRate > 0 && mode === 'manual' && !manualRateStr) {
-      setManualRateStr(String(Number(currentRate.toFixed(2))));
+    if (currentRate && currentRate > 0 && mode === 'manual') {
+      const currentParsed = parseNumberInput(manualRateStr);
+      if (currentParsed === null || Math.abs(currentParsed - currentRate) > 0.005) {
+        setManualRateStr(String(Number(currentRate.toFixed(2))));
+      }
     }
   }, [currentRate, mode, manualRateStr]);
 
@@ -101,22 +106,39 @@ export const UsdToVesHelper: React.FC<UsdToVesHelperProps> = ({
 
   const handleModeSwitch = (nextMode: 'bcv' | 'manual') => {
     setMode(nextMode);
+    let nextManualStr = manualRateStr;
     if (nextMode === 'manual' && !manualRateStr) {
-      const fallback = defaultManualRate && defaultManualRate > 0
+      nextManualStr = defaultManualRate && defaultManualRate > 0
         ? String(Number(defaultManualRate.toFixed(2)))
         : officialRate && officialRate > 0
           ? String(Number(officialRate.toFixed(2)))
           : '';
-      setManualRateStr(fallback);
-      triggerCalculation(usdInput, nextMode, fallback);
-    } else {
-      triggerCalculation(usdInput, nextMode, manualRateStr);
+      setManualRateStr(nextManualStr);
     }
+    const manRateVal = parseNumberInput(nextManualStr);
+    const resolvedRate =
+      nextMode === 'bcv' && officialRate && officialRate > 0
+        ? Number(officialRate.toFixed(2))
+        : manRateVal !== null && manRateVal > 0
+          ? Number(manRateVal.toFixed(2))
+          : currentRate && currentRate > 0
+            ? Number(currentRate.toFixed(2))
+            : officialRate && officialRate > 0
+              ? Number(officialRate.toFixed(2))
+              : 0;
+    if (resolvedRate > 0) {
+      onRateChange?.(resolvedRate, nextMode);
+    }
+    triggerCalculation(usdInput, nextMode, nextManualStr);
   };
 
   const handleManualRateChange = (val: string) => {
     const clean = sanitizeDecimalInput(val);
     setManualRateStr(clean);
+    const parsed = parseNumberInput(clean);
+    if (parsed !== null && parsed > 0) {
+      onRateChange?.(Number(parsed.toFixed(2)), 'manual');
+    }
     triggerCalculation(usdInput, 'manual', clean);
   };
 

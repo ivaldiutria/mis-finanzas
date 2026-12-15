@@ -10,6 +10,7 @@ import {
   Clock,
   CreditCard,
   HandCoins,
+  ListTodo,
   Receipt,
   RefreshCw,
   Send,
@@ -17,6 +18,7 @@ import {
   ShoppingBag,
   Smartphone,
   Sparkles,
+  Sprout,
   X,
 } from 'lucide-react';
 import { AppDataSchema, NavigationSection } from '../types/finance';
@@ -65,20 +67,19 @@ export const PushNotificationBellButton: React.FC<
     <button
       type="button"
       onClick={onClick}
-      title="Centro de Notificaciones Push (Todos tus pagos y egresos pendientes)"
-      aria-label="Abrir centro de recordatorios y notificaciones Push de pagos pendientes"
-      className="relative p-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] hover:bg-[var(--pink-light)] text-[var(--text-primary)] transition-colors flex items-center gap-1.5"
+      title="Notificaciones"
+      aria-label="Notificaciones"
+      className="relative p-2 rounded-xl border border-transparent hover:border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition-colors inline-flex items-center justify-center shrink-0"
     >
       {isPushActive ? (
         <BellRing className="w-4 h-4 text-[var(--pink-primary)]" />
       ) : (
-        <Bell className="w-4 h-4 text-[var(--text-secondary)]" />
+        <Bell className="w-4 h-4" />
       )}
-      <span className="hidden sm:inline text-xs font-medium">Alertas Push</span>
 
       {totalCount > 0 && (
         <span
-          className={`px-1.5 py-0.5 text-[10px] font-bold font-mono-tabular rounded-full leading-none ${
+          className={`absolute -top-1 -right-1 min-w-[16px] h-4 px-1 text-[10px] font-bold font-mono-tabular rounded-full flex items-center justify-center leading-none ${
             urgentCount > 0
               ? 'bg-[var(--expense-color)] text-white'
               : 'bg-[var(--pink-primary)] text-white'
@@ -86,13 +87,6 @@ export const PushNotificationBellButton: React.FC<
         >
           {totalCount}
         </span>
-      )}
-
-      {isPushActive && totalCount === 0 && (
-        <span
-          className="w-2 h-2 rounded-full bg-[var(--income-color)]"
-          title="Service Worker Push activo"
-        />
       )}
     </button>
   );
@@ -159,7 +153,11 @@ export const PushModuleInlineBar: React.FC<PushModuleInlineBarProps> = ({
           ? config.notifySubscriptions
           : kind === 'pending_expense'
             ? config.notifyPendingExpenses
-            : config.notifyDebtsPayable);
+            : kind === 'plant_care'
+              ? config.notifyPlants
+              : kind === 'task'
+                ? config.notifyTasks
+                : config.notifyDebtsPayable);
 
   const kindDisplayName = getPushReminderKindLabel(kind);
 
@@ -178,6 +176,10 @@ export const PushModuleInlineBar: React.FC<PushModuleInlineBarProps> = ({
         kind === 'pending_expense' ? nextEnabled : config.notifyPendingExpenses,
       notifyDebtsPayable:
         kind === 'debt_payable' ? nextEnabled : config.notifyDebtsPayable,
+      notifyPlants:
+        kind === 'plant_care' ? nextEnabled : config.notifyPlants,
+      notifyTasks:
+        kind === 'task' ? nextEnabled : config.notifyTasks,
     };
 
     savePushNotificationConfig(nextConfig);
@@ -215,7 +217,9 @@ export const PushModuleInlineBar: React.FC<PushModuleInlineBarProps> = ({
               }
             : kind === 'pending_expense'
               ? { ...config, pendingExpenseDaysBefore: days }
-              : { ...config, debtPayableDaysBefore: days };
+              : kind === 'plant_care'
+                ? { ...config, plantDaysBefore: days }
+                : { ...config, debtPayableDaysBefore: days };
 
     savePushNotificationConfig(nextConfig);
     setConfig(nextConfig);
@@ -269,7 +273,11 @@ export const PushModuleInlineBar: React.FC<PushModuleInlineBarProps> = ({
                   ? 'subscriptions'
                   : kind === 'pending_expense'
                     ? 'movements'
-                    : 'debts',
+                    : kind === 'plant_care'
+                      ? 'plants'
+                      : kind === 'task'
+                        ? 'tasks'
+                        : 'debts',
           kind: 'test',
           tag: `test-${kind}-${Date.now()}`,
         });
@@ -295,7 +303,11 @@ export const PushModuleInlineBar: React.FC<PushModuleInlineBarProps> = ({
           ? config.subscriptionDaysBefore
           : kind === 'pending_expense'
             ? config.pendingExpenseDaysBefore
-            : config.debtPayableDaysBefore;
+            : kind === 'plant_care'
+              ? config.plantDaysBefore
+              : kind === 'task'
+                ? 0
+                : config.debtPayableDaysBefore;
 
   return (
     <div className="bg-[var(--surface)] p-4 rounded-2xl border border-[var(--border-hairline)] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -471,6 +483,14 @@ export const PushNotificationModal: React.FC<PushNotificationModalProps> = ({
     () => reminders.filter((r) => r.kind === 'debt_payable'),
     [reminders]
   );
+  const plantReminders = useMemo(
+    () => reminders.filter((r) => r.kind === 'plant_care'),
+    [reminders]
+  );
+  const taskReminders = useMemo(
+    () => reminders.filter((r) => r.kind === 'task'),
+    [reminders]
+  );
 
   const visibleReminders = useMemo(
     () =>
@@ -499,6 +519,10 @@ export const PushNotificationModal: React.FC<PushNotificationModalProps> = ({
         return 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30';
       case 'debt_payable':
         return 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30';
+      case 'plant_care':
+        return 'bg-[var(--income-bg)] text-[var(--income-color)] border border-[var(--income-color)]/30';
+      case 'task':
+        return 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30';
     }
   };
 
@@ -620,6 +644,28 @@ export const PushNotificationModal: React.FC<PushNotificationModalProps> = ({
               >
                 Deudas ({debtPayableReminders.length})
               </button>
+              <button
+                type="button"
+                onClick={() => setFilterKind('plant_care')}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                  filterKind === 'plant_care'
+                    ? 'bg-[var(--income-color)] text-white'
+                    : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Mis Matas ({plantReminders.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterKind('task')}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                  filterKind === 'task'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Tareas ({taskReminders.length})
+              </button>
             </div>
           </div>
 
@@ -692,16 +738,18 @@ export const PushNotificationModal: React.FC<PushNotificationModalProps> = ({
                       </div>
 
                       <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
-                        <div className="text-right mr-1">
-                          <div className="text-xs font-bold font-mono-tabular text-[var(--text-primary)]">
-                            {formatearMonto(item.amount, item.currency, locale)}
-                          </div>
-                          {item.currency === 'VES' && (
-                            <div className="text-[10px] font-mono-tabular text-[var(--text-secondary)]">
-                              ≈ {formatearMonto(item.amountUsd, 'USD', locale)}
+                        {item.kind !== 'plant_care' && item.kind !== 'task' && (
+                          <div className="text-right mr-1">
+                            <div className="text-xs font-bold font-mono-tabular text-[var(--text-primary)]">
+                              {formatearMonto(item.amount, item.currency, locale)}
                             </div>
-                          )}
-                        </div>
+                            {item.currency === 'VES' && (
+                              <div className="text-[10px] font-mono-tabular text-[var(--text-secondary)]">
+                                ≈ {formatearMonto(item.amountUsd, 'USD', locale)}
+                              </div>
+                            )}
+                          </div>
+                        )}
 
                         <button
                           type="button"
@@ -709,9 +757,21 @@ export const PushNotificationModal: React.FC<PushNotificationModalProps> = ({
                             onNavigateSection(item.section);
                             onClose();
                           }}
-                          className="px-3 py-1.5 rounded-xl bg-[var(--pink-primary)] text-white text-xs font-semibold hover:bg-[var(--pink-dark)] transition-colors flex items-center gap-1"
+                          className={`px-3 py-1.5 rounded-xl text-white text-xs font-semibold transition-colors flex items-center gap-1 ${
+                            item.kind === 'plant_care'
+                              ? 'bg-[var(--income-color)] hover:opacity-90'
+                              : item.kind === 'task'
+                                ? 'bg-blue-600 hover:bg-blue-500'
+                                : 'bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)]'
+                          }`}
                         >
-                          <span>Ir a pagar</span>
+                          <span>
+                            {item.kind === 'plant_care'
+                              ? 'Ir a Mis Matas'
+                              : item.kind === 'task'
+                                ? 'Ir a Tareas'
+                                : 'Ir a pagar'}
+                          </span>
                           <ArrowRight className="w-3.5 h-3.5" />
                         </button>
                       </div>
@@ -1158,7 +1218,113 @@ export const PushNotificationSettingsPanel: React.FC<
             </div>
           </div>
 
-          {/* 6. Opciones Globales de Cola */}
+          {/* 6. Riego y Cuidado de Mis Matas */}
+          <div className="p-3.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sprout className="w-4 h-4 text-[var(--income-color)]" />
+                <h3 className="text-xs font-bold text-[var(--text-primary)]">
+                  6. Riego y Cuidado de Matas
+                </h3>
+              </div>
+              <input
+                type="checkbox"
+                checked={config.enabled && config.notifyPlants}
+                onChange={(e) =>
+                  updateConfig({
+                    enabled: e.target.checked ? true : config.enabled,
+                    notifyPlants: e.target.checked,
+                  })
+                }
+                className="rounded accent-[var(--pink-primary)]"
+              />
+            </div>
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              Recordatorios de riego y abono programado para las plantas de tu hogar.
+            </p>
+            <div className="space-y-2 pt-2 border-t border-[var(--border-divider)]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[var(--text-secondary)]">Avisar:</span>
+                <select
+                  value={config.plantDaysBefore}
+                  onChange={(e) =>
+                    updateConfig({ plantDaysBefore: Number(e.target.value) })
+                  }
+                  className="px-2 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border-input)] text-xs font-mono-tabular font-semibold text-[var(--text-primary)]"
+                >
+                  <option value={0}>Mismo día</option>
+                  <option value={1}>1 día antes</option>
+                  <option value={2}>2 días antes</option>
+                  <option value={3}>3 días antes</option>
+                </select>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[var(--text-secondary)]">Hora sugerida:</span>
+                <input
+                  type="time"
+                  value={config.plantReminderTime || '08:00'}
+                  onChange={(e) =>
+                    updateConfig({ plantReminderTime: e.target.value || '08:00' })
+                  }
+                  className="px-2 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border-input)] text-xs font-mono-tabular font-semibold text-[var(--text-primary)]"
+                />
+              </div>
+              <label className="inline-flex items-center gap-2 text-[11px] text-[var(--text-secondary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.plantNotifyFertilizing}
+                  onChange={(e) =>
+                    updateConfig({ plantNotifyFertilizing: e.target.checked })
+                  }
+                  className="rounded accent-[var(--pink-primary)]"
+                />
+                <span>Incluir avisos de abono / fertilizante</span>
+              </label>
+            </div>
+          </div>
+
+          {/* 7. Tareas y Pendientes del Hogar */}
+          <div className="p-3.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ListTodo className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <h3 className="text-xs font-bold text-[var(--text-primary)]">
+                  7. Tareas y Pendientes
+                </h3>
+              </div>
+              <input
+                type="checkbox"
+                checked={config.enabled && config.notifyTasks}
+                onChange={(e) =>
+                  updateConfig({
+                    enabled: e.target.checked ? true : config.enabled,
+                    notifyTasks: e.target.checked,
+                  })
+                }
+                className="rounded accent-[var(--pink-primary)]"
+              />
+            </div>
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              Recordatorios para tareas con fecha programada (usa la anticipación y hora configurada en cada tarea).
+            </p>
+            <div className="space-y-2 pt-2 border-t border-[var(--border-divider)]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[var(--text-secondary)]">Hora predeterminada:</span>
+                <input
+                  type="time"
+                  value={config.taskDefaultReminderTime || '09:00'}
+                  onChange={(e) =>
+                    updateConfig({
+                      taskDefaultReminderTime: e.target.value || '09:00',
+                    })
+                  }
+                  className="px-2 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border-input)] text-xs font-mono-tabular font-semibold text-[var(--text-primary)]"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 8. Opciones Globales de Cola */}
           <div className="p-3.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] flex flex-col justify-between space-y-2">
             <div className="flex items-center gap-2">
               <CreditCard className="w-4 h-4 text-[var(--pink-primary)]" />

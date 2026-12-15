@@ -497,14 +497,27 @@ export function calcularResumenFinanciero(
 
     if (!isPendingInCurrentMonth) continue;
 
+    const partials = sub.cyclePartialPayments ?? [];
+    const paidInSubCurrency =
+      partials.length > 0
+        ? partials.reduce((acc, p) => acc + (Number(p.amountInSubCurrency) || 0), 0)
+        : typeof sub.cyclePaidAmount === 'number' && sub.cyclePaidAmount > 0
+          ? sub.cyclePaidAmount
+          : 0;
+
+    const remainingInSubCurrency = Math.max(
+      0,
+      Number((sub.amount - Math.min(sub.amount, Math.max(0, paidInSubCurrency))).toFixed(2))
+    );
+
     const subUsd =
       sub.currency === 'USD' || sub.currency === 'USDT'
-        ? sub.amount
+        ? remainingInSubCurrency
         : calcularEquivalenteUsd(
-            sub.amount,
+            remainingInSubCurrency,
             'VES',
             activeRateForSubs || sub.exchangeRate
-          ) || sub.amountUsd;
+          );
 
     if (Number.isFinite(subUsd) && subUsd > 0) {
       gastosPendientesMesUsd += subUsd;
@@ -654,6 +667,385 @@ export function calcularResumenFinanciero(
   };
 }
 
+export interface DashboardPulseSummary {
+  monthKey: string;
+  prevMonthKey: string;
+  // Opción 1: Liquidez Real Libre (Disponible - Compromisos pendientes del mes)
+  saldoDisponibleUsd: number;
+  compromisosMesUsd: number;
+  compromisosCount: number;
+  cuotasBnplMesUsd: number;
+  cuotasAppsMesUsd: number;
+  suscripcionesMesUsd: number;
+  gastosPendientesMesUsd: number;
+  ingresosPendientesMesUsd: number;
+  saldoRealLibreUsd: number;
+  // Opción 4: Ritmo diario y comparativa justa al mismo corte del mes anterior
+  diasTranscurridos: number;
+  diasTotalesMes: number;
+  diasRestantes: number;
+  cutoffDay: number;
+  gastosMesHastaCorteUsd: number;
+  gastosMesAnteriorMismoCorteUsd: number;
+  gastosMesAnteriorTotalUsd: number;
+  variacionGastosCortePct: number | null;
+  ingresosMesHastaCorteUsd: number;
+  ingresosMesAnteriorMismoCorteUsd: number;
+  ingresosMesAnteriorTotalUsd: number;
+  variacionIngresosCortePct: number | null;
+  gastoPromedioDiarioUsd: number;
+  margenDiarioSugeridoUsd: number | null;
+  margenRestanteUsd: number;
+  baseMargenTipo: 'budget' | 'income' | 'none';
+}
+
+function getDaysInMonth(monthKey: string): number {
+  const [yStr, mStr] = (monthKey || '').split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  if (!y || !m) return 30;
+  return new Date(y, m, 0).getDate();
+}
+
+export function calcularPulsoDashboard(
+  data: AppDataSchema,
+  monthKey: string,
+  todayIso: string = obtenerFechaLocalIso()
+): DashboardPulseSummary {
+  const prevMonthKey = obtenerMesAnterior(monthKey);
+  const resumen = calcularResumenFinanciero(data, monthKey);
+  const saldoDisponibleUsd = resumen.dineroDisponibleEstimadoUsd;
+
+  const activeRate =
+    (data.settings.preferManualRateByDefault && data.settings.defaultExchangeRate) ||
+    data.settings.lastOfficialRate ||
+    data.settings.defaultExchangeRate ||
+    450;
+
+  const linkedPendingTxnIds = new Set<string>();
+
+  // 1A. Cuotas BNPL / Cashea pendientes con vencimiento <= fin de monthKey
+  let cuotasBnplMesUsd = 0;
+  let cuotasBnplCount = 0;
+  for (const purchase of data.creditPurchases || []) {
+    for (const inst of purchase.installments || []) {
+      if (inst.linkedTransactionId) {
+        linkedPendingTxnIds.add(inst.linkedTransactionId);
+      }
+      if (inst.status !== 'pending') continue;
+      const dueMonth = (inst.dueDate || '').slice(0, 7);
+      if (dueMonth && dueMonth > monthKey) continue;
+
+      const partials = inst.partialPayments ?? [];
+      const paidUsd =
+        partials.length > 0
+          ? partials.reduce((acc, p) => acc + (Number(p.amountUsd) || 0), 0)
+          : typeof inst.paidProgressAmountUsd === 'number' &&
+              inst.paidProgressAmountUsd > 0
+            ? inst.paidProgressAmountUsd
+            : 0;
+      const remainingUsd = Math.max(
+        0,
+        Number((inst.amountUsd - Math.min(inst.amountUsd, paidUsd)).toFixed(2))
+      );
+      if (remainingUsd > 0.005) {
+        cuotasBnplMesUsd += remainingUsd;
+        cuotasBnplCount += 1;
+      }
+    }
+  }
+
+  // 1B. Cuotas de Créditos de Apps pendientes con vencimiento <= fin de monthKey
+  let cuotasAppsMesUsd = 0;
+  let cuotasAppsCount = 0;
+  for (const credit of data.appCredits || []) {
+    for (const inst of credit.installments || []) {
+      if (inst.linkedTransactionId) {
+        linkedPendingTxnIds.add(inst.linkedTransactionId);
+      }
+      if (inst.status !== 'pending') continue;
+      const dueMonth = (inst.dueDate || '').slice(0, 7);
+      if (dueMonth && dueMonth > monthKey) continue;
+
+      const partials = inst.partialPayments ?? [];
+      const paidInCurr =
+        partials.length > 0
+          ? partials.reduce(
+              (acc, p) => acc + (Number(p.amountInCreditCurrency) || 0),
+              0
+            )
+          : typeof inst.paidProgressAmount === 'number' &&
+              inst.paidProgressAmount > 0
+            ? inst.paidProgressAmount
+            : 0;
+      const remainingInCurr = Math.max(
+        0,
+        inst.totalInstallmentAmount - Math.min(inst.totalInstallmentAmount, paidInCurr)
+      );
+      const ratio =
+        inst.totalInstallmentAmount > 0
+          ? remainingInCurr / inst.totalInstallmentAmount
+          : 0;
+      const remainingUsd = Number(
+        (inst.totalInstallmentAmountUsd * ratio).toFixed(2)
+      );
+      if (remainingUsd > 0.005) {
+        cuotasAppsMesUsd += remainingUsd;
+        cuotasAppsCount += 1;
+      }
+    }
+  }
+
+  // 1C. Suscripciones activas pendientes en monthKey
+  let suscripcionesMesUsd = 0;
+  let suscripcionesCount = 0;
+  for (const sub of data.subscriptions || []) {
+    if (sub.status !== 'active') continue;
+    const billingMonth = (sub.nextBillingDate || '').slice(0, 7);
+    const paidThisMonth =
+      Boolean(sub.lastPaidDate) && sub.lastPaidDate!.slice(0, 7) === monthKey;
+    const isDueInOrBeforeMonth =
+      (billingMonth && billingMonth <= monthKey) ||
+      (sub.frequency === 'monthly' && !paidThisMonth);
+    if (!isDueInOrBeforeMonth) continue;
+
+    const partials = sub.cyclePartialPayments ?? [];
+    const paidInSub =
+      partials.length > 0
+        ? partials.reduce((acc, p) => acc + (Number(p.amountInSubCurrency) || 0), 0)
+        : typeof sub.cyclePaidAmount === 'number' && sub.cyclePaidAmount > 0
+          ? sub.cyclePaidAmount
+          : 0;
+    const remInSub = Math.max(0, sub.amount - Math.min(sub.amount, paidInSub));
+    const remUsd =
+      sub.currency === 'USD' || sub.currency === 'USDT'
+        ? remInSub
+        : calcularEquivalenteUsd(remInSub, 'VES', activeRate || sub.exchangeRate);
+    if (Number.isFinite(remUsd) && remUsd > 0.005) {
+      suscripcionesMesUsd += remUsd;
+      suscripcionesCount += 1;
+    }
+  }
+
+  // 1D. Gastos pendientes directos (incluyendo listas de mercado abiertas) sin duplicar cuotas
+  const thirdPartyWalletIds = new Set(
+    (data.wallets || [])
+      .filter((w) => w.isThirdPartyExpenseAccount && !w.isPassThroughAccount)
+      .map((w) => w.id)
+  );
+  const passThroughWalletIds = new Set(
+    (data.wallets || [])
+      .filter((w) => w.isPassThroughAccount)
+      .map((w) => w.id)
+  );
+
+  let gastosPendientesMesUsd = 0;
+  let gastosPendientesCount = 0;
+  let ingresosPendientesMesUsd = 0;
+
+  for (const txn of data.transactions || []) {
+    const isPassThrough =
+      Boolean(txn.isPassThroughThirdParty) ||
+      Boolean(txn.walletId && passThroughWalletIds.has(txn.walletId));
+    if (isPassThrough) continue;
+    if (esTransaccionCompletada(txn)) continue;
+
+    const valUsd = Number.isFinite(txn.amountUsd) ? txn.amountUsd : 0;
+    const txnMonth = (txn.date || '').slice(0, 7);
+    const isThirdPartyMov =
+      Boolean(txn.isThirdPartyAllowance) ||
+      Boolean(txn.walletId && thirdPartyWalletIds.has(txn.walletId)) ||
+      Boolean(
+        txn.thirdPartyTargetWalletId &&
+          thirdPartyWalletIds.has(txn.thirdPartyTargetWalletId)
+      );
+    const effectiveType = isThirdPartyMov ? 'expense' : txn.type;
+
+    if (effectiveType === 'income') {
+      if (txnMonth === monthKey) {
+        ingresosPendientesMesUsd += valUsd;
+      }
+    } else if (effectiveType === 'expense') {
+      if (linkedPendingTxnIds.has(txn.id)) continue;
+      if (txnMonth && txnMonth <= monthKey) {
+        gastosPendientesMesUsd += valUsd;
+        gastosPendientesCount += 1;
+      }
+    }
+  }
+
+  const compromisosMesUsd = Number(
+    (
+      cuotasBnplMesUsd +
+      cuotasAppsMesUsd +
+      suscripcionesMesUsd +
+      gastosPendientesMesUsd
+    ).toFixed(2)
+  );
+  const compromisosCount =
+    cuotasBnplCount +
+    cuotasAppsCount +
+    suscripcionesCount +
+    gastosPendientesCount;
+  const saldoRealLibreUsd = Number(
+    (saldoDisponibleUsd - compromisosMesUsd).toFixed(2)
+  );
+
+  // 2. Comparativa justa al mismo corte de días & ritmo diario
+  const currentTodayMonth = todayIso.slice(0, 7);
+  const diasTotalesMes = getDaysInMonth(monthKey);
+  const diasTotalesPrevMes = getDaysInMonth(prevMonthKey);
+
+  const isCurrentMonth = monthKey === currentTodayMonth;
+  const isPastMonth = monthKey < currentTodayMonth;
+  const diasTranscurridos = isCurrentMonth
+    ? Math.max(1, Math.min(diasTotalesMes, Number(todayIso.slice(8, 10)) || 1))
+    : isPastMonth
+      ? diasTotalesMes
+      : 0;
+  const diasRestantes = Math.max(0, diasTotalesMes - diasTranscurridos);
+  const cutoffDay = isCurrentMonth ? diasTranscurridos : diasTotalesMes;
+
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const cutoffCurrentIso = `${monthKey}-${pad2(cutoffDay)}`;
+  const cutoffPrevIso = `${prevMonthKey}-${pad2(Math.min(cutoffDay, diasTotalesPrevMes))}`;
+
+  let gastosMesHastaCorteUsd = 0;
+  let gastosMesAnteriorMismoCorteUsd = 0;
+  let ingresosMesHastaCorteUsd = 0;
+  let ingresosMesAnteriorMismoCorteUsd = 0;
+
+  for (const txn of data.transactions || []) {
+    const isPassThrough =
+      Boolean(txn.isPassThroughThirdParty) ||
+      Boolean(txn.walletId && passThroughWalletIds.has(txn.walletId));
+    if (isPassThrough) continue;
+    if (!esTransaccionCompletada(txn)) continue;
+
+    const valUsd = Number.isFinite(txn.amountUsd) ? txn.amountUsd : 0;
+    const effDate = obtenerFechaEfectivaContableTransaccion(txn, data);
+    const txnMonth = effDate.slice(0, 7);
+    const isThirdPartyMov =
+      Boolean(txn.isThirdPartyAllowance) ||
+      Boolean(txn.walletId && thirdPartyWalletIds.has(txn.walletId)) ||
+      Boolean(
+        txn.thirdPartyTargetWalletId &&
+          thirdPartyWalletIds.has(txn.thirdPartyTargetWalletId)
+      );
+    const effectiveType = isThirdPartyMov ? 'expense' : txn.type;
+
+    if (effectiveType === 'expense') {
+      if (txnMonth === monthKey && effDate <= cutoffCurrentIso) {
+        gastosMesHastaCorteUsd += valUsd;
+      } else if (txnMonth === prevMonthKey && effDate <= cutoffPrevIso) {
+        gastosMesAnteriorMismoCorteUsd += valUsd;
+      }
+    } else if (effectiveType === 'income') {
+      if (txnMonth === monthKey && effDate <= cutoffCurrentIso) {
+        ingresosMesHastaCorteUsd += valUsd;
+      } else if (txnMonth === prevMonthKey && effDate <= cutoffPrevIso) {
+        ingresosMesAnteriorMismoCorteUsd += valUsd;
+      }
+    }
+  }
+
+  for (const tr of data.walletTransfers || []) {
+    if (
+      tr.destinationWalletId &&
+      thirdPartyWalletIds.has(tr.destinationWalletId) &&
+      (!tr.sourceWalletId || !thirdPartyWalletIds.has(tr.sourceWalletId))
+    ) {
+      const inAmt = Number(tr.amountIn) || 0;
+      const outAmt = Number(tr.amountOut) || 0;
+      const rateUsed =
+        typeof tr.exchangeRate === 'number' && tr.exchangeRate > 1.05
+          ? tr.exchangeRate
+          : activeRate;
+      const isDstVes = tr.destinationCurrency === 'VES';
+      const isSrcVes = tr.sourceCurrency === 'VES';
+      const trUsd =
+        !isSrcVes && outAmt > 0
+          ? outAmt
+          : !isDstVes && inAmt > 0
+            ? inAmt
+            : rateUsed > 0
+              ? inAmt / rateUsed
+              : 0;
+      const effDate = tr.date || '';
+      const trMonth = effDate.slice(0, 7);
+      if (trUsd > 0) {
+        if (trMonth === monthKey && effDate <= cutoffCurrentIso) {
+          gastosMesHastaCorteUsd += trUsd;
+        } else if (trMonth === prevMonthKey && effDate <= cutoffPrevIso) {
+          gastosMesAnteriorMismoCorteUsd += trUsd;
+        }
+      }
+    }
+  }
+
+  const variacionGastosCortePct =
+    gastosMesAnteriorMismoCorteUsd > 0
+      ? ((gastosMesHastaCorteUsd - gastosMesAnteriorMismoCorteUsd) /
+          gastosMesAnteriorMismoCorteUsd) *
+        100
+      : null;
+
+  const variacionIngresosCortePct =
+    ingresosMesAnteriorMismoCorteUsd > 0
+      ? ((ingresosMesHastaCorteUsd - ingresosMesAnteriorMismoCorteUsd) /
+          ingresosMesAnteriorMismoCorteUsd) *
+        100
+      : null;
+
+  const gastoPromedioDiarioUsd =
+    diasTranscurridos > 0 ? gastosMesHastaCorteUsd / diasTranscurridos : 0;
+
+  let baseMargenTipo: 'budget' | 'income' | 'none' = 'none';
+  let margenRestanteUsd = 0;
+  if (resumen.presupuestoMensualUsd > 0) {
+    baseMargenTipo = 'budget';
+    margenRestanteUsd = resumen.presupuestoMensualUsd - resumen.gastosMesUsd;
+  } else if (resumen.ingresosMesUsd > 0) {
+    baseMargenTipo = 'income';
+    margenRestanteUsd = resumen.ingresosMesUsd - resumen.gastosMesUsd;
+  }
+
+  const margenDiarioSugeridoUsd =
+    baseMargenTipo !== 'none' && diasRestantes > 0
+      ? margenRestanteUsd / diasRestantes
+      : null;
+
+  return {
+    monthKey,
+    prevMonthKey,
+    saldoDisponibleUsd,
+    compromisosMesUsd,
+    compromisosCount,
+    cuotasBnplMesUsd: Number(cuotasBnplMesUsd.toFixed(2)),
+    cuotasAppsMesUsd: Number(cuotasAppsMesUsd.toFixed(2)),
+    suscripcionesMesUsd: Number(suscripcionesMesUsd.toFixed(2)),
+    gastosPendientesMesUsd: Number(gastosPendientesMesUsd.toFixed(2)),
+    ingresosPendientesMesUsd: Number(ingresosPendientesMesUsd.toFixed(2)),
+    saldoRealLibreUsd,
+    diasTranscurridos,
+    diasTotalesMes,
+    diasRestantes,
+    cutoffDay,
+    gastosMesHastaCorteUsd,
+    gastosMesAnteriorMismoCorteUsd,
+    gastosMesAnteriorTotalUsd: resumen.gastosMesAnteriorUsd,
+    variacionGastosCortePct,
+    ingresosMesHastaCorteUsd,
+    ingresosMesAnteriorMismoCorteUsd,
+    ingresosMesAnteriorTotalUsd: resumen.ingresosMesAnteriorUsd,
+    variacionIngresosCortePct,
+    gastoPromedioDiarioUsd,
+    margenDiarioSugeridoUsd,
+    margenRestanteUsd,
+    baseMargenTipo,
+  };
+}
+
 export interface ResumenBilleteraItem {
   wallet: WalletAccount;
   initialBalanceNominal: number;
@@ -685,6 +1077,51 @@ export interface ResumenBilleteraItem {
   acumuladoHistoricoUsd: number;
   acumuladoHistoricoUsdHistorico: number;
   acumuladoHistoricoVes: number;
+  // Campos para Tarjetas de Crédito / Líneas rotativas
+  isCreditCard: boolean;
+  creditLimitNominal: number;
+  creditLimitUsd: number;
+  creditLimitVes: number;
+  creditUsedNominal: number;
+  creditUsedUsd: number;
+  creditUsedVes: number;
+  creditAvailableNominal: number;
+  creditAvailableUsd: number;
+  creditAvailableVes: number;
+  creditUtilizationPct: number;
+}
+
+/**
+ * Calcula la próxima fecha YYYY-MM-DD correspondiente a un día mensual (1-31),
+ * ajustando automáticamente meses más cortos (ej. día 31 en febrero -> 28/29).
+ */
+export function calcularProximaFechaDiaMensual(
+  dayOfMonth: number,
+  todayIso: string = obtenerFechaLocalIso()
+): { dateIso: string; daysUntil: number } {
+  const safeDay = Math.max(1, Math.min(31, Math.round(dayOfMonth || 1)));
+  const [yStr, mStr, dStr] = todayIso.split('-');
+  const y = Number(yStr) || new Date().getFullYear();
+  const m = Number(mStr) || new Date().getMonth() + 1;
+  const d = Number(dStr) || new Date().getDate();
+
+  const buildClamped = (year: number, month1Based: number) => {
+    const lastDay = new Date(year, month1Based, 0).getDate();
+    const clamped = Math.min(safeDay, lastDay);
+    const iso = `${year}-${String(month1Based).padStart(2, '0')}-${String(clamped).padStart(2, '0')}`;
+    const todayUtc = Date.UTC(y, m - 1, d);
+    const targetUtc = Date.UTC(year, month1Based - 1, clamped);
+    const daysUntil = Math.round((targetUtc - todayUtc) / (1000 * 60 * 60 * 24));
+    return { dateIso: iso, daysUntil };
+  };
+
+  const thisMonth = buildClamped(y, m);
+  if (thisMonth.daysUntil >= 0) {
+    return thisMonth;
+  }
+  const nextYear = m === 12 ? y + 1 : y;
+  const nextMonth = m === 12 ? 1 : m + 1;
+  return buildClamped(nextYear, nextMonth);
 }
 
 /**
@@ -768,6 +1205,15 @@ export function calcularResumenBilleteras(
   totalSaldoProyectadoVesEquiv: number;
   totalEnCuentasUsd: number;
   totalEnEfectivoUsd: number;
+  resumenTarjetasCredito: {
+    tarjetasCount: number;
+    limiteTotalUsd: number;
+    limiteTotalVes: number;
+    usadoTotalUsd: number;
+    usadoTotalVes: number;
+    disponibleTotalUsd: number;
+    disponibleTotalVes: number;
+  };
 } {
   const activeRate =
     (data.settings.preferManualRateByDefault && data.settings.defaultExchangeRate) ||
@@ -848,6 +1294,7 @@ export function calcularResumenBilleteras(
   };
 
   for (const txn of data.transactions) {
+    if (txn.alreadyPaidExternally) continue;
     const valUsd = Number.isFinite(txn.amountUsd) ? txn.amountUsd : 0;
     const rateUsed =
       txn.exchangeRate && Number.isFinite(txn.exchangeRate) && txn.exchangeRate > 0
@@ -1150,7 +1597,104 @@ export function calcularResumenBilleteras(
         : acumuladoHistoricoUsdHistorico
       : acumuladoHistoricoUsdHistorico;
 
-    if (w.isThirdPartyExpenseAccount || w.isPassThroughAccount) {
+    const isCreditCard = Boolean(w.isCreditCard || w.type === 'credit_card');
+    let creditLimitNominal = 0;
+    let creditLimitUsd = 0;
+    let creditLimitVes = 0;
+    let creditUsedNominal = 0;
+    let creditUsedUsd = 0;
+    let creditUsedVes = 0;
+    let creditAvailableNominal = 0;
+    let creditAvailableUsd = 0;
+    let creditAvailableVes = 0;
+    let creditUtilizationPct = 0;
+
+    if (isCreditCard) {
+      // En una Tarjeta de Crédito rotativa:
+      // - initialBalance (initVes/initUsd) representa deuda inicial ya consumida (0 si empieza en cero).
+      // - Gastos (gasComp) y avances/traspasos salientes (transferOut) AUMENTAN la deuda usada.
+      // - Pagos hacia la tarjeta (transferIn) y reembolsos/abonos (ingComp) REDUCEN la deuda usada.
+      // - Cupo disponible = Límite - Usado.
+      if (isVesWallet) {
+        initialBalanceNominal = initVes;
+        creditLimitVes =
+          w.creditLimitVes != null && Number.isFinite(w.creditLimitVes) && w.creditLimitVes >= 0
+            ? Number(w.creditLimitVes.toFixed(2))
+            : w.creditLimitUsd != null && Number.isFinite(w.creditLimitUsd) && w.creditLimitUsd >= 0
+              ? Number((w.creditLimitUsd * activeRate).toFixed(2))
+              : 0;
+        creditLimitUsd =
+          activeRate > 0 ? Number((creditLimitVes / activeRate).toFixed(6)) : 0;
+        creditLimitNominal = creditLimitVes;
+
+        const rawUsedVes = Number(
+          (
+            initVes +
+            st.gasCompVes -
+            st.ingCompVes +
+            st.transferOutVes -
+            st.transferInVes
+          ).toFixed(2)
+        );
+        creditUsedVes = Math.max(0, rawUsedVes);
+        creditUsedUsd =
+          activeRate > 0 ? Number((creditUsedVes / activeRate).toFixed(6)) : 0;
+        creditUsedNominal = creditUsedVes;
+
+        creditAvailableVes = Number((creditLimitVes - rawUsedVes).toFixed(2));
+        creditAvailableUsd =
+          activeRate > 0 ? Number((creditAvailableVes / activeRate).toFixed(6)) : 0;
+        creditAvailableNominal = creditAvailableVes;
+
+        saldoActualVes = Number((-rawUsedVes).toFixed(2));
+        saldoProyectadoVes = Number(
+          (-(rawUsedVes + st.gasPendVes - st.ingPendVes)).toFixed(2)
+        );
+        saldoActualUsd =
+          activeRate > 0 ? Number((saldoActualVes / activeRate).toFixed(6)) : 0;
+        saldoProyectadoUsd =
+          activeRate > 0 ? Number((saldoProyectadoVes / activeRate).toFixed(6)) : 0;
+      } else {
+        initialBalanceNominal = initUsd;
+        creditLimitUsd =
+          w.creditLimitUsd != null && Number.isFinite(w.creditLimitUsd) && w.creditLimitUsd >= 0
+            ? Number(w.creditLimitUsd.toFixed(6))
+            : w.creditLimitVes != null && Number.isFinite(w.creditLimitVes) && activeRate > 0
+              ? Number((w.creditLimitVes / activeRate).toFixed(6))
+              : 0;
+        creditLimitVes = Number((creditLimitUsd * activeRate).toFixed(2));
+        creditLimitNominal = creditLimitUsd;
+
+        const rawUsedUsd = Number(
+          (
+            initUsd +
+            st.gasComp -
+            st.ingComp +
+            st.transferOutUsd -
+            st.transferInUsd
+          ).toFixed(6)
+        );
+        creditUsedUsd = Math.max(0, rawUsedUsd);
+        creditUsedVes = Number((creditUsedUsd * activeRate).toFixed(2));
+        creditUsedNominal = creditUsedUsd;
+
+        creditAvailableUsd = Number((creditLimitUsd - rawUsedUsd).toFixed(6));
+        creditAvailableVes = Number((creditAvailableUsd * activeRate).toFixed(2));
+        creditAvailableNominal = creditAvailableUsd;
+
+        saldoActualUsd = Number((-rawUsedUsd).toFixed(6));
+        saldoProyectadoUsd = Number(
+          (-(rawUsedUsd + st.gasPend - st.ingPend)).toFixed(6)
+        );
+        saldoActualVes = Number((saldoActualUsd * activeRate).toFixed(2));
+        saldoProyectadoVes = Number((saldoProyectadoUsd * activeRate).toFixed(2));
+      }
+
+      creditUtilizationPct =
+        creditLimitNominal > 0
+          ? Number(((creditUsedNominal / creditLimitNominal) * 100).toFixed(1))
+          : 0;
+    } else if (w.isThirdPartyExpenseAccount || w.isPassThroughAccount) {
       initialBalanceNominal = isVesWallet ? initVes : initUsd;
       saldoActualVes = acumuladoHistoricoVes;
       saldoActualUsd = acumuladoHistoricoUsd;
@@ -1246,6 +1790,17 @@ export function calcularResumenBilleteras(
       acumuladoHistoricoUsd,
       acumuladoHistoricoUsdHistorico,
       acumuladoHistoricoVes,
+      isCreditCard,
+      creditLimitNominal,
+      creditLimitUsd,
+      creditLimitVes,
+      creditUsedNominal,
+      creditUsedUsd,
+      creditUsedVes,
+      creditAvailableNominal,
+      creditAvailableUsd,
+      creditAvailableVes,
+      creditUtilizationPct,
     };
   });
 
@@ -1265,10 +1820,41 @@ export function calcularResumenBilleteras(
   );
 
   // Separación estricta: Todo lo que es Dólares (USD / USDT) vs Todo lo que es Bolívares (VES)
-  // Excluimos las cuentas de gastos de terceros/familiares (`isThirdPartyExpenseAccount`) y las cuentas de paso de terceros (`isPassThroughAccount`) para que NO sumen a tu disponible personal
+  // Excluimos cuentas de gastos de terceros/familiares, cuentas de paso de terceros y tarjetas de crédito (cupo prestado) para que NO inflen tu dinero disponible propio
   const personalWallets = billeteras.filter(
-    (b) => !b.wallet.isThirdPartyExpenseAccount && !b.wallet.isPassThroughAccount
+    (b) =>
+      !b.wallet.isThirdPartyExpenseAccount &&
+      !b.wallet.isPassThroughAccount &&
+      !b.isCreditCard
   );
+  const creditCardWallets = billeteras.filter(
+    (b) => b.isCreditCard && b.wallet.active
+  );
+  const resumenTarjetasCredito = {
+    tarjetasCount: creditCardWallets.length,
+    limiteTotalUsd: Number(
+      creditCardWallets.reduce((acc, b) => acc + b.creditLimitUsd, 0).toFixed(6)
+    ),
+    limiteTotalVes: Number(
+      creditCardWallets.reduce((acc, b) => acc + b.creditLimitVes, 0).toFixed(2)
+    ),
+    usadoTotalUsd: Number(
+      creditCardWallets.reduce((acc, b) => acc + b.creditUsedUsd, 0).toFixed(6)
+    ),
+    usadoTotalVes: Number(
+      creditCardWallets.reduce((acc, b) => acc + b.creditUsedVes, 0).toFixed(2)
+    ),
+    disponibleTotalUsd: Number(
+      creditCardWallets
+        .reduce((acc, b) => acc + Math.max(0, b.creditAvailableUsd), 0)
+        .toFixed(6)
+    ),
+    disponibleTotalVes: Number(
+      creditCardWallets
+        .reduce((acc, b) => acc + Math.max(0, b.creditAvailableVes), 0)
+        .toFixed(2)
+    ),
+  };
   const usdWallets = personalWallets.filter((b) => b.wallet.currency !== 'VES');
   const vesWallets = personalWallets.filter((b) => b.wallet.currency === 'VES');
 
@@ -1361,7 +1947,9 @@ export function calcularResumenBilleteras(
   const totalSaldoActualUsd =
     resumenSoloUsd.saldoActualUsd + resumenSoloVes.equivalenteUsd;
   const totalSaldoProyectadoUsd =
-    resumenSoloUsd.saldoProyectadoUsd + resumenSoloVes.proyectadoEquivalenteUsd;
+    resumenSoloUsd.saldoProyectadoUsd +
+    resumenSoloVes.proyectadoEquivalenteUsd -
+    resumenTarjetasCredito.usadoTotalUsd;
   const totalEnCuentasUsd = Number(
     (enCuentasUsd + enCuentasVesEquivUsd).toFixed(6)
   );
@@ -1390,6 +1978,7 @@ export function calcularResumenBilleteras(
     totalSaldoProyectadoVesEquiv: totalSaldoProyectadoUsd * activeRate,
     totalEnCuentasUsd,
     totalEnEfectivoUsd,
+    resumenTarjetasCredito,
   };
 }
 
@@ -1664,6 +2253,31 @@ export function obtenerIdCategoriaComisionBancaria(categories: Category[]): stri
   if (fallbackExpenseComision) return fallbackExpenseComision.id;
 
   return 'cat_exp_bank_fees';
+}
+
+/**
+ * Obtiene el ID canónico de la categoría "Ajuste / Conciliación" para ingresos o gastos.
+ */
+export function obtenerIdCategoriaConciliacion(
+  categories: Category[],
+  type: 'income' | 'expense'
+): string {
+  const targetId =
+    type === 'income' ? 'cat_inc_reconciliation' : 'cat_exp_reconciliation';
+  const byId = categories.find((c) => c.id === targetId && c.type === type);
+  if (byId) return byId.id;
+
+  const byName = categories.find((c) => {
+    if (c.type !== type) return false;
+    const norm = c.name
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    return norm.includes('conciliacion') || norm.includes('ajuste');
+  });
+  if (byName) return byName.id;
+
+  return targetId;
 }
 
 /**
@@ -2420,8 +3034,13 @@ export function calcularAnalisisPoderAdquisitivo(
   for (const item of resumenBilleteras.billeteras) {
     const w = item.wallet;
     if (!w.active) continue;
-    // Excluir cuentas de gastos familiares/terceros (ej. Tarjeta de Mamá) y cuentas de paso/préstamos a amigos
-    if (w.isThirdPartyExpenseAccount || w.isPassThroughAccount) continue;
+    // Excluir cuentas de gastos familiares/terceros, cuentas de paso y tarjetas de crédito (cupo prestado)
+    if (
+      w.isThirdPartyExpenseAccount ||
+      w.isPassThroughAccount ||
+      item.isCreditCard
+    )
+      continue;
 
     if (w.currency === 'VES') {
       const saldoBsEfectivo = Math.max(0, item.saldoActualVes);
@@ -2810,3 +3429,835 @@ export function evaluarRuletaDeCitas(
     availableBalanceUsd: Number(safeBalance.toFixed(2)),
   };
 }
+
+// ============================================================================
+// MOTOR DE ANALÍTICA AVANZADA PARA ESTADÍSTICAS ACCIONABLES
+// ============================================================================
+
+export interface AnalyticsConceptGroup {
+  key: string;
+  label: string;
+  categoryId: string;
+  categoryName: string;
+  count: number;
+  totalUsd: number;
+  avgTicketUsd: number;
+  percentage: number;
+  lastDate: string;
+}
+
+export interface AnalyticsCategoryBreakdownItem extends DistribucionCategoriaItem {
+  fixedUsd: number;
+  variableUsd: number;
+  avgTicketUsd: number;
+  prevAmountUsd: number | null;
+  deltaPct: number | null;
+}
+
+export interface AnalyticsItemizedProductStat {
+  key: string;
+  name: string;
+  totalQty: number;
+  purchaseCount: number;
+  totalUsd: number;
+  lastStore: string;
+}
+
+export interface AnalyticsWeekdayStat {
+  dayOrder: number; // 0=Lun .. 6=Dom
+  shortLabel: string;
+  fullLabel: string;
+  totalUsd: number;
+  txCount: number;
+  percentage: number;
+  isPeak: boolean;
+}
+
+export interface AnalyticsWalletSpendStat {
+  walletId: string;
+  walletName: string;
+  currency: CurrencyCode;
+  amountUsd: number;
+  nativeAmount: number;
+  percentage: number;
+  txCount: number;
+  isThirdParty: boolean;
+}
+
+export interface AnalyticsUpcomingMonthLoad {
+  monthKey: string;
+  label: string;
+  bnplUsd: number;
+  appCreditsUsd: number;
+  subscriptionsUsd: number;
+  pendingExpensesUsd: number;
+  totalUsd: number;
+  itemsCount: number;
+}
+
+export interface AdvancedAnalyticsSummary {
+  totalIngresosUsd: number;
+  totalGastosUsd: number;
+  balanceNetoUsd: number;
+  savingsRatePct: number | null; // % de ingresos retenido
+  promedioMensualIngresosUsd: number;
+  promedioMensualGastosUsd: number;
+  activeMonthsCount: number;
+  spanDaysCount: number;
+  gastoPromedioDiarioUsd: number;
+  avgExpenseTicketUsd: number;
+  expenseCount: number;
+  incomeCount: number;
+  // Rigidez de gastos
+  fixedExpensesUsd: number;
+  variableExpensesUsd: number;
+  fixedExpensesPct: number;
+  // Moneda & Fricción
+  usdSpentUsd: number;
+  vesSpentEquivUsd: number;
+  vesSpentPct: number;
+  bankFeesUsd: number;
+  bankFeesCount: number;
+  // Comparativa con período previo equivalente (cuando hay rango de fechas)
+  prevPeriodExpensesUsd: number | null;
+  expensesDeltaPct: number | null;
+  prevPeriodIncomesUsd: number | null;
+  incomesDeltaPct: number | null;
+  // Mes destacado y peor mes del periodo
+  mejorMesKey: string | null;
+  mejorMesBalanceUsd: number;
+  mesMayorGastoKey: string | null;
+  mesMayorGastoUsd: number;
+  // Rankings accionables
+  categoriesBreakdown: AnalyticsCategoryBreakdownItem[];
+  topMerchants: AnalyticsConceptGroup[];
+  topPurchasedItems: AnalyticsItemizedProductStat[];
+  weekdayProfile: AnalyticsWeekdayStat[];
+  walletSpendBreakdown: AnalyticsWalletSpendStat[];
+  upcomingMonths: AnalyticsUpcomingMonthLoad[];
+  // Transacciones filtradas ordenadas recientes primero (para drilldown rápido)
+  filteredExpenseTxns: Transaction[];
+}
+
+function shiftMonthKey(monthKey: string, delta: number): string {
+  const [yStr, mStr] = (monthKey || '').split('-');
+  const y = Number(yStr) || new Date().getFullYear();
+  const m = Number(mStr) || 1;
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function shiftIsoDateDays(isoDate: string, deltaDays: number): string {
+  const [y, m, d] = (isoDate || '').split('-').map(Number);
+  if (!y || !m || !d) return isoDate;
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+function diffIsoDaysInclusive(startIso: string, endIso: string): number {
+  const [y1, m1, d1] = startIso.split('-').map(Number);
+  const [y2, m2, d2] = endIso.split('-').map(Number);
+  if (!y1 || !m1 || !d1 || !y2 || !m2 || !d2) return 1;
+  const t1 = Date.UTC(y1, m1 - 1, d1);
+  const t2 = Date.UTC(y2, m2 - 1, d2);
+  return Math.max(1, Math.round((t2 - t1) / 86400000) + 1);
+}
+
+export function calcularAnaliticaEstadisticas(
+  data: AppDataSchema,
+  options: {
+    dateRangeStart: string;
+    dateRangeEnd: string;
+    categoryId: string;
+    currency: 'all' | CurrencyCode;
+    baseMonthKey: string;
+  }
+): AdvancedAnalyticsSummary {
+  const { dateRangeStart, dateRangeEnd, categoryId, currency, baseMonthKey } =
+    options;
+
+  const activeRate =
+    (data.settings.preferManualRateByDefault &&
+      data.settings.defaultExchangeRate) ||
+    data.settings.lastOfficialRate ||
+    data.settings.defaultExchangeRate ||
+    450;
+
+  const thirdPartyWalletIds = new Set(
+    (data.wallets || [])
+      .filter((w) => w.isThirdPartyExpenseAccount && !w.isPassThroughAccount)
+      .map((w) => w.id)
+  );
+  const passThroughWalletIds = new Set(
+    (data.wallets || [])
+      .filter((w) => w.isPassThroughAccount)
+      .map((w) => w.id)
+  );
+  const walletMap = new Map((data.wallets || []).map((w) => [w.id, w]));
+  const categoryMap = new Map((data.categories || []).map((c) => [c.id, c]));
+  const feeCatId = obtenerIdCategoriaComisionBancaria(data.categories || []);
+
+  const matchesNonDateFilters = (t: Transaction): boolean => {
+    if (!esTransaccionCompletada(t)) return false;
+    if (
+      Boolean(t.isPassThroughThirdParty) ||
+      Boolean(t.walletId && passThroughWalletIds.has(t.walletId))
+    ) {
+      return false;
+    }
+    if (categoryId !== 'all') {
+      const effCat =
+        t.type === 'expense'
+          ? normalizarCategoriaGastoComision(
+              t.categoryId,
+              data.categories || [],
+              t
+            )
+          : t.categoryId;
+      if (effCat !== categoryId && t.categoryId !== categoryId) return false;
+    }
+    if (currency !== 'all' && t.currency !== currency) return false;
+    return true;
+  };
+
+  const filteredTxns: Transaction[] = [];
+  let minObservedDate = '';
+  let maxObservedDate = '';
+
+  for (const t of data.transactions || []) {
+    if (!matchesNonDateFilters(t)) continue;
+    const effDate = obtenerFechaEfectivaContableTransaccion(t, data);
+    if (dateRangeStart && effDate < dateRangeStart) continue;
+    if (dateRangeEnd && effDate > dateRangeEnd) continue;
+    filteredTxns.push(t);
+    if (!minObservedDate || effDate < minObservedDate) minObservedDate = effDate;
+    if (!maxObservedDate || effDate > maxObservedDate) maxObservedDate = effDate;
+  }
+
+  // Período previo equivalente si el usuario definió inicio y fin
+  let prevStart = '';
+  let prevEnd = '';
+  const hasBoundedRange = Boolean(dateRangeStart && dateRangeEnd && dateRangeEnd >= dateRangeStart);
+  if (hasBoundedRange) {
+    const lenDays = diffIsoDaysInclusive(dateRangeStart, dateRangeEnd);
+    prevEnd = shiftIsoDateDays(dateRangeStart, -1);
+    prevStart = shiftIsoDateDays(prevEnd, -(lenDays - 1));
+  }
+
+  let prevPeriodExpensesUsd: number | null = hasBoundedRange ? 0 : null;
+  let prevPeriodIncomesUsd: number | null = hasBoundedRange ? 0 : null;
+  const prevCatSpendMap = new Map<string, number>();
+
+  if (hasBoundedRange) {
+    for (const t of data.transactions || []) {
+      if (!matchesNonDateFilters(t)) continue;
+      const effDate = obtenerFechaEfectivaContableTransaccion(t, data);
+      if (effDate < prevStart || effDate > prevEnd) continue;
+      const valUsd = Number.isFinite(t.amountUsd) ? t.amountUsd : 0;
+      const isThirdParty =
+        Boolean(t.isThirdPartyAllowance) ||
+        Boolean(t.walletId && thirdPartyWalletIds.has(t.walletId)) ||
+        Boolean(
+          t.thirdPartyTargetWalletId &&
+            thirdPartyWalletIds.has(t.thirdPartyTargetWalletId)
+        );
+      const effType = isThirdParty ? 'expense' : t.type;
+      if (effType === 'expense') {
+        prevPeriodExpensesUsd = (prevPeriodExpensesUsd || 0) + valUsd;
+        const normCat = normalizarCategoriaGastoComision(
+          t.categoryId,
+          data.categories || [],
+          t
+        );
+        prevCatSpendMap.set(normCat, (prevCatSpendMap.get(normCat) || 0) + valUsd);
+      } else {
+        prevPeriodIncomesUsd = (prevPeriodIncomesUsd || 0) + valUsd;
+      }
+    }
+  }
+
+  let totalIngresosUsd = 0;
+  let totalGastosUsd = 0;
+  let incomeCount = 0;
+  let expenseCount = 0;
+  let fixedExpensesUsd = 0;
+  let variableExpensesUsd = 0;
+  let usdSpentUsd = 0;
+  let vesSpentEquivUsd = 0;
+  let bankFeesUsd = 0;
+  let bankFeesCount = 0;
+
+  const monthsSet = new Set<string>();
+  const monthBalanceMap = new Map<string, number>();
+  const monthExpenseMap = new Map<string, number>();
+
+  const catAgg = new Map<
+    string,
+    {
+      amountUsd: number;
+      count: number;
+      fixedUsd: number;
+      variableUsd: number;
+    }
+  >();
+
+  const conceptAgg = new Map<
+    string,
+    {
+      label: string;
+      categoryId: string;
+      count: number;
+      totalUsd: number;
+      lastDate: string;
+    }
+  >();
+
+  const itemAgg = new Map<
+    string,
+    {
+      name: string;
+      totalQty: number;
+      purchaseCount: number;
+      totalUsd: number;
+      lastStore: string;
+      lastDate: string;
+    }
+  >();
+
+  const weekdayBuckets = [
+    { dayOrder: 0, shortLabel: 'Lun', fullLabel: 'Lunes', totalUsd: 0, txCount: 0 },
+    { dayOrder: 1, shortLabel: 'Mar', fullLabel: 'Martes', totalUsd: 0, txCount: 0 },
+    { dayOrder: 2, shortLabel: 'Mié', fullLabel: 'Miércoles', totalUsd: 0, txCount: 0 },
+    { dayOrder: 3, shortLabel: 'Jue', fullLabel: 'Jueves', totalUsd: 0, txCount: 0 },
+    { dayOrder: 4, shortLabel: 'Vie', fullLabel: 'Viernes', totalUsd: 0, txCount: 0 },
+    { dayOrder: 5, shortLabel: 'Sáb', fullLabel: 'Sábado', totalUsd: 0, txCount: 0 },
+    { dayOrder: 6, shortLabel: 'Dom', fullLabel: 'Domingo', totalUsd: 0, txCount: 0 },
+  ];
+
+  const walletAgg = new Map<
+    string,
+    {
+      walletId: string;
+      walletName: string;
+      currency: CurrencyCode;
+      amountUsd: number;
+      nativeAmount: number;
+      txCount: number;
+      isThirdParty: boolean;
+    }
+  >();
+
+  const filteredExpenseTxns: Transaction[] = [];
+
+  for (const t of filteredTxns) {
+    const valUsd = Number.isFinite(t.amountUsd) ? t.amountUsd : 0;
+    const effDate = obtenerFechaEfectivaContableTransaccion(t, data);
+    const mKey = effDate.slice(0, 7);
+    monthsSet.add(mKey);
+
+    const isThirdParty =
+      Boolean(t.isThirdPartyAllowance) ||
+      Boolean(t.walletId && thirdPartyWalletIds.has(t.walletId)) ||
+      Boolean(
+        t.thirdPartyTargetWalletId &&
+          thirdPartyWalletIds.has(t.thirdPartyTargetWalletId)
+      );
+    const effType = isThirdParty ? 'expense' : t.type;
+
+    if (effType === 'income') {
+      totalIngresosUsd += valUsd;
+      incomeCount += 1;
+      monthBalanceMap.set(mKey, (monthBalanceMap.get(mKey) || 0) + valUsd);
+    } else {
+      filteredExpenseTxns.push(t);
+      totalGastosUsd += valUsd;
+      expenseCount += 1;
+      monthBalanceMap.set(mKey, (monthBalanceMap.get(mKey) || 0) - valUsd);
+      monthExpenseMap.set(mKey, (monthExpenseMap.get(mKey) || 0) + valUsd);
+
+      const isFixedOrRecurring =
+        t.expenseType === 'fixed' || Boolean(t.isRecurring);
+      if (isFixedOrRecurring) {
+        fixedExpensesUsd += valUsd;
+      } else {
+        variableExpensesUsd += valUsd;
+      }
+
+      if (t.currency === 'VES') {
+        vesSpentEquivUsd += valUsd;
+      } else {
+        usdSpentUsd += valUsd;
+      }
+
+      const normCatId = normalizarCategoriaGastoComision(
+        t.categoryId,
+        data.categories || [],
+        t
+      );
+      if (normCatId === feeCatId) {
+        bankFeesUsd += valUsd;
+        bankFeesCount += 1;
+      }
+
+      const prevCat = catAgg.get(normCatId) || {
+        amountUsd: 0,
+        count: 0,
+        fixedUsd: 0,
+        variableUsd: 0,
+      };
+      prevCat.amountUsd += valUsd;
+      prevCat.count += 1;
+      if (isFixedOrRecurring) prevCat.fixedUsd += valUsd;
+      else prevCat.variableUsd += valUsd;
+      catAgg.set(normCatId, prevCat);
+
+      // Agrupación de conceptos / comercios frecuentes
+      const rawConcept = (t.storeName || t.description || 'Sin descripción').trim();
+      const conceptKey = rawConcept
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ');
+      const prevConcept = conceptAgg.get(conceptKey) || {
+        label: rawConcept,
+        categoryId: normCatId,
+        count: 0,
+        totalUsd: 0,
+        lastDate: effDate,
+      };
+      prevConcept.count += 1;
+      prevConcept.totalUsd += valUsd;
+      if (effDate > prevConcept.lastDate) {
+        prevConcept.lastDate = effDate;
+        prevConcept.label = rawConcept;
+      }
+      conceptAgg.set(conceptKey, prevConcept);
+
+      // Productos comprados en desglose (tipo Farmatodo)
+      if (Array.isArray(t.purchasedItems) && t.purchasedItems.length > 0) {
+        const txRate =
+          t.exchangeRate && t.exchangeRate > 0 ? t.exchangeRate : activeRate;
+        for (const item of t.purchasedItems) {
+          const itemLabel = (item.name || '').trim();
+          if (!itemLabel) continue;
+          const itemKey = itemLabel
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/\s+/g, ' ');
+          const qty = Math.max(1, Number(item.quantity) || 1);
+          const lineNative =
+            item.unitPrice != null && item.unitPrice > 0
+              ? item.unitPrice * qty
+              : 0;
+          const lineUsd =
+            lineNative > 0
+              ? t.currency === 'VES'
+                ? calcularEquivalenteUsd(lineNative, 'VES', txRate)
+                : lineNative
+              : 0;
+          const prevItem = itemAgg.get(itemKey) || {
+            name: itemLabel,
+            totalQty: 0,
+            purchaseCount: 0,
+            totalUsd: 0,
+            lastStore: t.storeName || '',
+            lastDate: effDate,
+          };
+          prevItem.totalQty += qty;
+          prevItem.purchaseCount += 1;
+          prevItem.totalUsd += lineUsd;
+          if (effDate >= prevItem.lastDate) {
+            prevItem.lastDate = effDate;
+            if (t.storeName) prevItem.lastStore = t.storeName;
+          }
+          itemAgg.set(itemKey, prevItem);
+        }
+      }
+
+      // Día de la semana (Lun..Dom)
+      const [yy, mm, dd] = effDate.split('-').map(Number);
+      if (yy && mm && dd) {
+        const jsDay = new Date(Date.UTC(yy, mm - 1, dd)).getUTCDay(); // 0=Dom..6=Sáb
+        const monFirstIdx = (jsDay + 6) % 7;
+        weekdayBuckets[monFirstIdx].totalUsd += valUsd;
+        weekdayBuckets[monFirstIdx].txCount += 1;
+      }
+
+      // Billetera origen del gasto
+      const wId = t.walletId || 'sin_billetera';
+      const wObj = t.walletId ? walletMap.get(t.walletId) : undefined;
+      const prevW = walletAgg.get(wId) || {
+        walletId: wId,
+        walletName: wObj?.name || 'Cuenta sin asignar',
+        currency: wObj?.currency || t.currency,
+        amountUsd: 0,
+        nativeAmount: 0,
+        txCount: 0,
+        isThirdParty: Boolean(wObj?.isThirdPartyExpenseAccount) || isThirdParty,
+      };
+      prevW.amountUsd += valUsd;
+      prevW.nativeAmount +=
+        prevW.currency === t.currency
+          ? Number.isFinite(t.amount)
+            ? t.amount
+            : 0
+          : prevW.currency === 'VES'
+            ? valUsd * (t.exchangeRate || activeRate)
+            : valUsd;
+      prevW.txCount += 1;
+      walletAgg.set(wId, prevW);
+    }
+  }
+
+  filteredExpenseTxns.sort(compararTransaccionesRecientesPrimero);
+
+  const activeMonthsCount = Math.max(1, monthsSet.size);
+  const balanceNetoUsd = totalIngresosUsd - totalGastosUsd;
+  const savingsRatePct =
+    totalIngresosUsd > 0
+      ? ((totalIngresosUsd - totalGastosUsd) / totalIngresosUsd) * 100
+      : null;
+  const promedioMensualIngresosUsd = totalIngresosUsd / activeMonthsCount;
+  const promedioMensualGastosUsd = totalGastosUsd / activeMonthsCount;
+
+  const spanStart = dateRangeStart || minObservedDate;
+  const spanEnd = dateRangeEnd || maxObservedDate;
+  const spanDaysCount =
+    spanStart && spanEnd ? diffIsoDaysInclusive(spanStart, spanEnd) : 1;
+  const gastoPromedioDiarioUsd = totalGastosUsd / Math.max(1, spanDaysCount);
+  const avgExpenseTicketUsd =
+    expenseCount > 0 ? totalGastosUsd / expenseCount : 0;
+
+  const fixedExpensesPct =
+    totalGastosUsd > 0 ? (fixedExpensesUsd / totalGastosUsd) * 100 : 0;
+  const vesSpentPct =
+    totalGastosUsd > 0 ? (vesSpentEquivUsd / totalGastosUsd) * 100 : 0;
+
+  const expensesDeltaPct =
+    prevPeriodExpensesUsd !== null && prevPeriodExpensesUsd > 0
+      ? ((totalGastosUsd - prevPeriodExpensesUsd) / prevPeriodExpensesUsd) * 100
+      : null;
+  const incomesDeltaPct =
+    prevPeriodIncomesUsd !== null && prevPeriodIncomesUsd > 0
+      ? ((totalIngresosUsd - prevPeriodIncomesUsd) / prevPeriodIncomesUsd) * 100
+      : null;
+
+  let mejorMesKey: string | null = null;
+  let mejorMesBalanceUsd = -Infinity;
+  for (const [mk, bal] of monthBalanceMap.entries()) {
+    if (bal > mejorMesBalanceUsd) {
+      mejorMesBalanceUsd = bal;
+      mejorMesKey = mk;
+    }
+  }
+
+  let mesMayorGastoKey: string | null = null;
+  let mesMayorGastoUsd = 0;
+  for (const [mk, exp] of monthExpenseMap.entries()) {
+    if (exp > mesMayorGastoUsd) {
+      mesMayorGastoUsd = exp;
+      mesMayorGastoKey = mk;
+    }
+  }
+
+  const categoriesBreakdown: AnalyticsCategoryBreakdownItem[] = Array.from(
+    catAgg.entries()
+  )
+    .map(([cId, cStats]) => {
+      const cat = categoryMap.get(cId);
+      const prevAmt = hasBoundedRange ? prevCatSpendMap.get(cId) ?? 0 : null;
+      const deltaPct =
+        prevAmt !== null && prevAmt > 0
+          ? ((cStats.amountUsd - prevAmt) / prevAmt) * 100
+          : null;
+      return {
+        categoryId: cId,
+        categoryName:
+          cat?.name ||
+          (cId === 'cat_exp_bank_fees' ? 'Comisiones Bancarias' : 'Sin categoría'),
+        color: cat?.color || '#C86D85',
+        amountUsd: cStats.amountUsd,
+        percentage:
+          totalGastosUsd > 0 ? (cStats.amountUsd / totalGastosUsd) * 100 : 0,
+        count: cStats.count,
+        fixedUsd: cStats.fixedUsd,
+        variableUsd: cStats.variableUsd,
+        avgTicketUsd: cStats.count > 0 ? cStats.amountUsd / cStats.count : 0,
+        prevAmountUsd: prevAmt,
+        deltaPct,
+      };
+    })
+    .sort((a, b) => b.amountUsd - a.amountUsd);
+
+  const topMerchants: AnalyticsConceptGroup[] = Array.from(conceptAgg.entries())
+    .map(([key, c]) => {
+      const cat = categoryMap.get(c.categoryId);
+      return {
+        key,
+        label: c.label,
+        categoryId: c.categoryId,
+        categoryName:
+          cat?.name ||
+          (c.categoryId === 'cat_exp_bank_fees'
+            ? 'Comisiones Bancarias'
+            : 'General'),
+        count: c.count,
+        totalUsd: c.totalUsd,
+        avgTicketUsd: c.count > 0 ? c.totalUsd / c.count : 0,
+        percentage: totalGastosUsd > 0 ? (c.totalUsd / totalGastosUsd) * 100 : 0,
+        lastDate: c.lastDate,
+      };
+    })
+    .sort((a, b) => b.totalUsd - a.totalUsd)
+    .slice(0, 12);
+
+  const topPurchasedItems: AnalyticsItemizedProductStat[] = Array.from(
+    itemAgg.entries()
+  )
+    .map(([key, it]) => ({
+      key,
+      name: it.name,
+      totalQty: it.totalQty,
+      purchaseCount: it.purchaseCount,
+      totalUsd: it.totalUsd,
+      lastStore: it.lastStore,
+    }))
+    .sort((a, b) =>
+      b.totalUsd !== a.totalUsd ? b.totalUsd - a.totalUsd : b.totalQty - a.totalQty
+    )
+    .slice(0, 15);
+
+  const maxWeekdaySpend = Math.max(
+    0,
+    ...weekdayBuckets.map((d) => d.totalUsd)
+  );
+  const weekdayProfile: AnalyticsWeekdayStat[] = weekdayBuckets.map((d) => ({
+    dayOrder: d.dayOrder,
+    shortLabel: d.shortLabel,
+    fullLabel: d.fullLabel,
+    totalUsd: d.totalUsd,
+    txCount: d.txCount,
+    percentage: totalGastosUsd > 0 ? (d.totalUsd / totalGastosUsd) * 100 : 0,
+    isPeak: maxWeekdaySpend > 0 && d.totalUsd === maxWeekdaySpend,
+  }));
+
+  const walletSpendBreakdown: AnalyticsWalletSpendStat[] = Array.from(
+    walletAgg.values()
+  )
+    .map((w) => ({
+      ...w,
+      percentage: totalGastosUsd > 0 ? (w.amountUsd / totalGastosUsd) * 100 : 0,
+    }))
+    .sort((a, b) => b.amountUsd - a.amountUsd);
+
+  // Horizonte de compromisos próximos (mes base, +1, +2) sin duplicar transacciones vinculadas
+  const linkedPendingTxnIds = new Set<string>();
+  for (const p of data.creditPurchases || []) {
+    for (const inst of p.installments || []) {
+      if (inst.linkedTransactionId) linkedPendingTxnIds.add(inst.linkedTransactionId);
+    }
+  }
+  for (const c of data.appCredits || []) {
+    for (const inst of c.installments || []) {
+      if (inst.linkedTransactionId) linkedPendingTxnIds.add(inst.linkedTransactionId);
+    }
+  }
+
+  const horizonMonths = [
+    baseMonthKey,
+    shiftMonthKey(baseMonthKey, 1),
+    shiftMonthKey(baseMonthKey, 2),
+  ];
+
+  const upcomingMonths: AnalyticsUpcomingMonthLoad[] = horizonMonths.map(
+    (mk, idx) => {
+      let bnplUsd = 0;
+      let appCreditsUsd = 0;
+      let subscriptionsUsd = 0;
+      let pendingExpensesUsd = 0;
+      let itemsCount = 0;
+
+      for (const p of data.creditPurchases || []) {
+        for (const inst of p.installments || []) {
+          if (inst.status !== 'pending') continue;
+          const dueMonth = (inst.dueDate || '').slice(0, 7);
+          const match = idx === 0 ? dueMonth <= mk : dueMonth === mk;
+          if (!match) continue;
+          const partials = inst.partialPayments ?? [];
+          const paidUsd =
+            partials.length > 0
+              ? partials.reduce((acc, pp) => acc + (Number(pp.amountUsd) || 0), 0)
+              : typeof inst.paidProgressAmountUsd === 'number' &&
+                  inst.paidProgressAmountUsd > 0
+                ? inst.paidProgressAmountUsd
+                : 0;
+          const rem = Math.max(0, inst.amountUsd - Math.min(inst.amountUsd, paidUsd));
+          if (rem > 0.005) {
+            bnplUsd += rem;
+            itemsCount += 1;
+          }
+        }
+      }
+
+      for (const c of data.appCredits || []) {
+        for (const inst of c.installments || []) {
+          if (inst.status !== 'pending') continue;
+          const dueMonth = (inst.dueDate || '').slice(0, 7);
+          const match = idx === 0 ? dueMonth <= mk : dueMonth === mk;
+          if (!match) continue;
+          const partials = inst.partialPayments ?? [];
+          const paidInCurr =
+            partials.length > 0
+              ? partials.reduce(
+                  (acc, pp) => acc + (Number(pp.amountInCreditCurrency) || 0),
+                  0
+                )
+              : typeof inst.paidProgressAmount === 'number' &&
+                  inst.paidProgressAmount > 0
+                ? inst.paidProgressAmount
+                : 0;
+          const remCurr = Math.max(
+            0,
+            inst.totalInstallmentAmount - Math.min(inst.totalInstallmentAmount, paidInCurr)
+          );
+          const ratio =
+            inst.totalInstallmentAmount > 0
+              ? remCurr / inst.totalInstallmentAmount
+              : 0;
+          const remUsd = inst.totalInstallmentAmountUsd * ratio;
+          if (remUsd > 0.005) {
+            appCreditsUsd += remUsd;
+            itemsCount += 1;
+          }
+        }
+      }
+
+      for (const sub of data.subscriptions || []) {
+        if (sub.status !== 'active') continue;
+        const billingMonth = (sub.nextBillingDate || '').slice(0, 7);
+        const paidInMonth =
+          Boolean(sub.lastPaidDate) && sub.lastPaidDate!.slice(0, 7) === mk;
+        if (paidInMonth) continue;
+
+        let dueHere = false;
+        let amountInSub = sub.amount;
+        if (idx === 0) {
+          dueHere =
+            (billingMonth && billingMonth <= mk) || sub.frequency === 'monthly';
+          if (dueHere) {
+            const partials = sub.cyclePartialPayments ?? [];
+            const paidInSub =
+              partials.length > 0
+                ? partials.reduce(
+                    (acc, pp) => acc + (Number(pp.amountInSubCurrency) || 0),
+                    0
+                  )
+                : typeof sub.cyclePaidAmount === 'number' && sub.cyclePaidAmount > 0
+                  ? sub.cyclePaidAmount
+                  : 0;
+            amountInSub = Math.max(0, sub.amount - Math.min(sub.amount, paidInSub));
+          }
+        } else {
+          dueHere =
+            sub.frequency === 'monthly' ||
+            (sub.frequency === 'annual' && billingMonth === mk);
+        }
+
+        if (!dueHere || amountInSub <= 0.005) continue;
+        const subUsd =
+          sub.currency === 'USD' || sub.currency === 'USDT'
+            ? amountInSub
+            : calcularEquivalenteUsd(
+                amountInSub,
+                'VES',
+                activeRate || sub.exchangeRate
+              );
+        if (Number.isFinite(subUsd) && subUsd > 0.005) {
+          subscriptionsUsd += subUsd;
+          itemsCount += 1;
+        }
+      }
+
+      for (const t of data.transactions || []) {
+        if (esTransaccionCompletada(t)) continue;
+        if (linkedPendingTxnIds.has(t.id)) continue;
+        if (
+          Boolean(t.isPassThroughThirdParty) ||
+          Boolean(t.walletId && passThroughWalletIds.has(t.walletId))
+        ) {
+          continue;
+        }
+        const isThirdParty =
+          Boolean(t.isThirdPartyAllowance) ||
+          Boolean(t.walletId && thirdPartyWalletIds.has(t.walletId)) ||
+          Boolean(
+            t.thirdPartyTargetWalletId &&
+              thirdPartyWalletIds.has(t.thirdPartyTargetWalletId)
+          );
+        const effType = isThirdParty ? 'expense' : t.type;
+        if (effType !== 'expense') continue;
+        const tMonth = (t.date || '').slice(0, 7);
+        const match = idx === 0 ? tMonth <= mk : tMonth === mk;
+        if (!match) continue;
+        const valUsd = Number.isFinite(t.amountUsd) ? t.amountUsd : 0;
+        if (valUsd > 0.005) {
+          pendingExpensesUsd += valUsd;
+          itemsCount += 1;
+        }
+      }
+
+      const totalUsd =
+        bnplUsd + appCreditsUsd + subscriptionsUsd + pendingExpensesUsd;
+      return {
+        monthKey: mk,
+        label: formatearNombreMes(mk),
+        bnplUsd: Number(bnplUsd.toFixed(2)),
+        appCreditsUsd: Number(appCreditsUsd.toFixed(2)),
+        subscriptionsUsd: Number(subscriptionsUsd.toFixed(2)),
+        pendingExpensesUsd: Number(pendingExpensesUsd.toFixed(2)),
+        totalUsd: Number(totalUsd.toFixed(2)),
+        itemsCount,
+      };
+    }
+  );
+
+  return {
+    totalIngresosUsd,
+    totalGastosUsd,
+    balanceNetoUsd,
+    savingsRatePct,
+    promedioMensualIngresosUsd,
+    promedioMensualGastosUsd,
+    activeMonthsCount,
+    spanDaysCount,
+    gastoPromedioDiarioUsd,
+    avgExpenseTicketUsd,
+    expenseCount,
+    incomeCount,
+    fixedExpensesUsd,
+    variableExpensesUsd,
+    fixedExpensesPct,
+    usdSpentUsd,
+    vesSpentEquivUsd,
+    vesSpentPct,
+    bankFeesUsd,
+    bankFeesCount,
+    prevPeriodExpensesUsd,
+    expensesDeltaPct,
+    prevPeriodIncomesUsd,
+    incomesDeltaPct,
+    mejorMesKey,
+    mejorMesBalanceUsd: mejorMesKey ? mejorMesBalanceUsd : 0,
+    mesMayorGastoKey,
+    mesMayorGastoUsd,
+    categoriesBreakdown,
+    topMerchants,
+    topPurchasedItems,
+    weekdayProfile,
+    walletSpendBreakdown,
+    upcomingMonths,
+    filteredExpenseTxns,
+  };
+}
+

@@ -5,22 +5,26 @@ import {
   INITIAL_WALLETS,
   createInitialAppData,
 } from '../data/defaultData';
+import { VALID_THEME_MODE_SET } from '../data/themes';
 import {
   AppCredit,
   AppCreditInstallment,
   AppDataSchema,
   Category,
   CreditInstallment,
+  CreditLineLimit,
   CreditPurchase,
   Debt,
   MarketCategoryStop,
   MarketItem,
   MarketList,
   MonthlyBudget,
+  P2PContact,
   P2POperation,
   SavingsGoal,
   SavingsMovement,
   Subscription,
+  SubscriptionPartialPayment,
   SubscriptionPaymentRecord,
   ThemeMode,
   AppSettings,
@@ -47,6 +51,16 @@ import {
   WishlistItem,
   WishlistPriority,
   WishlistStatus,
+  PlantCareLog,
+  PlantCareLogType,
+  PlantHealthStatus,
+  PlantItem,
+  PlantLightLevel,
+  TaskCategory,
+  TaskItem,
+  TaskPriority,
+  TaskRecurrence,
+  TaskSubtask,
 } from '../types/finance';
 import {
   calcularDistribucionPorCategoria,
@@ -194,6 +208,17 @@ export function validarYNormalizarRespaldo(raw: unknown): AppDataSchema {
       typeof rawSettings.lastSuccessfulFetchAt === 'string'
         ? rawSettings.lastSuccessfulFetchAt
         : null,
+    pendingOfficialRate:
+      typeof rawSettings.pendingOfficialRate === 'number' &&
+      Number.isFinite(rawSettings.pendingOfficialRate) &&
+      rawSettings.pendingOfficialRate > 0
+        ? Number(rawSettings.pendingOfficialRate.toFixed(2))
+        : null,
+    pendingOfficialRateDate:
+      typeof rawSettings.pendingOfficialRateDate === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(rawSettings.pendingOfficialRateDate)
+        ? rawSettings.pendingOfficialRateDate
+        : null,
     startingBalanceUsd,
     trackingStartDate:
       typeof rawSettings.trackingStartDate === 'string' &&
@@ -203,25 +228,8 @@ export function validarYNormalizarRespaldo(raw: unknown): AppDataSchema {
     numberFormatLocale:
       rawSettings.numberFormatLocale === 'en-US' ? ('en-US' as const) : ('es-VE' as const),
     themeMode:
-      rawSettings.themeMode === 'rose' ||
-      rawSettings.themeMode === 'lavender' ||
-      rawSettings.themeMode === 'emerald' ||
-      rawSettings.themeMode === 'peach' ||
-      rawSettings.themeMode === 'masculine' ||
-      rawSettings.themeMode === 'neobank' ||
-      rawSettings.themeMode === 'wealth' ||
-      rawSettings.themeMode === 'eco' ||
-      rawSettings.themeMode === 'corporate' ||
-      rawSettings.themeMode === 'dark-pro' ||
-      rawSettings.themeMode === 'dark-rose' ||
-      rawSettings.themeMode === 'dark' ||
-      rawSettings.themeMode === 'dark-purple' ||
-      rawSettings.themeMode === 'dark-emerald' ||
-      rawSettings.themeMode === 'dark-gold' ||
-      rawSettings.themeMode === 'dark-neobank' ||
-      rawSettings.themeMode === 'dark-wealth' ||
-      rawSettings.themeMode === 'dark-eco' ||
-      rawSettings.themeMode === 'dark-corporate'
+      typeof rawSettings.themeMode === 'string' &&
+      VALID_THEME_MODE_SET.has(rawSettings.themeMode as ThemeMode)
         ? (rawSettings.themeMode as ThemeMode)
         : ('rose' as const),
   };
@@ -273,6 +281,7 @@ export function validarYNormalizarRespaldo(raw: unknown): AppDataSchema {
     'bank_usd',
     'cash_usd',
     'cash_ves',
+    'credit_card',
     'other',
   ];
 
@@ -330,6 +339,41 @@ export function validarYNormalizarRespaldo(raw: unknown): AppDataSchema {
         beneficiaryName:
           typeof w.beneficiaryName === 'string' && w.beneficiaryName.trim()
             ? w.beneficiaryName.trim()
+            : undefined,
+        isCreditCard: Boolean(w.isCreditCard) || wType === 'credit_card' || undefined,
+        creditLimitVes:
+          typeof w.creditLimitVes === 'number' &&
+          Number.isFinite(w.creditLimitVes) &&
+          w.creditLimitVes >= 0
+            ? w.creditLimitVes
+            : undefined,
+        creditLimitUsd:
+          typeof w.creditLimitUsd === 'number' &&
+          Number.isFinite(w.creditLimitUsd) &&
+          w.creditLimitUsd >= 0
+            ? w.creditLimitUsd
+            : undefined,
+        creditCardLabel:
+          typeof w.creditCardLabel === 'string' && w.creditCardLabel.trim()
+            ? w.creditCardLabel.trim()
+            : undefined,
+        statementCutoffDay:
+          typeof w.statementCutoffDay === 'number' &&
+          Number.isFinite(w.statementCutoffDay) &&
+          w.statementCutoffDay >= 1 &&
+          w.statementCutoffDay <= 31
+            ? Math.round(w.statementCutoffDay)
+            : undefined,
+        paymentDueDay:
+          typeof w.paymentDueDay === 'number' &&
+          Number.isFinite(w.paymentDueDay) &&
+          w.paymentDueDay >= 1 &&
+          w.paymentDueDay <= 31
+            ? Math.round(w.paymentDueDay)
+            : undefined,
+        linkedBankWalletId:
+          typeof w.linkedBankWalletId === 'string' && w.linkedBankWalletId.trim()
+            ? w.linkedBankWalletId.trim()
             : undefined,
         sortOrder:
           typeof w.sortOrder === 'number' && Number.isFinite(w.sortOrder)
@@ -394,6 +438,12 @@ export function validarYNormalizarRespaldo(raw: unknown): AppDataSchema {
         );
       }
       exchangeRate = Number(t.exchangeRate.toFixed(2));
+    } else if (
+      typeof t.exchangeRate === 'number' &&
+      Number.isFinite(t.exchangeRate) &&
+      t.exchangeRate > 0
+    ) {
+      exchangeRate = Number(t.exchangeRate.toFixed(2));
     }
 
     const amountUsd =
@@ -439,9 +489,11 @@ export function validarYNormalizarRespaldo(raw: unknown): AppDataSchema {
       exchangeRateSource:
         t.exchangeRateSource === 'bcv' || t.exchangeRateSource === 'manual'
           ? t.exchangeRateSource
-          : currency === 'USD'
-            ? 'none'
-            : 'manual',
+          : exchangeRate != null
+            ? 'manual'
+            : currency === 'USD'
+              ? 'none'
+              : 'manual',
       source: typeof t.source === 'string' ? t.source : undefined,
       paymentMethod: typeof t.paymentMethod === 'string' ? t.paymentMethod : undefined,
       expenseType:
@@ -518,6 +570,7 @@ export function validarYNormalizarRespaldo(raw: unknown): AppDataSchema {
             })
             .filter((x): x is TransactionPurchasedItem => x !== null)
         : undefined,
+      alreadyPaidExternally: Boolean(t.alreadyPaidExternally) || undefined,
     });
   }
 
@@ -811,6 +864,10 @@ export function validarYNormalizarRespaldo(raw: unknown): AppDataSchema {
           typeof cp.storeOrPlatform === 'string' && cp.storeOrPlatform.trim()
             ? cp.storeOrPlatform.trim()
             : 'Compra por Cuota',
+        creditLineId:
+          typeof cp.creditLineId === 'string' && cp.creditLineId.trim()
+            ? cp.creditLineId.trim()
+            : undefined,
         categoryId:
           typeof cp.categoryId === 'string' && seenCatIds.has(cp.categoryId)
             ? cp.categoryId
@@ -885,6 +942,65 @@ export function validarYNormalizarRespaldo(raw: unknown): AppDataSchema {
       : [],
     wishlist,
     creditPurchases,
+    creditLineLimits: (() => {
+      const limits: CreditLineLimit[] = [];
+      if (Array.isArray(obj.creditLineLimits)) {
+        for (const item of obj.creditLineLimits) {
+          if (!item || typeof item !== 'object') continue;
+          const lim = item as Record<string, unknown>;
+          const id =
+            typeof lim.id === 'string' && lim.id.trim()
+              ? lim.id.trim()
+              : '';
+          const platformName =
+            typeof lim.platformName === 'string'
+              ? lim.platformName.trim().slice(0, 60)
+              : '';
+          const limitUsd = Number(lim.limitUsd);
+          if (
+            !id ||
+            !platformName ||
+            !Number.isFinite(limitUsd) ||
+            limitUsd <= 0
+          ) {
+            continue;
+          }
+          const defaultInstallments =
+            typeof lim.defaultInstallments === 'number' &&
+            Number.isFinite(lim.defaultInstallments) &&
+            lim.defaultInstallments >= 1
+              ? Math.min(48, Math.round(lim.defaultInstallments))
+              : undefined;
+          const defaultFrequencyDays =
+            typeof lim.defaultFrequencyDays === 'number' &&
+            Number.isFinite(lim.defaultFrequencyDays) &&
+            lim.defaultFrequencyDays >= 1
+              ? Math.min(365, Math.round(lim.defaultFrequencyDays))
+              : undefined;
+          limits.push({
+            id,
+            platformName,
+            lineName:
+              typeof lim.lineName === 'string' && lim.lineName.trim()
+                ? lim.lineName.trim().slice(0, 40)
+                : undefined,
+            scope: lim.scope === 'app_credits' ? 'app_credits' : 'installments',
+            limitUsd: Number(limitUsd.toFixed(2)),
+            defaultInstallments,
+            defaultFrequencyDays,
+            notes:
+              typeof lim.notes === 'string' && lim.notes.trim()
+                ? lim.notes.trim().slice(0, 140)
+                : undefined,
+            updatedAt:
+              typeof lim.updatedAt === 'string'
+                ? lim.updatedAt
+                : new Date().toISOString(),
+          });
+        }
+      }
+      return limits;
+    })(),
     p2pOperations: (() => {
       const ops: P2POperation[] = [];
       if (Array.isArray(obj.p2pOperations)) {
@@ -898,6 +1014,10 @@ export function validarYNormalizarRespaldo(raw: unknown): AppDataSchema {
           const alreadyPaidExternally = Boolean(op.alreadyPaidExternally);
           ops.push({
             id: op.id.trim(),
+            contactId:
+              typeof op.contactId === 'string' && op.contactId.trim()
+                ? op.contactId.trim()
+                : undefined,
             contactName: op.contactName.trim().slice(0, 80),
             operationType: op.operationType === 'loan' ? 'loan' : 'currency_exchange',
             direction: op.direction === 'payable' ? 'payable' : 'receivable',
@@ -994,6 +1114,40 @@ export function validarYNormalizarRespaldo(raw: unknown): AppDataSchema {
       }
       return ops;
     })(),
+    p2pContacts: (() => {
+      const contacts: P2PContact[] = [];
+      const seenIds = new Set<string>();
+      if (Array.isArray(obj.p2pContacts)) {
+        for (const item of obj.p2pContacts) {
+          if (!item || typeof item !== 'object') continue;
+          const c = item as Record<string, unknown>;
+          if (typeof c.id !== 'string' || !c.id.trim()) continue;
+          if (typeof c.name !== 'string' || !c.name.trim()) continue;
+          const cleanId = c.id.trim();
+          if (seenIds.has(cleanId)) continue;
+          seenIds.add(cleanId);
+          contacts.push({
+            id: cleanId,
+            name: c.name.trim().slice(0, 80),
+            alias:
+              typeof c.alias === 'string' && c.alias.trim()
+                ? c.alias.trim().slice(0, 60)
+                : undefined,
+            notes:
+              typeof c.notes === 'string' && c.notes.trim()
+                ? c.notes.trim().slice(0, 160)
+                : undefined,
+            createdAt:
+              typeof c.createdAt === 'string'
+                ? c.createdAt
+                : new Date().toISOString(),
+            updatedAt:
+              typeof c.updatedAt === 'string' ? c.updatedAt : undefined,
+          });
+        }
+      }
+      return contacts;
+    })(),
     subscriptions: (() => {
       const subs: Subscription[] = [];
       if (Array.isArray(obj.subscriptions)) {
@@ -1032,7 +1186,12 @@ export function validarYNormalizarRespaldo(raw: unknown): AppDataSchema {
                 typeof rec.previousBillingDate === 'string' ? rec.previousBillingDate : '',
               nextBillingDateAfterPay:
                 typeof rec.nextBillingDateAfterPay === 'string' ? rec.nextBillingDateAfterPay : '',
-              walletId: typeof rec.walletId === 'string' ? rec.walletId : 'wallet_zelle',
+              walletId:
+                typeof rec.walletId === 'string'
+                  ? rec.walletId
+                  : rec.alreadyPaidExternally
+                    ? ''
+                    : 'wallet_zelle',
               amount: Number(rec.amount) || 0,
               currency: rec.currency === 'VES' ? 'VES' : 'USD',
               exchangeRate:
@@ -1042,9 +1201,70 @@ export function validarYNormalizarRespaldo(raw: unknown): AppDataSchema {
               amountUsd: Number(rec.amountUsd) || 0,
               linkedTransactionId:
                 typeof rec.linkedTransactionId === 'string' ? rec.linkedTransactionId : '',
+              alreadyPaidExternally: Boolean(rec.alreadyPaidExternally),
               notes: typeof rec.notes === 'string' ? rec.notes : undefined,
             });
           }
+
+          const rawPartials = Array.isArray(s.cyclePartialPayments)
+            ? s.cyclePartialPayments
+            : [];
+          const cyclePartialPayments: SubscriptionPartialPayment[] = [];
+          for (const cp of rawPartials) {
+            if (!cp || typeof cp !== 'object') continue;
+            const p = cp as Record<string, unknown>;
+            if (typeof p.id !== 'string' || !p.id.trim()) continue;
+            cyclePartialPayments.push({
+              id: p.id,
+              date:
+                typeof p.date === 'string' ? p.date : obtenerFechaLocalIso(),
+              walletId:
+                typeof p.walletId === 'string'
+                  ? p.walletId
+                  : p.alreadyPaidExternally
+                    ? ''
+                    : 'wallet_zelle',
+              amountInSubCurrency: Number(p.amountInSubCurrency) || 0,
+              amountUsd: Number(p.amountUsd) || 0,
+              paymentCurrency: p.paymentCurrency === 'VES' ? 'VES' : 'USD',
+              paymentAmountNominal: Number(p.paymentAmountNominal) || 0,
+              exchangeRate:
+                typeof p.exchangeRate === 'number' &&
+                Number.isFinite(p.exchangeRate)
+                  ? p.exchangeRate
+                  : null,
+              linkedTransactionId:
+                typeof p.linkedTransactionId === 'string'
+                  ? p.linkedTransactionId
+                  : '',
+              alreadyPaidExternally: Boolean(p.alreadyPaidExternally),
+              isCarryOverCredit: Boolean(p.isCarryOverCredit),
+              notes: typeof p.notes === 'string' ? p.notes : undefined,
+            });
+          }
+
+          const cyclePaidAmount =
+            cyclePartialPayments.length > 0
+              ? Number(
+                  cyclePartialPayments
+                    .reduce((acc, p) => acc + (p.amountInSubCurrency || 0), 0)
+                    .toFixed(2)
+                )
+              : typeof s.cyclePaidAmount === 'number' &&
+                  Number.isFinite(s.cyclePaidAmount)
+                ? s.cyclePaidAmount
+                : 0;
+          const cyclePaidAmountUsd =
+            cyclePartialPayments.length > 0
+              ? Number(
+                  cyclePartialPayments
+                    .reduce((acc, p) => acc + (p.amountUsd || 0), 0)
+                    .toFixed(2)
+                )
+              : typeof s.cyclePaidAmountUsd === 'number' &&
+                  Number.isFinite(s.cyclePaidAmountUsd)
+                ? s.cyclePaidAmountUsd
+                : 0;
 
           subs.push({
             id: s.id.trim(),
@@ -1071,6 +1291,9 @@ export function validarYNormalizarRespaldo(raw: unknown): AppDataSchema {
               typeof s.defaultWalletId === 'string' ? s.defaultWalletId : undefined,
             lastPaidDate: typeof s.lastPaidDate === 'string' ? s.lastPaidDate : null,
             paymentHistory,
+            cyclePartialPayments,
+            cyclePaidAmount,
+            cyclePaidAmountUsd,
             notes: typeof s.notes === 'string' ? s.notes : '',
             createdAt:
               typeof s.createdAt === 'string' ? s.createdAt : new Date().toISOString(),
@@ -1232,6 +1455,10 @@ export function validarYNormalizarRespaldo(raw: unknown): AppDataSchema {
           credits.push({
             id: ac.id.trim(),
             appName: ac.appName.trim().slice(0, 60),
+            creditLineId:
+              typeof ac.creditLineId === 'string' && ac.creditLineId.trim()
+                ? ac.creditLineId.trim()
+                : undefined,
             concept: typeof ac.concept === 'string' ? ac.concept.trim() : '',
             categoryId:
               typeof ac.categoryId === 'string' && seenCatIds.has(ac.categoryId)
@@ -1819,6 +2046,323 @@ export function validarYNormalizarRespaldo(raw: unknown): AppDataSchema {
             : new Date().toISOString(),
       };
     })(),
+    plants: (() => {
+      const normalizedPlants: PlantItem[] = [];
+      if (!Array.isArray(obj.plants)) return normalizedPlants;
+      const seenPlantIds = new Set<string>();
+      const validLights: PlantLightLevel[] = [
+        'full_sun',
+        'indirect_light',
+        'partial_shade',
+      ];
+      const validHealths: PlantHealthStatus[] = [
+        'healthy',
+        'attention',
+        'recovering',
+      ];
+      const validLogTypes: PlantCareLogType[] = [
+        'water',
+        'fertilize',
+        'prune',
+        'repot',
+        'note',
+        'expense',
+      ];
+
+      for (const item of obj.plants) {
+        if (!item || typeof item !== 'object') continue;
+        const p = item as Record<string, unknown>;
+        const id = typeof p.id === 'string' && p.id.trim() ? p.id.trim() : '';
+        const name =
+          typeof p.name === 'string' && p.name.trim()
+            ? p.name.trim().slice(0, 90)
+            : '';
+        if (!id || !name || seenPlantIds.has(id)) continue;
+        seenPlantIds.add(id);
+
+        const wateringFreq =
+          typeof p.wateringFrequencyDays === 'number' &&
+          Number.isFinite(p.wateringFrequencyDays) &&
+          p.wateringFrequencyDays >= 1
+            ? Math.min(365, Math.round(p.wateringFrequencyDays))
+            : 7;
+
+        const todayIso = obtenerFechaLocalIso();
+        const lastWateredDate =
+          typeof p.lastWateredDate === 'string' &&
+          /^\d{4}-\d{2}-\d{2}$/.test(p.lastWateredDate)
+            ? p.lastWateredDate
+            : todayIso;
+        const nextWateringDate =
+          typeof p.nextWateringDate === 'string' &&
+          /^\d{4}-\d{2}-\d{2}$/.test(p.nextWateringDate)
+            ? p.nextWateringDate
+            : lastWateredDate;
+
+        const fertFreq =
+          typeof p.fertilizingFrequencyDays === 'number' &&
+          Number.isFinite(p.fertilizingFrequencyDays) &&
+          p.fertilizingFrequencyDays >= 1
+            ? Math.min(365, Math.round(p.fertilizingFrequencyDays))
+            : null;
+        const lastFertilizedDate =
+          typeof p.lastFertilizedDate === 'string' &&
+          /^\d{4}-\d{2}-\d{2}$/.test(p.lastFertilizedDate)
+            ? p.lastFertilizedDate
+            : null;
+        const nextFertilizingDate =
+          typeof p.nextFertilizingDate === 'string' &&
+          /^\d{4}-\d{2}-\d{2}$/.test(p.nextFertilizingDate)
+            ? p.nextFertilizingDate
+            : null;
+
+        const rawLogs = Array.isArray(p.logs) ? p.logs : [];
+        const logs: PlantCareLog[] = [];
+        for (const l of rawLogs) {
+          if (!l || typeof l !== 'object') continue;
+          const logObj = l as Record<string, unknown>;
+          const logId =
+            typeof logObj.id === 'string' && logObj.id.trim()
+              ? logObj.id.trim()
+              : `plog_${logs.length}_${Date.now()}`;
+          const logDate =
+            typeof logObj.date === 'string' &&
+            /^\d{4}-\d{2}-\d{2}$/.test(logObj.date)
+              ? logObj.date
+              : todayIso;
+          const logType: PlantCareLogType = validLogTypes.includes(
+            logObj.type as PlantCareLogType
+          )
+            ? (logObj.type as PlantCareLogType)
+            : 'note';
+          const costUsd =
+            typeof logObj.costUsd === 'number' &&
+            Number.isFinite(logObj.costUsd) &&
+            logObj.costUsd >= 0
+              ? Number(logObj.costUsd.toFixed(2))
+              : null;
+          const costOriginalAmount =
+            typeof logObj.costOriginalAmount === 'number' &&
+            Number.isFinite(logObj.costOriginalAmount) &&
+            logObj.costOriginalAmount >= 0
+              ? Number(logObj.costOriginalAmount.toFixed(2))
+              : null;
+          const costCurrency: CurrencyCode | null =
+            logObj.costCurrency === 'VES'
+              ? 'VES'
+              : logObj.costCurrency === 'USDT'
+                ? 'USDT'
+                : logObj.costCurrency === 'USD'
+                  ? 'USD'
+                  : null;
+
+          logs.push({
+            id: logId,
+            date: logDate,
+            type: logType,
+            notes:
+              typeof logObj.notes === 'string' ? logObj.notes.trim() : undefined,
+            costUsd,
+            costOriginalAmount,
+            costCurrency,
+            createdAt:
+              typeof logObj.createdAt === 'string'
+                ? logObj.createdAt
+                : new Date().toISOString(),
+          });
+        }
+
+        const estInv =
+          typeof p.estimatedInvestmentUsd === 'number' &&
+          Number.isFinite(p.estimatedInvestmentUsd) &&
+          p.estimatedInvestmentUsd >= 0
+            ? Number(p.estimatedInvestmentUsd.toFixed(2))
+            : 0;
+
+        normalizedPlants.push({
+          id,
+          name,
+          species:
+            typeof p.species === 'string' && p.species.trim()
+              ? p.species.trim().slice(0, 90)
+              : undefined,
+          location:
+            typeof p.location === 'string' && p.location.trim()
+              ? p.location.trim().slice(0, 60)
+              : 'Hogar',
+          lightLevel: validLights.includes(p.lightLevel as PlantLightLevel)
+            ? (p.lightLevel as PlantLightLevel)
+            : 'indirect_light',
+          healthStatus: validHealths.includes(p.healthStatus as PlantHealthStatus)
+            ? (p.healthStatus as PlantHealthStatus)
+            : 'healthy',
+          wateringFrequencyDays: wateringFreq,
+          lastWateredDate,
+          nextWateringDate,
+          fertilizingFrequencyDays: fertFreq,
+          lastFertilizedDate,
+          nextFertilizingDate,
+          fertilizerType:
+            typeof p.fertilizerType === 'string' && p.fertilizerType.trim()
+              ? p.fertilizerType.trim().slice(0, 80)
+              : undefined,
+          substrate:
+            typeof p.substrate === 'string' && p.substrate.trim()
+              ? p.substrate.trim().slice(0, 120)
+              : undefined,
+          careGuide: typeof p.careGuide === 'string' ? p.careGuide.trim() : '',
+          acquiredDate:
+            typeof p.acquiredDate === 'string' &&
+            /^\d{4}-\d{2}-\d{2}$/.test(p.acquiredDate)
+              ? p.acquiredDate
+              : null,
+          estimatedInvestmentUsd: estInv,
+          notifyWatering:
+            typeof p.notifyWatering === 'boolean' ? p.notifyWatering : true,
+          reminderTime:
+            typeof p.reminderTime === 'string' &&
+            /^([01]\d|2[0-3]):([0-5]\d)$/.test(p.reminderTime)
+              ? p.reminderTime
+              : undefined,
+          logs,
+          notes: typeof p.notes === 'string' ? p.notes.trim() : undefined,
+          createdAt:
+            typeof p.createdAt === 'string'
+              ? p.createdAt
+              : new Date().toISOString(),
+          updatedAt:
+            typeof p.updatedAt === 'string'
+              ? p.updatedAt
+              : new Date().toISOString(),
+        });
+      }
+      return normalizedPlants;
+    })(),
+    tasks: (() => {
+      const normalizedTasks: TaskItem[] = [];
+      if (!Array.isArray(obj.tasks)) return normalizedTasks;
+      const seenTaskIds = new Set<string>();
+      const validPriorities: TaskPriority[] = ['high', 'medium', 'low'];
+      const validCategories: TaskCategory[] = [
+        'hogar',
+        'personal',
+        'tramites',
+        'trabajo',
+        'compras',
+        'salud',
+        'otro',
+      ];
+      const validRecurrences: TaskRecurrence[] = [
+        'none',
+        'daily',
+        'weekly',
+        'biweekly',
+        'monthly',
+        'custom_days',
+      ];
+
+      for (const item of obj.tasks) {
+        if (!item || typeof item !== 'object') continue;
+        const t = item as Record<string, unknown>;
+        const id = typeof t.id === 'string' && t.id.trim() ? t.id.trim() : '';
+        const title =
+          typeof t.title === 'string' && t.title.trim()
+            ? t.title.trim().slice(0, 140)
+            : '';
+        if (!id || !title || seenTaskIds.has(id)) continue;
+        seenTaskIds.add(id);
+
+        const dueDate =
+          typeof t.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.dueDate)
+            ? t.dueDate
+            : null;
+        const dueTime =
+          typeof t.dueTime === 'string' &&
+          /^([01]\d|2[0-3]):([0-5]\d)$/.test(t.dueTime)
+            ? t.dueTime
+            : undefined;
+        const recurrence: TaskRecurrence = validRecurrences.includes(
+          t.recurrence as TaskRecurrence
+        )
+          ? (t.recurrence as TaskRecurrence)
+          : 'none';
+        const recurrenceIntervalDays =
+          recurrence === 'custom_days' &&
+          typeof t.recurrenceIntervalDays === 'number' &&
+          Number.isFinite(t.recurrenceIntervalDays) &&
+          t.recurrenceIntervalDays >= 1
+            ? Math.min(365, Math.round(t.recurrenceIntervalDays))
+            : null;
+
+        const rawSubtasks = Array.isArray(t.subtasks) ? t.subtasks : [];
+        const subtasks: TaskSubtask[] = [];
+        const seenSubIds = new Set<string>();
+        for (const s of rawSubtasks) {
+          if (!s || typeof s !== 'object') continue;
+          const sub = s as Record<string, unknown>;
+          const subTitle =
+            typeof sub.title === 'string' && sub.title.trim()
+              ? sub.title.trim().slice(0, 120)
+              : '';
+          if (!subTitle) continue;
+          const subId =
+            typeof sub.id === 'string' && sub.id.trim() && !seenSubIds.has(sub.id.trim())
+              ? sub.id.trim()
+              : `sub_${subtasks.length}_${Date.now()}`;
+          seenSubIds.add(subId);
+          subtasks.push({
+            id: subId,
+            title: subTitle,
+            completed: Boolean(sub.completed),
+          });
+        }
+
+        const notifyDaysBefore =
+          typeof t.notifyDaysBefore === 'number' &&
+          Number.isFinite(t.notifyDaysBefore) &&
+          t.notifyDaysBefore >= 0 &&
+          t.notifyDaysBefore <= 30
+            ? Math.round(t.notifyDaysBefore)
+            : 0;
+
+        normalizedTasks.push({
+          id,
+          title,
+          notes:
+            typeof t.notes === 'string' && t.notes.trim()
+              ? t.notes.trim().slice(0, 500)
+              : undefined,
+          category: validCategories.includes(t.category as TaskCategory)
+            ? (t.category as TaskCategory)
+            : 'hogar',
+          priority: validPriorities.includes(t.priority as TaskPriority)
+            ? (t.priority as TaskPriority)
+            : 'medium',
+          dueDate,
+          dueTime,
+          completed: Boolean(t.completed),
+          completedAt:
+            typeof t.completedAt === 'string' && t.completedAt.trim()
+              ? t.completedAt
+              : null,
+          recurrence,
+          recurrenceIntervalDays,
+          subtasks,
+          notifyEnabled:
+            typeof t.notifyEnabled === 'boolean' ? t.notifyEnabled : Boolean(dueDate),
+          notifyDaysBefore,
+          createdAt:
+            typeof t.createdAt === 'string'
+              ? t.createdAt
+              : new Date().toISOString(),
+          updatedAt:
+            typeof t.updatedAt === 'string'
+              ? t.updatedAt
+              : new Date().toISOString(),
+        });
+      }
+      return normalizedTasks;
+    })(),
   };
 }
 
@@ -1833,6 +2377,61 @@ export function cargarDatosLocalStorage(): AppDataSchema {
   } catch (err) {
     console.warn('No se pudo restaurar el estado previo desde localStorage; iniciando esquema limpio.', err);
     return createInitialAppData();
+  }
+}
+
+const LOCAL_LAST_MODIFIED_MS_KEY = 'mis_finanzas_local_last_modified_ms_v1';
+const CLOUD_LAST_SYNCED_MS_KEY = 'mis_finanzas_cloud_last_synced_ms_v1';
+
+export function obtenerUltimoCambioLocalMs(): number {
+  try {
+    const raw = localStorage.getItem(LOCAL_LAST_MODIFIED_MS_KEY);
+    if (!raw) return 0;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function guardarUltimoCambioLocalMs(
+  timestampMs: number = Date.now()
+): void {
+  try {
+    if (Number.isFinite(timestampMs) && timestampMs > 0) {
+      localStorage.setItem(
+        LOCAL_LAST_MODIFIED_MS_KEY,
+        String(Math.round(timestampMs))
+      );
+    }
+  } catch {
+    // ignore storage write error
+  }
+}
+
+export function obtenerUltimaSincNubeMs(): number {
+  try {
+    const raw = localStorage.getItem(CLOUD_LAST_SYNCED_MS_KEY);
+    if (!raw) return 0;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function guardarUltimaSincNubeMs(
+  timestampMs: number = Date.now()
+): void {
+  try {
+    if (Number.isFinite(timestampMs) && timestampMs > 0) {
+      localStorage.setItem(
+        CLOUD_LAST_SYNCED_MS_KEY,
+        String(Math.round(timestampMs))
+      );
+    }
+  } catch {
+    // ignore storage write error
   }
 }
 
@@ -1867,12 +2466,16 @@ export function generarArchivoRespaldoJson(data: AppDataSchema): string {
     rateHistory: data.rateHistory ?? [],
     wishlist: data.wishlist ?? [],
     creditPurchases: data.creditPurchases ?? [],
+    creditLineLimits: data.creditLineLimits ?? [],
     p2pOperations: data.p2pOperations ?? [],
+    p2pContacts: data.p2pContacts ?? [],
     subscriptions: data.subscriptions ?? [],
     appCredits: data.appCredits ?? [],
     marketLists: data.marketLists ?? [],
     walletTransfers: data.walletTransfers ?? [],
     assets: data.assets ?? [],
+    plants: data.plants ?? [],
+    tasks: data.tasks ?? [],
     romanceFund: data.romanceFund ?? { balanceUsd: 0, movements: [] },
   };
   return JSON.stringify(payload, null, 2);
@@ -1904,6 +2507,10 @@ export function fusionarRespaldos(
         actual.settings.lastOfficialRate ?? importado.settings.lastOfficialRate,
       lastOfficialRateDate:
         actual.settings.lastOfficialRateDate ?? importado.settings.lastOfficialRateDate,
+      pendingOfficialRate:
+        actual.settings.pendingOfficialRate ?? importado.settings.pendingOfficialRate ?? null,
+      pendingOfficialRateDate:
+        actual.settings.pendingOfficialRateDate ?? importado.settings.pendingOfficialRateDate ?? null,
     },
     wallets: mapById(actual.wallets || [], importado.wallets || []),
     categories: mapById(actual.categories, importado.categories),
@@ -1918,9 +2525,17 @@ export function fusionarRespaldos(
       actual.creditPurchases || [],
       importado.creditPurchases || []
     ),
+    creditLineLimits: mapById(
+      actual.creditLineLimits || [],
+      importado.creditLineLimits || []
+    ),
     p2pOperations: mapById(
       actual.p2pOperations || [],
       importado.p2pOperations || []
+    ),
+    p2pContacts: mapById(
+      actual.p2pContacts || [],
+      importado.p2pContacts || []
     ),
     subscriptions: mapById(
       actual.subscriptions || [],
@@ -1939,6 +2554,8 @@ export function fusionarRespaldos(
       importado.walletTransfers || []
     ),
     assets: mapById(actual.assets || [], importado.assets || []),
+    plants: mapById(actual.plants || [], importado.plants || []),
+    tasks: mapById(actual.tasks || [], importado.tasks || []),
     romanceFund: (() => {
       const mergedMovements = mapById(
         actual.romanceFund?.movements || [],
@@ -2242,6 +2859,7 @@ export class StorageService {
   static registerWalletTransfer(
     input: {
       date: string;
+      time?: string;
       sourceWalletId: string;
       destinationWalletId: string;
       amountOut: number;
@@ -2293,6 +2911,29 @@ export class StorageService {
         ? input.date
         : obtenerFechaLocalIso();
 
+    const buildTransferTimestampIso = (): string => {
+      if (
+        typeof input.time === 'string' &&
+        /^([01]\d|2[0-3]):([0-5]\d)$/.test(input.time)
+      ) {
+        const [yyyy, mm, dd] = dateStr.split('-').map(Number);
+        const [hh, min] = input.time.split(':').map(Number);
+        const now = new Date();
+        return new Date(
+          yyyy || 2026,
+          (mm || 1) - 1,
+          dd || 1,
+          Number.isFinite(hh) ? hh : now.getHours(),
+          Number.isFinite(min) ? min : now.getMinutes(),
+          0,
+          0
+        ).toISOString();
+      }
+      return new Date().toISOString();
+    };
+
+    const operationTimestampIso = buildTransferTimestampIso();
+
     let feeTransaction: Transaction | undefined;
     const validFee =
       typeof input.feeAmount === 'number' &&
@@ -2320,8 +2961,6 @@ export class StorageService {
           : 0
         : Number(validFee.toFixed(6));
 
-      const nowIso = new Date().toISOString();
-
       feeTransaction = {
         id: `txn_trfee_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         date: dateStr,
@@ -2341,8 +2980,8 @@ export class StorageService {
         notes: input.notes?.trim()
           ? `Comisión bancaria por transferencia (${input.notes.trim()})`
           : `Comisión bancaria descontada al pasar fondos de ${sourceWallet.name} a ${destWallet.name}`,
-        createdAt: nowIso,
-        processedAt: nowIso,
+        createdAt: operationTimestampIso,
+        processedAt: operationTimestampIso,
       };
     }
 
@@ -2361,7 +3000,7 @@ export class StorageService {
       feeAmount: validFee > 0 ? validFee : undefined,
       feeTransactionId: feeTransaction?.id,
       notes: input.notes?.trim() || '',
-      createdAt: new Date().toISOString(),
+      createdAt: operationTimestampIso,
     };
 
     const updatedData: AppDataSchema = {
