@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowDownRight,
+  Bell,
   Calendar,
   Check,
   CheckCircle2,
@@ -43,10 +45,9 @@ import { calcularResumenBilleteras, obtenerFechaLocalIso } from '../utils/calcul
 import { formatearMonto, formatearTasa } from '../services/bcvApi';
 import { usePrivacyMode } from '../contexts/PrivacyContext';
 import { obtenerTasaPorFecha } from '../utils/historicalRatesImporter';
-import { PushModuleInlineBar } from './PushNotificationCenter';
+import { loadPushNotificationConfig } from '../services/pushNotifications';
 import {
   buildScopedLineStats,
-  CreditLimitPanel,
   findMatchingCreditLimit,
   getLimitDisplayName,
   normalizePlatformKey,
@@ -149,7 +150,6 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
   const [depositDestinationMode, setDepositDestinationMode] = useState<
     'personal_wallet' | 'third_party_direct' | 'none'
   >('personal_wallet');
-  const [depositToWallet, setDepositToWallet] = useState<boolean>(true);
   const [depositWalletId, setDepositWalletId] = useState<string>(
     () => defaultVesWallet?.id || ''
   );
@@ -234,6 +234,37 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
     dueDateInput: string;
   } | null>(null);
 
+  // Estado sincronizado de alertas Push para el botón del encabezado
+  const [pushInfo, setPushInfo] = useState(() => {
+    const cfg = loadPushNotificationConfig();
+    return {
+      enabled: cfg.enabled && cfg.notifyAppCredits,
+      daysBefore: cfg.appCreditDaysBefore ?? 5,
+    };
+  });
+
+  useEffect(() => {
+    const syncPush = () => {
+      const cfg = loadPushNotificationConfig();
+      setPushInfo({
+        enabled: cfg.enabled && cfg.notifyAppCredits,
+        daysBefore: cfg.appCreditDaysBefore ?? 5,
+      });
+    };
+    window.addEventListener('push-config-updated', syncPush);
+    return () => window.removeEventListener('push-config-updated', syncPush);
+  }, []);
+
+  // Modal para crear / editar App o línea de cupo
+  const [showCreditLineModal, setShowCreditLineModal] = useState(false);
+  const [editingCreditLineId, setEditingCreditLineId] = useState<string | null>(null);
+  const [linePlatformInput, setLinePlatformInput] = useState('');
+  const [lineNameInput, setLineNameInput] = useState('');
+  const [lineLimitUsdInput, setLineLimitUsdInput] = useState('');
+  const [lineDefaultInstallmentsInput, setLineDefaultInstallmentsInput] = useState('4');
+  const [lineDefaultFrequencyInput, setLineDefaultFrequencyInput] = useState('15');
+  const [lineNotesInput, setLineNotesInput] = useState('');
+
   const appCredits = data.appCredits ?? [];
 
   const summary = useMemo(
@@ -241,7 +272,13 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
     [appCredits]
   );
 
-  const { lineStats: scopedLineStats } = useMemo(
+  const scopedAppLimits = useMemo(
+    () =>
+      (data.creditLineLimits || []).filter((lim) => lim.scope === 'app_credits'),
+    [data.creditLineLimits]
+  );
+
+  const { lineStats: scopedLineStats, unassignedGroups } = useMemo(
     () =>
       buildScopedLineStats({
         scope: 'app_credits',
@@ -250,6 +287,101 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
       }),
     [data.creditLineLimits, appCredits]
   );
+
+  const openEditCreditLineModal = (limit: CreditLineLimit) => {
+    setEditingCreditLineId(limit.id);
+    setLinePlatformInput(limit.platformName);
+    setLineNameInput(limit.lineName || '');
+    setLineLimitUsdInput(String(limit.limitUsd));
+    setLineDefaultInstallmentsInput(
+      limit.defaultInstallments ? String(limit.defaultInstallments) : ''
+    );
+    setLineDefaultFrequencyInput(
+      limit.defaultFrequencyDays ? String(limit.defaultFrequencyDays) : ''
+    );
+    setLineNotesInput(limit.notes || '');
+    setShowCreditLineModal(true);
+  };
+
+  const openNewCreditLineModal = (preset?: {
+    platformName?: string;
+    lineName?: string;
+    defaultInstallments?: number;
+    defaultFrequencyDays?: number;
+  }) => {
+    const pName = preset?.platformName?.trim() || '';
+    const lName = preset?.lineName?.trim() || '';
+    const existing = pName
+      ? scopedAppLimits.find(
+          (lim) =>
+            normalizePlatformKey(lim.platformName) ===
+              normalizePlatformKey(pName) &&
+            normalizePlatformKey(lim.lineName || '') ===
+              normalizePlatformKey(lName)
+        )
+      : undefined;
+
+    if (existing) {
+      openEditCreditLineModal(existing);
+      return;
+    }
+
+    setEditingCreditLineId(null);
+    setLinePlatformInput(pName);
+    setLineNameInput(lName);
+    setLineLimitUsdInput('');
+    setLineDefaultInstallmentsInput(
+      preset?.defaultInstallments ? String(preset.defaultInstallments) : '4'
+    );
+    setLineDefaultFrequencyInput(
+      preset?.defaultFrequencyDays ? String(preset.defaultFrequencyDays) : '15'
+    );
+    setLineNotesInput('');
+    setShowCreditLineModal(true);
+  };
+
+  const closeCreditLineModal = () => {
+    setShowCreditLineModal(false);
+    setEditingCreditLineId(null);
+    setLinePlatformInput('');
+    setLineNameInput('');
+    setLineLimitUsdInput('');
+    setLineDefaultInstallmentsInput('4');
+    setLineDefaultFrequencyInput('15');
+    setLineNotesInput('');
+  };
+
+  const handleSubmitCreditLine = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = linePlatformInput.trim();
+    const parsedLimit = Number(lineLimitUsdInput.replace(',', '.'));
+    if (!cleanName || !Number.isFinite(parsedLimit) || parsedLimit <= 0) {
+      showToast(
+        'Ingresa el nombre de la app y un cupo válido mayor a 0 USD.',
+        'error'
+      );
+      return;
+    }
+    const parsedInst = Number(lineDefaultInstallmentsInput);
+    const parsedFreq = Number(lineDefaultFrequencyInput);
+    handleSaveCreditLimit({
+      id: editingCreditLineId || undefined,
+      platformName: cleanName,
+      lineName: lineNameInput.trim() || undefined,
+      scope: 'app_credits',
+      limitUsd: Number(parsedLimit.toFixed(2)),
+      defaultInstallments:
+        Number.isFinite(parsedInst) && parsedInst >= 1
+          ? Math.min(48, Math.round(parsedInst))
+          : undefined,
+      defaultFrequencyDays:
+        Number.isFinite(parsedFreq) && parsedFreq >= 1
+          ? Math.min(365, Math.round(parsedFreq))
+          : undefined,
+      notes: lineNotesInput.trim() || undefined,
+    });
+    closeCreditLineModal();
+  };
 
   const handleSaveCreditLimit = (payload: {
     id?: string;
@@ -721,1322 +853,590 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
     });
   }, [appCredits, statusFilter]);
 
+  const principalPendingPct =
+    summary.totalDebtPendingUsd > 0
+      ? Math.min(
+          100,
+          Math.max(
+            0,
+            Math.round(
+              (summary.totalPrincipalPendingUsd / summary.totalDebtPendingUsd) *
+                100
+            )
+          )
+        )
+      : 0;
+  const feesPendingPct =
+    summary.totalDebtPendingUsd > 0 ? Math.max(0, 100 - principalPendingPct) : 0;
+
+  const previewCurrencySymbol = currency === 'VES' ? 'Bs. ' : '$';
+  const previewTotalAmount =
+    currency === 'VES'
+      ? livePreviewInstallments.reduce(
+          (acc, i) => acc + i.totalInstallmentAmount,
+          0
+        )
+      : livePreviewInstallments.reduce(
+          (acc, i) => acc + i.totalInstallmentAmountUsd,
+          0
+        );
+  const previewPerInstallmentPrincipal =
+    installmentsCount > 0
+      ? (Number(requestedAmountInput) || 0) / installmentsCount
+      : 0;
+  const previewPerInstallmentFee = Math.max(
+    0,
+    Number(feePerInstallmentInput) || 0
+  );
+
   return (
     <div className="space-y-6">
-      {/* Encabezado del módulo */}
-      <div className="rounded-3xl bg-gradient-to-r from-[#2D1E3E] via-[#4A2545] to-[#7A3B5E] p-6 text-white shadow-md">
-        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-          <div>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold tracking-wide text-rose-100">
-              <Smartphone className="h-3.5 w-3.5" />
-              Microcréditos y Financiamiento por Apps
-            </span>
-            <h2 className="mt-2 font-editorial text-2xl font-bold sm:text-3xl">
-              Créditos de Apps (Ubii App / Avila Pay)
-            </h2>
-            <p className="mt-1 max-w-2xl text-sm text-rose-100/90">
-              Autogenera tu cronograma de cuotas sumando días exactos (cada 14 o 15 días) con
-              desglose de <strong>Capital + Comisión por Cuota</strong>. Las cuotas pendientes
-              restan liquidez de tu <strong>Saldo Proyectado</strong> y solo afectan tu{' '}
-              <strong>Saldo Real</strong> cuando confirmas el pago.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowCreateForm((v) => !v)}
-            className="inline-flex items-center justify-center gap-2 rounded-2xl bg-white px-5 py-3 text-sm font-bold text-[#4A2545] shadow-sm transition hover:bg-rose-50"
-          >
-            <Plus className="h-4 w-4" />
-            {showCreateForm ? 'Cerrar Formulario' : 'Nuevo Crédito de App'}
-          </button>
+      {/* Encabezado limpio (Sin barra duplicada de submódulos) */}
+      <section className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-[var(--text-primary)] leading-tight text-balance">
+            Créditos de Apps (Ubii / Avila Pay)
+          </h1>
+          <p className="text-sm text-[var(--text-secondary)] max-w-2xl text-pretty">
+            Cronogramas cada 14 o 15 días con desglose de capital + comisión,
+            cupo disponible y control de destino.
+          </p>
         </div>
 
-        {/* Tarjetas de resumen ejecutivo */}
-        <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-2xl bg-white/10 p-4 backdrop-blur-sm border border-white/15">
-            <span className="text-xs font-medium text-rose-100/80">
-              Pasivo Pendiente (Saldo Proyectado)
-            </span>
-            <p className="mt-1 font-mono-tabular text-2xl font-bold text-white">
-              {displayMonto(summary.totalDebtPendingUsd, 'USD', locale)}
-            </p>
-            <p className="mt-0.5 text-[11px] text-rose-100/80">
-              Capital: {displayMonto(summary.totalPrincipalPendingUsd, 'USD', locale)} + Comisiones:{' '}
-              {displayMonto(summary.totalFeesPendingUsd, 'USD', locale)}
-            </p>
-          </div>
-
-          <div className="rounded-2xl bg-white/10 p-4 backdrop-blur-sm border border-white/15">
-            <span className="text-xs font-medium text-rose-100/80">Créditos Activos</span>
-            <p className="mt-1 font-mono-tabular text-2xl font-bold text-white">
-              {summary.activeCreditsCount}
-            </p>
-            <p className="mt-0.5 text-[11px] text-rose-100/80">
-              {summary.pendingInstallmentsCount} cuota(s) por vencer
-            </p>
-          </div>
-
-          <div className="rounded-2xl bg-white/10 p-4 backdrop-blur-sm border border-white/15">
-            <span className="text-xs font-medium text-rose-100/80">Total Pagado a la Fecha</span>
-            <p className="mt-1 font-mono-tabular text-2xl font-bold text-emerald-200">
-              {displayMonto(summary.totalPaidUsd, 'USD', locale)}
-            </p>
-            <p className="mt-0.5 text-[11px] text-rose-100/80">
-              {summary.completedCreditsCount} crédito(s) solventes
-            </p>
-          </div>
-
-          <div className="rounded-2xl bg-white/10 p-4 backdrop-blur-sm border border-white/15">
-            <span className="text-xs font-medium text-rose-100/80">Próximo Vencimiento</span>
-            {summary.nextUpcomingInstallment ? (
-              <>
-                <p className="mt-1 font-editorial text-lg font-bold text-amber-200 truncate">
-                  {summary.nextUpcomingInstallment.credit.appName} · Cuota #
-                  {summary.nextUpcomingInstallment.installment.number}
-                </p>
-                <p className="mt-0.5 text-[11px] text-rose-100/90">
-                  {formatDateShort(summary.nextUpcomingInstallment.installment.dueDate)} ·{' '}
-                  {displayMonto(
-                    summary.nextUpcomingInstallment.installment.totalInstallmentAmountUsd,
-                    'USD',
-                    locale
-                  )}
-                </p>
-              </>
-            ) : (
-              <>
-                <p className="mt-1 font-editorial text-lg font-bold text-emerald-200">
-                  Sin cuotas pendientes
-                </p>
-                <p className="mt-0.5 text-[11px] text-rose-100/80">Todo al día</p>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Barra de Notificaciones Push integrada con el Service Worker de la PWA */}
-      <PushModuleInlineBar
-        kind="app_credit"
-        appData={data}
-        showToast={showToast}
-        onOpenPushCenter={onOpenPushCenter}
-      />
-
-      {/* Panel de Control de Apps y Líneas de Cupo (Ubii App, Avila Pay, Krece, personalizadas) */}
-      <CreditLimitPanel
-        scope="app_credits"
-        creditLineLimits={data.creditLineLimits || []}
-        appCredits={appCredits}
-        suggestedPresets={POPULAR_APPS.map((p) => p.name)}
-        activeRate={activeRate}
-        locale={locale}
-        onSaveLimit={handleSaveCreditLimit}
-        onDeleteLimit={handleDeleteCreditLimit}
-        onAssignLegacyPlatform={handleAssignLegacyPlatform}
-      />
-
-      {/* Formulario interactivo con Motor de Generación de Cuotas */}
-      {showCreateForm && (
-        <form
-          onSubmit={handleCreateCredit}
-          className="rounded-3xl border border-[var(--border-hairline)] bg-[var(--surface)] p-6 shadow-sm space-y-6"
-        >
-          <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-4">
-            <div>
-              <h3 className="font-editorial text-xl font-bold text-[var(--text-primary)]">
-                Registrar Nuevo Crédito de App
-              </h3>
-              <p className="text-xs text-[var(--text-secondary)]">
-                Ingresa el monto solicitado, cantidad de cuotas, frecuencia en días y comisión
-                por cuota para autogenerar las fechas y montos.
-              </p>
-            </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {onOpenPushCenter && (
             <button
               type="button"
-              onClick={() => setShowCreateForm(false)}
-              className="rounded-xl p-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+              onClick={onOpenPushCenter}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface)] border border-[var(--border-hairline)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
             >
-              <X className="h-5 w-5" />
+              <Bell
+                className={`h-3.5 w-3.5 ${
+                  pushInfo.enabled
+                    ? 'text-[var(--income-color)]'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              />
+              <span>Alertas ({pushInfo.daysBefore}d)</span>
             </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowCreateForm(true)}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--pink-primary)] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[var(--pink-dark)] transition-colors"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Nuevo Crédito de App</span>
+          </button>
+        </div>
+      </section>
+
+      {/* 1. Editorial Hero Bento (7 cols Pasivo & Desglose / 5 cols Cupos de Apps) */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* Izquierda (7 cols): Pasivo Pendiente + Capital vs Comisiones */}
+        <article className="lg:col-span-7 rounded-2xl bg-[var(--surface)] border border-[var(--border-hairline)] p-5 sm:p-6 flex flex-col justify-between gap-5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">
+                Pasivo pendiente (Saldo proyectado)
+              </span>
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <p className="text-2xl sm:text-3xl font-bold font-mono-tabular tracking-tight text-[var(--text-primary)]">
+                  {displayMonto(summary.totalDebtPendingUsd, 'USD', locale)} USD
+                </p>
+                <span className="text-xs font-mono-tabular text-[var(--text-secondary)]">
+                  Capital:{' '}
+                  {displayMonto(summary.totalPrincipalPendingUsd, 'USD', locale)}{' '}
+                  + Comisiones:{' '}
+                  {displayMonto(summary.totalFeesPendingUsd, 'USD', locale)}
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] px-4 py-2.5 flex flex-col sm:items-end">
+              <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                Próximo vencimiento
+              </span>
+              {summary.nextUpcomingInstallment ? (
+                <>
+                  <span className="text-sm font-semibold text-[var(--pink-primary)] truncate max-w-[240px]">
+                    {summary.nextUpcomingInstallment.credit.appName}
+                    {summary.nextUpcomingInstallment.credit.concept
+                      ? ` · ${summary.nextUpcomingInstallment.credit.concept}`
+                      : ` · Cuota #${summary.nextUpcomingInstallment.installment.number}`}
+                  </span>
+                  <span className="text-xs font-mono-tabular text-[var(--text-secondary)]">
+                    {formatDateShort(
+                      summary.nextUpcomingInstallment.installment.dueDate
+                    )}{' '}
+                    ·{' '}
+                    {displayMonto(
+                      obtenerEstadoAbonosCuotaCreditoApp(
+                        summary.nextUpcomingInstallment.installment
+                      ).remainingUsd,
+                      'USD',
+                      locale
+                    )}{' '}
+                    USD
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="text-sm font-semibold text-[var(--income-color)]">
+                    Todo al día
+                  </span>
+                  <span className="text-xs text-[var(--text-secondary)]">
+                    Sin cuotas pendientes
+                  </span>
+                </>
+              )}
+            </div>
           </div>
 
-          {/* Selección de Apps creadas + atajos populares */}
-          <div className="space-y-3">
-            {scopedLineStats.length > 0 && (
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--pink-primary)] mb-2">
-                  Mis Apps y Líneas Creadas
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  {scopedLineStats.map((stat) => {
-                    const isSelected =
-                      selectedCreditLineId === stat.limit.id ||
-                      (!selectedCreditLineId &&
-                        normalizePlatformKey(appName) ===
-                          normalizePlatformKey(stat.displayName));
-                    return (
-                      <button
-                        key={stat.limit.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedCreditLineId(stat.limit.id);
-                          setAppName(stat.displayName);
-                          if (stat.limit.defaultInstallments) {
-                            setInstallmentsCount(stat.limit.defaultInstallments);
-                          }
-                          if (stat.limit.defaultFrequencyDays) {
-                            setFrequencyDays(stat.limit.defaultFrequencyDays);
-                          }
-                        }}
-                        className={`rounded-xl px-3.5 py-2 text-xs font-semibold border transition flex items-center gap-2 ${
-                          isSelected
-                            ? 'border-[var(--pink-primary)] bg-[var(--pink-primary)] text-white'
-                            : 'border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-primary)] hover:border-[var(--pink-primary)]'
-                        }`}
-                      >
-                        <span>{stat.displayName}</span>
-                        <span
-                          className={`font-mono-tabular text-[11px] ${
-                            isSelected
-                              ? 'text-white/90'
-                              : stat.isOver
-                                ? 'text-rose-400'
-                                : 'text-emerald-400'
-                          }`}
-                        >
-                          Libre: {displayMonto(stat.availableUsd, 'USD', locale)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+          {/* Barra Capital vs Comisiones + 3 métricas */}
+          <div className="flex flex-col gap-3">
+            <div className="w-full h-2.5 rounded-full bg-[var(--surface-hover)] overflow-hidden flex gap-0.5">
+              {principalPendingPct > 0 && (
+                <div
+                  className="h-full bg-[var(--lavender-accent)] rounded-l-full transition-all duration-500"
+                  style={{ width: `${principalPendingPct}%` }}
+                  title={`Capital pendiente: ${displayMonto(
+                    summary.totalPrincipalPendingUsd,
+                    'USD',
+                    locale
+                  )}`}
+                />
+              )}
+              {feesPendingPct > 0 && (
+                <div
+                  className="h-full bg-[var(--pink-primary)] rounded-r-full transition-all duration-500"
+                  style={{ width: `${feesPendingPct}%` }}
+                  title={`Comisiones pendientes: ${displayMonto(
+                    summary.totalFeesPendingUsd,
+                    'USD',
+                    locale
+                  )}`}
+                />
+              )}
+            </div>
 
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)] mb-2">
-                {scopedLineStats.length > 0
-                  ? 'Otras Apps sugeridas'
-                  : 'Selección rápida de App'}
-              </label>
-              <div className="flex flex-wrap gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+              <div className="flex flex-col">
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
+                  Créditos activos
+                </span>
+                <span className="text-base font-semibold font-mono-tabular text-[var(--text-primary)]">
+                  {summary.activeCreditsCount} ({summary.pendingInstallmentsCount}{' '}
+                  cuotas)
+                </span>
+              </div>
+              <div className="flex flex-col">
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
+                  Total pagado a la fecha
+                </span>
+                <span className="text-base font-semibold font-mono-tabular text-[var(--income-color)]">
+                  {displayMonto(summary.totalPaidUsd, 'USD', locale)} USD
+                </span>
+              </div>
+              <div className="flex flex-col">
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
+                  Créditos solventes
+                </span>
+                <span className="text-base font-semibold font-mono-tabular text-[var(--text-primary)]">
+                  {summary.completedCreditsCount} cerrados
+                </span>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        {/* Derecha (5 cols): Cupos de Apps */}
+        <article className="lg:col-span-5 rounded-2xl bg-[var(--surface)] border border-[var(--border-hairline)] p-5 sm:p-6 flex flex-col justify-between gap-4">
+          {scopedLineStats.length > 0 ? (
+            <div className="space-y-4 max-h-[250px] overflow-y-auto pr-0.5">
+              {scopedLineStats.map((stat, idx) => {
+                const freePct = Math.max(0, Math.min(100, 100 - stat.pct));
+                const barTone =
+                  stat.isOver || stat.isDanger
+                    ? 'bg-[var(--expense-color)]'
+                    : stat.isWarning
+                      ? 'bg-amber-500'
+                      : 'bg-[var(--income-color)]';
+                const textTone =
+                  stat.isOver || stat.isDanger
+                    ? 'text-[var(--expense-color)]'
+                    : stat.isWarning
+                      ? 'text-amber-500'
+                      : 'text-[var(--income-color)]';
+
+                return (
+                  <div
+                    key={stat.limit.id}
+                    className={`flex flex-col gap-3 ${
+                      idx > 0
+                        ? 'pt-4 border-t border-[var(--border-divider)]'
+                        : ''
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-9 h-9 rounded-xl bg-[var(--lavender-accent)]/15 text-[var(--lavender-accent)] flex items-center justify-center shrink-0">
+                          <Smartphone className="h-4 w-4" />
+                        </span>
+                        <div className="flex flex-col min-w-0">
+                          <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                            {stat.displayName}
+                          </span>
+                          <span className="text-xs text-[var(--text-secondary)] truncate">
+                            {stat.activeCount} activos
+                            {stat.limit.defaultInstallments
+                              ? ` · ${stat.limit.defaultInstallments} cuotas`
+                              : ''}
+                            {stat.limit.defaultFrequencyDays
+                              ? ` c/${stat.limit.defaultFrequencyDays} días`
+                              : ''}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditCreditLineModal(stat.limit)}
+                          title={`Editar cupo de ${stat.displayName}`}
+                          className="p-1.5 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDeleteCreditLimit(
+                              stat.limit.id,
+                              stat.displayName
+                            )
+                          }
+                          title={`Eliminar ${stat.displayName}`}
+                          className="p-1.5 rounded-full text-[var(--text-secondary)] hover:text-[var(--expense-color)] hover:bg-[var(--surface-hover)] transition-colors"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                        {idx === 0 && (
+                          <button
+                            type="button"
+                            onClick={() => openNewCreditLineModal()}
+                            className="ml-1 px-3 py-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
+                          >
+                            + Nueva app
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-xs font-medium text-[var(--text-secondary)]">
+                          Cupo libre
+                        </span>
+                        <span
+                          className={`text-lg sm:text-xl font-bold font-mono-tabular ${textTone}`}
+                        >
+                          {displayMonto(stat.availableUsd, 'USD', locale)} /{' '}
+                          {displayMonto(stat.limit.limitUsd, 'USD', locale)}
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-[var(--surface-hover)] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${barTone}`}
+                          style={{ width: `${freePct}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-xs font-mono-tabular text-[var(--text-secondary)]">
+                        <span>
+                          Ocupado ({stat.pct}%):{' '}
+                          {displayMonto(stat.usedUsd, 'USD', locale)} USD
+                        </span>
+                        <span>
+                          c/ comisiones:{' '}
+                          {displayMonto(
+                            stat.totalWithFeesUsd ?? stat.usedUsd,
+                            'USD',
+                            locale
+                          )}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex flex-col justify-between gap-4 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-9 h-9 rounded-xl bg-[var(--lavender-accent)]/15 text-[var(--lavender-accent)] flex items-center justify-center shrink-0">
+                    <Smartphone className="h-4 w-4" />
+                  </span>
+                  <div className="flex flex-col">
+                    <span className="text-sm font-semibold text-[var(--text-primary)]">
+                      Cupos de Apps
+                    </span>
+                    <span className="text-xs text-[var(--text-secondary)]">
+                      Configura tu línea en Ubii, Avila Pay o Krece
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openNewCreditLineModal()}
+                  className="px-3 py-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors shrink-0"
+                >
+                  + Nueva app
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
                 {POPULAR_APPS.map((preset) => (
                   <button
                     key={preset.name}
                     type="button"
-                    onClick={() => {
-                      setSelectedCreditLineId('');
-                      setAppName(preset.name);
-                      setFrequencyDays(preset.defaultDays);
-                      setInstallmentsCount(preset.defaultInstallments);
-                    }}
-                    className={`rounded-xl px-3.5 py-2 text-xs font-semibold border transition ${
-                      !selectedCreditLineId && appName === preset.name
-                        ? 'border-[var(--pink-primary)] bg-[var(--pink-light)] text-[var(--pink-primary)]'
-                        : 'border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
+                    onClick={() =>
+                      openNewCreditLineModal({
+                        platformName: preset.name,
+                        defaultInstallments: preset.defaultInstallments,
+                        defaultFrequencyDays: preset.defaultDays,
+                      })
+                    }
+                    className="px-3 py-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--pink-primary)] transition-colors"
                   >
-                    {preset.name} ({preset.defaultInstallments} cuotas c/{preset.defaultDays} días)
+                    + {preset.name}
                   </button>
                 ))}
               </div>
             </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                Nombre de la App *
-              </label>
-              <input
-                type="text"
-                required
-                value={appName}
-                onChange={(e) => {
-                  setAppName(e.target.value);
-                  setSelectedCreditLineId('');
-                }}
-                placeholder="Ej. Ubii App, Avila Pay..."
-                className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                Concepto o destino (opcional)
-              </label>
-              <input
-                type="text"
-                value={concept}
-                onChange={(e) => setConcept(e.target.value)}
-                placeholder="Ej. Liquidez quincenal, Compra..."
-                className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                Fecha de Solicitud / Inicio *
-              </label>
-              <input
-                type="date"
-                required
-                value={requestDate}
-                onChange={(e) => {
-                  const nextDate = e.target.value;
-                  setRequestDate(nextDate);
-                  const lookup = obtenerTasaPorFecha(
-                    nextDate,
-                    data.rateHistory,
-                    activeRate || data.settings.defaultExchangeRate,
-                    data.transactions
-                  );
-                  if (lookup.rate && lookup.rate > 0) {
-                    const rounded = Number(lookup.rate.toFixed(2));
-                    setExchangeRateInput(String(rounded));
-                    setDepositRateInput(String(rounded));
-                    setRequestDateRateHint(
-                      lookup.exactMatch || lookup.matchedDate
-                        ? `${lookup.sourceLabel}: ${rounded.toFixed(2)} Bs/$`
-                        : null
-                    );
-                  } else {
-                    setRequestDateRateHint(null);
-                  }
-                }}
-                className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
-              />
-              {requestDateRateHint && (
-                <p className="mt-1 text-[10px] font-semibold text-emerald-500">
-                  ✓ {requestDateRateHint}
-                </p>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                Moneda del Crédito *
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCurrency('USD')}
-                  className={`rounded-xl py-2.5 text-xs font-bold border transition ${
-                    currency === 'USD'
-                      ? 'border-[var(--pink-primary)] bg-[var(--pink-primary)] text-white'
-                      : 'border-[var(--border-input)] bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
-                  }`}
-                >
-                  Dólares (USD $)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCurrency('VES');
-                    if (activeRate && activeRate > 0) {
-                      setExchangeRateInput(String(activeRate));
-                    }
-                  }}
-                  className={`rounded-xl py-2.5 text-xs font-bold border transition ${
-                    currency === 'VES'
-                      ? 'border-[var(--pink-primary)] bg-[var(--pink-primary)] text-white'
-                      : 'border-[var(--border-input)] bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
-                  }`}
-                >
-                  Bolívares (VES Bs)
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                Monto Solicitado (Capital Total en {currency === 'VES' ? 'Bs' : '$'}) *
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                required
-                value={requestedAmountInput}
-                onChange={(e) => setRequestedAmountInput(e.target.value)}
-                placeholder="100.00"
-                className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
-              />
-              {currency === 'USD' &&
-                Number(requestedAmountInput) >= 500 &&
-                (activeRate || Number(depositRateInput) || 450) > 1 && (
-                  <div className="mt-2 rounded-xl border border-amber-500/50 bg-amber-500/15 p-2.5 text-[11px] text-[var(--text-primary)] space-y-1.5">
-                    <div className="font-bold text-amber-300">
-                      ⚠️ Pusiste ${Number(requestedAmountInput).toLocaleString('es-VE')} en Dólares ($)
-                    </div>
-                    <p className="text-[10px] text-[var(--text-secondary)]">
-                      Al cambio BCV eso serían{' '}
-                      <strong className="text-amber-300">
-                        {formatearMonto(
-                          Number(requestedAmountInput) *
-                            (activeRate || Number(depositRateInput) || 450),
-                          'VES',
-                          locale
-                        )}
-                      </strong>
-                      . ¿Ese monto está en realidad en Bolívares (Bs)?
-                    </p>
-                    <div className="flex flex-wrap gap-1.5 pt-0.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCurrency('VES');
-                          if (activeRate && activeRate > 0) {
-                            setExchangeRateInput(String(activeRate));
-                          }
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-amber-500 text-black font-bold text-[10px] hover:bg-amber-400"
-                      >
-                        Sí, son Bs. {Number(requestedAmountInput).toFixed(2)} (Cambiar a Bs)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const r =
-                            activeRate || Number(depositRateInput) || 450;
-                          const convertedUsd = Number(
-                            (Number(requestedAmountInput) / r).toFixed(2)
-                          );
-                          setRequestedAmountInput(String(convertedUsd));
-                          if (Number(feePerInstallmentInput) > 50) {
-                            setFeePerInstallmentInput(
-                              String(
-                                Number(
-                                  (Number(feePerInstallmentInput) / r).toFixed(2)
-                                )
-                              )
-                            );
-                          }
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-[var(--surface)] border border-amber-500/40 text-amber-300 font-bold text-[10px]"
-                      >
-                        Convertir a $ USD (÷ {formatearTasa(activeRate || 450, locale)} = $
-                        {(
-                          Number(requestedAmountInput) /
-                          (activeRate || Number(depositRateInput) || 450)
-                        ).toFixed(2)}
-                        )
-                      </button>
-                    </div>
-                  </div>
-                )}
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                Comisión Fija por Cuota ({currency === 'VES' ? 'Bs' : '$'}) *
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                required
-                value={feePerInstallmentInput}
-                onChange={(e) => setFeePerInstallmentInput(e.target.value)}
-                placeholder="2.00"
-                className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                Cantidad de Cuotas *
-              </label>
-              <input
-                type="number"
-                min="1"
-                max="48"
-                required
-                value={installmentsCount}
-                onChange={(e) => {
-                  const val = Math.max(1, Math.min(48, Number(e.target.value) || 1));
-                  setInstallmentsCount(val);
-                  setAlreadyPaidNumbers((prev) => prev.filter((n) => n <= val));
-                }}
-                className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                Frecuencia en Días (ej. 14 o 15 días) *
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="number"
-                  min="1"
-                  max="365"
-                  required
-                  value={frequencyDays}
-                  onChange={(e) =>
-                    setFrequencyDays(Math.max(1, Math.min(365, Number(e.target.value) || 15)))
-                  }
-                  className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setFrequencyDays(14)}
-                  className={`rounded-xl px-3 text-xs font-bold border ${
-                    frequencyDays === 14
-                      ? 'border-[var(--pink-primary)] bg-[var(--pink-light)] text-[var(--pink-primary)]'
-                      : 'border-[var(--border-input)] text-[var(--text-secondary)]'
-                  }`}
-                >
-                  14d
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFrequencyDays(15)}
-                  className={`rounded-xl px-3 text-xs font-bold border ${
-                    frequencyDays === 15
-                      ? 'border-[var(--pink-primary)] bg-[var(--pink-light)] text-[var(--pink-primary)]'
-                      : 'border-[var(--border-input)] text-[var(--text-secondary)]'
-                  }`}
-                >
-                  15d
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                Categoría de Gasto
-              </label>
-              <select
-                value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
-                className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
-              >
-                {expenseCategories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {currency === 'VES' && (
-              <div>
-                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                  Tasa de Cambio Referencial (Bs/USD) *
-                </label>
-                <input
-                  type="number"
-                  step="0.0001"
-                  min="0.0001"
-                  required
-                  value={exchangeRateInput}
-                  onChange={(e) => setExchangeRateInput(e.target.value)}
-                  className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
-                />
-              </div>
-            )}
-          </div>
-
-          {/* ===================================================================== */}
-          {/* DESEMBOLSO: ¿A DÓNDE FUE EL DINERO QUE TE PRESTARON? */}
-          {/* ===================================================================== */}
-          <div className="rounded-2xl border border-[var(--pink-primary)]/40 bg-[var(--surface-subtle)] p-4 sm:p-5 space-y-4">
-            <div className="flex flex-col gap-3">
-              <div className="flex items-start gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--pink-light)] text-[var(--pink-primary)]">
-                  <Wallet className="h-4 w-4" />
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-[var(--text-primary)]">
-                    ¿A dónde fue el dinero que pediste en {appName || 'la app'}?
-                  </h4>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    Elige si el dinero entró a <strong>tu cuenta personal</strong> o si se lo{' '}
-                    <strong>pasaste directo a la cuenta de un amigo / tercero</strong> (sin pasar por tus cuentas ni sumarte un ingreso falso).
-                  </p>
-                </div>
-              </div>
-
-              {/* Selector de 3 modos de destino */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDepositDestinationMode('personal_wallet');
-                    setDepositToWallet(true);
-                  }}
-                  className={`text-left rounded-xl p-3 border transition-all ${
-                    depositDestinationMode === 'personal_wallet'
-                      ? 'border-[var(--pink-primary)] bg-[var(--pink-light)]/40 ring-1 ring-[var(--pink-primary)]'
-                      : 'border-[var(--border-hairline)] bg-[var(--surface)] hover:bg-[var(--surface-hover)]'
-                  }`}
-                >
-                  <div className="text-xs font-bold text-[var(--text-primary)]">
-                    🏦 A mi cuenta personal
-                  </div>
-                  <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                    Entra a mi banco/billetera al cambio BCV y suma a mi saldo disponible.
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDepositDestinationMode('third_party_direct');
-                    setDepositToWallet(false);
-                    setDepositNetManualInput('');
-                  }}
-                  className={`text-left rounded-xl p-3 border transition-all ${
-                    depositDestinationMode === 'third_party_direct'
-                      ? 'border-violet-500 bg-violet-500/15 ring-1 ring-violet-500'
-                      : 'border-[var(--border-hairline)] bg-[var(--surface)] hover:bg-[var(--surface-hover)]'
-                  }`}
-                >
-                  <div className="text-xs font-bold text-violet-400">
-                    🤝 Directo a Cuenta de Tercero / Amigo
-                  </div>
-                  <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                    Nunca pasó por mis cuentas. No suma ingreso ni altera mi saldo personal.
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDepositDestinationMode('none');
-                    setDepositToWallet(false);
-                    setDepositNetManualInput('');
-                  }}
-                  className={`text-left rounded-xl p-3 border transition-all ${
-                    depositDestinationMode === 'none'
-                      ? 'border-[var(--pink-primary)] bg-[var(--pink-light)]/40 ring-1 ring-[var(--pink-primary)]'
-                      : 'border-[var(--border-hairline)] bg-[var(--surface)] hover:bg-[var(--surface-hover)]'
-                  }`}
-                >
-                  <div className="text-xs font-bold text-[var(--text-primary)]">
-                    📋 Solo registrar cuotas
-                  </div>
-                  <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                    No tocar ninguna cuenta por ahora; solo llevar el control de cuotas.
-                  </div>
-                </button>
-              </div>
-            </div>
-
-            {depositDestinationMode === 'third_party_direct' && (
-              <div className="space-y-4 pt-3 border-t border-[var(--border-divider)]">
-                <div className="rounded-xl border border-violet-500/30 bg-violet-500/10 p-3.5 text-xs text-[var(--text-primary)] space-y-1">
-                  <div className="font-bold text-violet-400">
-                    🛡️ Dinero de Paso / Prestado a un Amigo desde {appName || 'la app'}
-                  </div>
-                  <p className="text-[11px] text-[var(--text-secondary)]">
-                    Como le pasaste los{' '}
-                    <strong>
-                      {currency === 'USD' ? '$' : 'Bs. '}
-                      {requestedAmountInput || '0'}
-                    </strong>{' '}
-                    directo a su cuenta de la app o a su banco, <strong>este monto NO se sumará a tus ingresos del mes ni a tu saldo disponible</strong>.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
-                  <div className="sm:col-span-6">
-                    <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                      ¿A quién le pasaste ese dinero? (Nombre del amigo / tercero) *
-                    </label>
-                    <input
-                      type="text"
-                      value={thirdPartyRecipientName}
-                      onChange={(e) => setThirdPartyRecipientName(e.target.value)}
-                      placeholder="Ej: Carlos, Amigo del trabajo, Primo..."
-                      className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3.5 py-2.5 text-sm font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-6">
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-semibold text-[var(--text-secondary)]">
-                        Cuenta de Terceros (Opcional · Sin afectar tu saldo)
-                      </label>
-                      <button
-                        type="button"
-                        onClick={handleQuickCreatePassThroughWallet}
-                        className="text-[11px] font-bold text-violet-400 hover:underline"
-                      >
-                        + Crear cuenta de terceros rápida
-                      </button>
-                    </div>
-                    <select
-                      value={thirdPartyWalletId}
-                      onChange={(e) => setThirdPartyWalletId(e.target.value)}
-                      className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3.5 py-2.5 text-sm font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
-                    >
-                      <option value="">
-                        Sin cuenta en Wallets (No guardar en historial de cuentas)
-                      </option>
-                      {passThroughWallets.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          🤝 {w.name} ({w.currency}) — Cuenta de Terceros (No suma ingreso)
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {/* Opción para crear automáticamente la deuda a tu favor en Préstamos */}
-                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface)] p-3.5 space-y-3">
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={createReceivableLoanForFriend}
-                      onChange={(e) => setCreateReceivableLoanForFriend(e.target.checked)}
-                      className="mt-0.5 rounded accent-[var(--pink-primary)]"
-                    />
-                    <div className="text-xs">
-                      <span className="font-bold text-[var(--text-primary)] block">
-                        Anotar automáticamente en «Préstamos» que {thirdPartyRecipientName.trim() || 'tu amigo'} te debe este dinero
-                      </span>
-                      <span className="text-[11px] text-[var(--text-secondary)] block mt-0.5">
-                        Así cuando tu amigo te vaya pagando las cuotas o el total, podrás cobrarlo sin perder la cuenta.
-                      </span>
-                    </div>
-                  </label>
-
-                  {createReceivableLoanForFriend && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 pl-6">
-                      <button
-                        type="button"
-                        onClick={() => setLoanAmountMode('total_with_fees')}
-                        className={`text-left rounded-xl p-2.5 border text-xs transition ${
-                          loanAmountMode === 'total_with_fees'
-                            ? 'border-[var(--pink-primary)] bg-[var(--pink-light)]/30 font-bold text-[var(--text-primary)]'
-                            : 'border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        Me debe capital + comisiones de la app (
-                        {currency === 'USD' ? '$' : 'Bs. '}
-                        {(
-                          (Number(requestedAmountInput) || 0) +
-                          installmentsCount * (Number(feePerInstallmentInput) || 0)
-                        ).toFixed(2)}
-                        )
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLoanAmountMode('principal_only')}
-                        className={`text-left rounded-xl p-2.5 border text-xs transition ${
-                          loanAmountMode === 'principal_only'
-                            ? 'border-[var(--pink-primary)] bg-[var(--pink-light)]/30 font-bold text-[var(--text-primary)]'
-                            : 'border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        Me debe solo el capital prestado (
-                        {currency === 'USD' ? '$' : 'Bs. '}
-                        {(Number(requestedAmountInput) || 0).toFixed(2)})
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {depositDestinationMode === 'personal_wallet' && (
-              <div className="space-y-4 pt-2 border-t border-[var(--border-divider)]">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-12 items-end">
-                  {/* Selector de Cuenta / Billetera destino */}
-                  <div className="sm:col-span-5">
-                    <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                      Mi cuenta personal donde recibo el dinero *
-                    </label>
-                    <select
-                      value={depositWalletId}
-                      onChange={(e) => {
-                        const nextId = e.target.value;
-                        setDepositWalletId(nextId);
-                        const found = personalWallets.find((w) => w.id === nextId);
-                        if (found?.currency) {
-                          setDepositCurrency(found.currency);
-                        }
-                      }}
-                      className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3.5 py-2.5 text-sm font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
-                    >
-                      {personalWallets.map((w) => {
-                        const wSum = walletSummaries.billeteras.find(
-                          (b) => b.wallet.id === w.id
-                        );
-                        const balText = wSum
-                          ? w.currency === 'VES'
-                            ? formatearMonto(wSum.saldoActualVes, 'VES', locale)
-                            : formatearMonto(wSum.saldoActualUsd, 'USD', locale)
-                          : '';
-                        return (
-                          <option key={w.id} value={w.id}>
-                            {w.name} ({w.currency === 'VES' ? 'Bolívares Bs' : 'Dólares USD'})
-                            {balText ? ` — Saldo: ${balText}` : ''}
-                          </option>
-                        );
-                      })}
-                    </select>
-                  </div>
-
-                  {/* Tasa BCV aplicada para el cambio a Bs */}
-                  <div className="sm:col-span-3">
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-semibold text-[var(--text-secondary)]">
-                        Tasa BCV del cambio (Bs/$)
-                      </label>
-                      {activeRate && activeRate > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setDepositRateInput(String(activeRate))}
-                          className="text-[10px] font-bold text-[var(--pink-primary)] hover:underline"
-                        >
-                          Usar BCV ({formatearTasa(activeRate, locale)})
-                        </button>
-                      )}
-                    </div>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      value={depositRateInput}
-                      onChange={(e) => setDepositRateInput(e.target.value)}
-                      className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3.5 py-2.5 text-sm font-mono-tabular font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
-                    />
-                  </div>
-
-                  {/* % Comisión por pasar al banco */}
-                  <div className="sm:col-span-4">
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-semibold text-[var(--text-secondary)]">
-                        % Comisión por pasar al banco
-                      </label>
-                      <div className="flex items-center gap-1">
-                        {['0', '0.3', '0.5', '1'].map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => {
-                              setDepositBankFeePctInput(preset);
-                              setDepositNetManualInput('');
-                            }}
-                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold transition ${
-                              depositBankFeePctInput === preset &&
-                              depositNetManualInput.trim() === ''
-                                ? 'bg-[var(--pink-primary)] text-white'
-                                : 'bg-[var(--surface)] text-[var(--text-secondary)] border border-[var(--border-hairline)]'
-                            }`}
-                          >
-                            {preset}%
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="relative">
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        max="100"
-                        value={depositBankFeePctInput}
-                        onChange={(e) => {
-                          setDepositBankFeePctInput(e.target.value);
-                          setDepositNetManualInput('');
-                        }}
-                        placeholder="Ej: 0.5"
-                        className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3.5 py-2.5 pr-8 text-sm font-mono-tabular font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
-                      />
-                      <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--text-secondary)]">
-                        %
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Fila 2: Monto manual que pasará a la cuenta + Resumen de liquidación */}
-                {(() => {
-                  const reqNum = Math.max(0, Number(requestedAmountInput) || 0);
-                  const rateNum =
-                    Number(depositRateInput) > 0
-                      ? Number(depositRateInput)
-                      : activeRate || 450;
-                  const selectedW = personalWallets.find(
-                    (w) => w.id === depositWalletId
-                  );
-                  const targetCur: CurrencyCode =
-                    selectedW?.currency || depositCurrency || 'VES';
-
-                  const reqUsd =
-                    currency === 'USD'
-                      ? reqNum
-                      : rateNum > 0
-                        ? reqNum / rateNum
-                        : 0;
-                  const grossNominal = Number(
-                    (targetCur === 'VES'
-                      ? currency === 'VES'
-                        ? reqNum
-                        : reqUsd * rateNum
-                      : reqUsd
-                    ).toFixed(2)
-                  );
-
-                  const feePct = Math.max(0, Number(depositBankFeePctInput) || 0);
-                  const autoNetNominal = Number(
-                    (grossNominal * (1 - feePct / 100)).toFixed(2)
-                  );
-                  const hasManualNet =
-                    depositNetManualInput.trim() !== '' &&
-                    Number(depositNetManualInput) > 0;
-                  const netNominal = hasManualNet
-                    ? Number(Number(depositNetManualInput).toFixed(2))
-                    : autoNetNominal;
-                  const feeAmountNominal = Math.max(
-                    0,
-                    Number((grossNominal - netNominal).toFixed(2))
-                  );
-                  const effectivePct =
-                    grossNominal > 0
-                      ? Number(((feeAmountNominal / grossNominal) * 100).toFixed(2))
-                      : 0;
-
-                  return (
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-12 items-center">
-                      <div className="sm:col-span-5">
-                        <div className="flex items-center justify-between mb-1">
-                          <label className="block text-xs font-semibold text-[var(--text-secondary)]">
-                            Monto final que pasará a mi cuenta (Manual opcional)
-                          </label>
-                          {hasManualNet && (
-                            <button
-                              type="button"
-                              onClick={() => setDepositNetManualInput('')}
-                              className="text-[10px] font-bold text-[var(--pink-primary)] hover:underline"
-                            >
-                              Calcular por %
-                            </button>
-                          )}
-                        </div>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={depositNetManualInput}
-                          onChange={(e) => setDepositNetManualInput(e.target.value)}
-                          placeholder={`Automático: ${autoNetNominal.toFixed(2)}`}
-                          className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-3.5 py-2.5 text-sm font-mono-tabular font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
-                        />
-                        <span className="mt-1 block text-[10px] text-[var(--text-secondary)]">
-                          Puedes dejar que se calcule con el % o escribir directo el monto exacto que te cayó al banco (ej. 8817.96).
-                        </span>
-                      </div>
-
-                      <div className="sm:col-span-7">
-                        <div className="rounded-xl bg-[var(--income-bg)] border border-emerald-500/30 p-3.5 space-y-1">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-[var(--income-color)]">
-                              Monto Neto que entrará a {selectedW?.name || 'tu cuenta'}:
-                            </span>
-                            <span className="text-lg font-bold font-mono-tabular text-[var(--income-color)]">
-                              + {formatearMonto(netNominal, targetCur, locale)}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-tabular text-[var(--text-secondary)] pt-1 border-t border-emerald-500/20">
-                            <span>
-                              Bruto BCV: <strong>{formatearMonto(grossNominal, targetCur, locale)}</strong>
-                            </span>
-                            <span>
-                              Comisión banco ({effectivePct}%):{' '}
-                              <strong className="text-rose-400">
-                                - {formatearMonto(feeAmountNominal, targetCur, locale)}
-                              </strong>
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-            )}
-          </div>
-
-          {/* Vista previa del Motor de Generación de Cuotas */}
-          {livePreviewInstallments.length > 0 && (
-            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
-                    Vista Previa del Cronograma Autogenerado ({livePreviewInstallments.length}{' '}
-                    cuotas cada {frequencyDays} días)
-                  </h4>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    Puedes <strong>editar el monto exacto de cada cuota</strong> si tu app (ej. Avila Pay) redondea distinto algún centavo, o marcarla como ya pagada.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  {Object.keys(customInstallmentInputs).length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setCustomInstallmentInputs({})}
-                      className="rounded-lg border border-[var(--border-input)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--pink-primary)] hover:bg-[var(--surface-hover)]"
-                    >
-                      Restablecer montos automáticos
-                    </button>
-                  )}
-                  <div className="text-right">
-                    <span className="text-xs text-[var(--text-secondary)]">
-                      Total Crédito (Capital + Comisión):{' '}
-                    </span>
-                    <span className="text-sm font-bold font-mono-tabular text-[var(--text-primary)]">
-                      {currency === 'VES'
-                        ? formatearMonto(
-                            livePreviewInstallments.reduce(
-                              (acc, i) => acc + i.totalInstallmentAmount,
-                              0
-                            ),
-                            'VES',
-                            locale
-                          )
-                        : formatearMonto(
-                            livePreviewInstallments.reduce(
-                              (acc, i) => acc + i.totalInstallmentAmountUsd,
-                              0
-                            ),
-                            'USD',
-                            locale
-                          )}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                {livePreviewInstallments.map((inst) => {
-                  const isMarkedPaid = alreadyPaidNumbers.includes(inst.number);
-                  const symbol = currency === 'VES' ? 'Bs. ' : '$';
-                  const rawCustomValue = customInstallmentInputs[inst.number];
-                  const isCustomEdited =
-                    rawCustomValue !== undefined && rawCustomValue.trim() !== '';
-
-                  return (
-                    <div
-                      key={inst.id}
-                      className={`rounded-xl border p-3 transition space-y-2 ${
-                        isMarkedPaid
-                          ? 'border-emerald-500/50 bg-emerald-500/10'
-                          : 'border-[var(--border-hairline)] bg-[var(--surface)] hover:border-[var(--pink-primary)]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-bold text-[var(--text-primary)]">
-                          Cuota #{inst.number} (+{inst.number * frequencyDays}d)
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => toggleAlreadyPaidNumber(inst.number)}
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
-                            isMarkedPaid
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-amber-500/20 text-amber-400 hover:bg-amber-500/30'
-                          }`}
-                        >
-                          {isMarkedPaid ? 'Ya pagada antes' : 'Pendiente'}
-                        </button>
-                      </div>
-
-                      <div>
-                        <label className="block text-[10px] font-semibold text-[var(--text-secondary)] mb-0.5">
-                          Monto de la cuota ({currency === 'VES' ? 'Bs' : '$'}):
-                        </label>
-                        <div className="relative">
-                          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--text-secondary)]">
-                            {symbol}
-                          </span>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0.01"
-                            value={
-                              isCustomEdited
-                                ? rawCustomValue
-                                : inst.totalInstallmentAmount.toFixed(2)
-                            }
-                            onChange={(e) => {
-                              const nextVal = e.target.value;
-                              setCustomInstallmentInputs((prev) => ({
-                                ...prev,
-                                [inst.number]: nextVal,
-                              }));
-                            }}
-                            className="w-full rounded-lg border border-[var(--border-input)] bg-[var(--surface-subtle)] pl-7 pr-2.5 py-1.5 font-mono-tabular text-sm font-bold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
-                          />
-                        </div>
-                      </div>
-
-                      <p className="text-[11px] text-[var(--text-secondary)]">
-                        Capital: {symbol}
-                        {inst.principalAmount.toFixed(2)} + Comisión: {symbol}
-                        {inst.feeAmount.toFixed(2)}
-                      </p>
-                      <p className="flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)]">
-                        <Calendar className="h-3 w-3 text-[var(--pink-primary)]" />
-                        Vence: {formatDateShort(inst.dueDate)}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
           )}
 
-          {(() => {
-            const matchedLimit = findMatchingCreditLimit(
-              data.creditLineLimits || [],
-              'app_credits',
-              appName,
-              selectedCreditLineId || undefined
-            );
-            if (!matchedLimit) return null;
-            const lineStat = scopedLineStats.find(
-              (s) => s.limit.id === matchedLimit.id
-            );
-            const currentUsedUsd = lineStat?.usedUsd || 0;
-            const currentFreeUsd = matchedLimit.limitUsd - currentUsedUsd;
-            const newPendingPrincipalUsd = Number(
-              livePreviewInstallments
-                .filter((inst) => !alreadyPaidNumbers.includes(inst.number))
-                .reduce((acc, inst) => acc + (inst.principalAmountUsd || 0), 0)
-                .toFixed(2)
-            );
-            const afterFreeUsd = Number(
-              (currentFreeUsd - newPendingPrincipalUsd).toFixed(2)
-            );
-            const exceeds = afterFreeUsd < 0;
-            return (
-              <div
-                className={`rounded-xl border px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 font-mono-tabular ${
-                  exceeds
-                    ? 'bg-rose-500/10 border-rose-500/35 text-rose-400'
-                    : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
+          {unassignedGroups.length > 0 && (
+            <div className="pt-3 border-t border-[var(--border-divider)] space-y-2">
+              {unassignedGroups.map((group) => (
+                <div
+                  key={group.rawKey}
+                  className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <span className="text-[var(--text-secondary)] font-mono-tabular truncate">
+                    Sin cupo: {group.rawName} (
+                    {displayMonto(group.usedUsd, 'USD', locale)})
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {scopedAppLimits.length > 0 && (
+                      <select
+                        aria-label={`Asignar ${group.rawName} a una línea existente`}
+                        defaultValue=""
+                        onChange={(e) => {
+                          const target = scopedAppLimits.find(
+                            (lim) => lim.id === e.target.value
+                          );
+                          if (target) {
+                            handleAssignLegacyPlatform(group.rawName, target);
+                          }
+                        }}
+                        className="rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] px-2.5 py-0.5 text-[11px] text-[var(--text-secondary)] focus:outline-none focus:border-[var(--pink-primary)]"
+                      >
+                        <option value="">Asignar a...</option>
+                        {scopedAppLimits.map((lim) => (
+                          <option key={lim.id} value={lim.id}>
+                            {getLimitDisplayName(lim)}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openNewCreditLineModal({ platformName: group.rawName })
+                      }
+                      className="font-semibold text-[var(--pink-primary)] hover:underline"
+                    >
+                      + Crear cupo
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </article>
+      </section>
+
+      {/* 2. Barra de filtros + Cuadrícula de 2 columnas de Créditos */}
+      <section className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="group"
+            aria-label="Filtrar créditos"
+            className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--surface)] border border-[var(--border-hairline)]"
+          >
+            {(['all', 'active', 'paid'] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                  statusFilter === st
+                    ? 'bg-[var(--pink-primary)] text-white shadow-xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <span>
-                  Cupo en {getLimitDisplayName(matchedLimit)}: libre{' '}
-                  <strong className="text-[var(--text-primary)]">
-                    {formatearMonto(currentFreeUsd, 'USD', locale)}
-                  </strong>
-                </span>
-                <span>
-                  Después de este crédito:{' '}
-                  <strong className={exceeds ? 'text-rose-400' : 'text-emerald-400'}>
-                    {formatearMonto(afterFreeUsd, 'USD', locale)}
-                  </strong>
-                  {exceeds ? ' (excede límite)' : ' disponible'}
-                </span>
-              </div>
-            );
-          })()}
+                {st === 'all'
+                  ? `Todos (${appCredits.length})`
+                  : st === 'active'
+                    ? `Activos (${summary.activeCreditsCount})`
+                    : `Pagados (${summary.completedCreditsCount})`}
+              </button>
+            ))}
+          </div>
+          <span className="text-xs text-[var(--text-secondary)]">
+            Desglose de capital + comisión por cuota
+          </span>
+        </div>
 
-          <div className="flex justify-end gap-3 pt-2">
+        {filteredCredits.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-[var(--border-hairline)] bg-[var(--surface)] p-10 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--lavender-accent)]/15 text-[var(--lavender-accent)]">
+              <Smartphone className="h-6 w-6" />
+            </div>
+            <h3 className="mt-3 text-base font-bold text-[var(--text-primary)]">
+              No tienes créditos de apps registrados en esta vista
+            </h3>
+            <p className="mx-auto mt-1 max-w-md text-xs text-[var(--text-secondary)]">
+              Registra tus financiamientos de Ubii App, Avila Pay u otras
+              plataformas para llevar el control exacto de capital, comisión por
+              cuota y su impacto en tu Saldo Proyectado.
+            </p>
             <button
               type="button"
-              onClick={() => setShowCreateForm(false)}
-              className="rounded-xl border border-[var(--border-input)] px-4 py-2.5 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+              onClick={() => setShowCreateForm(true)}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[var(--pink-primary)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--pink-dark)] transition-colors"
             >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              className="inline-flex items-center gap-2 rounded-xl bg-[var(--pink-primary)] px-5 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-[var(--pink-dark)]"
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              Guardar Crédito y Proyectar Cuotas
+              <Plus className="h-3.5 w-3.5" />
+              Registrar primer crédito
             </button>
           </div>
-        </form>
-      )}
-
-      {/* Barra de filtros */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          {(['all', 'active', 'paid'] as const).map((st) => (
-            <button
-              key={st}
-              type="button"
-              onClick={() => setStatusFilter(st)}
-              className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-                statusFilter === st
-                  ? 'bg-[var(--pink-primary)] text-white'
-                  : 'bg-[var(--surface)] text-[var(--text-secondary)] border border-[var(--border-hairline)] hover:bg-[var(--surface-subtle)]'
-              }`}
-            >
-              {st === 'all'
-                ? `Todos (${appCredits.length})`
-                : st === 'active'
-                  ? `Activos (${summary.activeCreditsCount})`
-                  : `Pagados (${summary.completedCreditsCount})`}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Lista de tarjetas de Créditos de Apps */}
-      {filteredCredits.length === 0 ? (
-        <div className="rounded-3xl border border-dashed border-[var(--border-hairline)] bg-[var(--surface)] p-10 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--pink-light)] text-[var(--pink-primary)]">
-            <Smartphone className="h-6 w-6" />
-          </div>
-          <h3 className="mt-3 font-editorial text-lg font-bold text-[var(--text-primary)]">
-            No tienes créditos de apps registrados en esta vista
-          </h3>
-          <p className="mx-auto mt-1 max-w-md text-xs text-[var(--text-secondary)]">
-            Registra tus financiamientos de Ubii App, Avila Pay u otras plataformas para llevar
-            el control exacto de capital, comisión por cuota y su impacto en tu Saldo Proyectado.
-          </p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          {filteredCredits.map((credit) => {
-            const paidCount = credit.installments.filter((i) => i.status === 'paid').length;
-            const totalCount = credit.installments.length;
-            const pendingUsd = credit.installments
-              .filter((i) => i.status === 'pending')
-              .reduce(
-                (sum, i) => sum + obtenerEstadoAbonosCuotaCreditoApp(i).remainingUsd,
-                0
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+            {filteredCredits.map((credit) => {
+              const paidCount = credit.installments.filter(
+                (i) => i.status === 'paid'
+              ).length;
+              const totalCount = credit.installments.length;
+              const pendingUsd = credit.installments
+                .filter((i) => i.status === 'pending')
+                .reduce(
+                  (sum, i) => sum + obtenerEstadoAbonosCuotaCreditoApp(i).remainingUsd,
+                  0
+                );
+              const totalPaidUsdInCredit = Math.max(
+                0,
+                credit.totalToPayAmountUsd - pendingUsd
               );
-            const totalPaidUsdInCredit = Math.max(
-              0,
-              credit.totalToPayAmountUsd - pendingUsd
-            );
-            const progressPct =
-              credit.totalToPayAmountUsd > 0
-                ? Math.min(
-                    100,
-                    Math.round((totalPaidUsdInCredit / credit.totalToPayAmountUsd) * 100)
-                  )
-                : totalCount > 0
-                  ? Math.round((paidCount / totalCount) * 100)
-                  : 0;
-            const isExpanded = expandedCreditIds[credit.id] ?? true;
-            const symbol = credit.currency === 'VES' ? 'Bs. ' : '$';
+              const progressPct =
+                credit.totalToPayAmountUsd > 0
+                  ? Math.min(
+                      100,
+                      Math.round(
+                        (totalPaidUsdInCredit / credit.totalToPayAmountUsd) * 100
+                      )
+                    )
+                  : totalCount > 0
+                    ? Math.round((paidCount / totalCount) * 100)
+                    : 0;
+              const isExpanded = expandedCreditIds[credit.id] ?? false;
+              const symbol = credit.currency === 'VES' ? 'Bs. ' : '$';
 
-            return (
-              <div
-                key={credit.id}
-                className="rounded-3xl border border-[var(--border-hairline)] bg-[var(--surface)] p-5 shadow-sm transition hover:shadow-md flex flex-col justify-between"
-              >
-                <div>
+              const depositWallet = credit.depositWalletId
+                ? data.wallets.find((w) => w.id === credit.depositWalletId)
+                : null;
+              const isThirdPartyDirect =
+                credit.depositDestinationMode === 'third_party_direct' ||
+                Boolean(depositWallet?.isPassThroughAccount);
+
+              return (
+                <article
+                  key={credit.id}
+                  className="rounded-2xl bg-[var(--surface)] border border-[var(--border-hairline)] p-5 sm:p-6 flex flex-col gap-4 transition-colors"
+                >
                   {/* Cabecera de la tarjeta */}
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-3">
-                      <div
-                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl font-bold text-white shadow-sm ${
+                  <header className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <span
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
                           credit.status === 'paid'
-                            ? 'bg-emerald-600'
-                            : 'bg-gradient-to-br from-[#6D28D9] to-[#C86D85]'
+                            ? 'bg-[var(--income-bg)] text-[var(--income-color)]'
+                            : 'bg-[var(--lavender-accent)]/15 text-[var(--lavender-accent)]'
                         }`}
                       >
                         <Smartphone className="h-5 w-5" />
-                      </div>
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="font-editorial text-lg font-bold text-[var(--text-primary)]">
+                      </span>
+                      <div className="flex flex-col min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h2 className="text-[15px] font-semibold text-[var(--text-primary)] leading-snug">
                             {credit.appName}
-                          </h3>
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                              credit.status === 'paid'
-                                ? 'bg-emerald-500/20 text-emerald-400'
-                                : 'bg-amber-500/20 text-amber-400'
-                            }`}
-                          >
-                            {credit.status === 'paid' ? 'Pagado' : 'Activo'}
-                          </span>
-                          <span className="rounded-full bg-[var(--pink-light)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--pink-primary)]">
+                            {credit.concept ? ` · ${credit.concept}` : ''}
+                          </h2>
+                          <span className="px-2.5 py-0.5 rounded-full bg-[var(--pink-light)]/50 text-[var(--pink-primary)] text-[11px] font-semibold">
                             Cada {credit.frequencyDays} días
                           </span>
+                          {credit.status === 'paid' && (
+                            <span className="px-2.5 py-0.5 rounded-full bg-[var(--income-bg)] text-[var(--income-color)] text-[11px] font-semibold">
+                              Pagado
+                            </span>
+                          )}
                         </div>
-                        {credit.concept && (
-                          <p className="text-xs font-medium text-[var(--text-primary)]">
-                            {credit.concept}
-                          </p>
-                        )}
-                        <p className="text-[11px] text-[var(--text-secondary)]">
-                          Solicitado el {formatDateShort(credit.requestDate)} · Capital:{' '}
-                          <strong>
-                            {symbol}
-                            {credit.requestedAmount.toFixed(2)}
-                          </strong>{' '}
-                          + Comisión/cuota:{' '}
-                          <strong>
-                            {symbol}
-                            {credit.feePerInstallment.toFixed(2)}
-                          </strong>
-                        </p>
+                        <span className="text-xs font-mono-tabular text-[var(--text-secondary)] mt-0.5">
+                          Solicitado {formatDateShort(credit.requestDate)} ·
+                          Capital: {symbol}
+                          {credit.requestedAmount.toFixed(2)} + Com/cuota:{' '}
+                          {symbol}
+                          {credit.feePerInstallment.toFixed(2)}
+                        </span>
                       </div>
                     </div>
 
                     <button
                       type="button"
                       onClick={() => setDeletingCredit(credit)}
+                      aria-label="Eliminar crédito"
                       title="Eliminar crédito"
-                      className="rounded-xl p-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-rose-500"
+                      className="p-1.5 rounded-full text-[var(--text-secondary)] hover:text-[var(--expense-color)] hover:bg-[var(--surface-hover)] transition-colors shrink-0"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
-                  </div>
+                  </header>
 
-                  {/* Estado del Desembolso: Cuenta donde se recibió el dinero prestado */}
-                  {(() => {
-                    const depositWallet = credit.depositWalletId
-                      ? data.wallets.find((w) => w.id === credit.depositWalletId)
-                      : null;
-
-                    const isThirdPartyDirect =
-                      credit.depositDestinationMode === 'third_party_direct' ||
-                      Boolean(depositWallet?.isPassThroughAccount);
-
-                    if (isThirdPartyDirect) {
-                      const targetLabel =
-                        credit.thirdPartyRecipientName ||
-                        depositWallet?.beneficiaryName ||
-                        depositWallet?.name ||
-                        'Amigo / Tercero';
-                      return (
-                        <div className="mt-3 rounded-2xl border border-violet-500/35 bg-violet-500/10 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <div className="flex items-center gap-2">
-                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-violet-500/20 text-violet-300 font-bold text-[11px] shrink-0">
-                              🤝
-                            </span>
-                            <span className="text-[var(--text-primary)]">
-                              Pasado directo a Cuenta de Tercero / Amigo:{' '}
-                              <strong className="text-violet-300">
-                                {targetLabel}
-                              </strong>{' '}
-                              ·{' '}
-                              <span className="text-[11px] text-[var(--text-secondary)]">
-                                No pasó por tus cuentas personales ni suma ingreso
-                                {depositWallet ? ` (${depositWallet.name})` : ''}
-                              </span>
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setDisbursingCredit(credit)}
-                            className="text-[11px] font-semibold text-violet-300 hover:underline"
-                          >
-                            Editar destino / cuenta
-                          </button>
-                        </div>
-                      );
-                    }
-
-                    if (credit.depositToWallet && depositWallet) {
+                  {/* Banner de Destino del Dinero */}
+                  {isThirdPartyDirect ? (
+                    <div className="rounded-xl bg-[var(--lavender-accent)]/10 border border-[var(--lavender-accent)]/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-[var(--text-primary)]">
+                        Directo a tercero:{' '}
+                        <strong className="text-[var(--lavender-accent)]">
+                          {credit.thirdPartyRecipientName ||
+                            depositWallet?.beneficiaryName ||
+                            depositWallet?.name ||
+                            'Amigo / Tercero'}
+                        </strong>{' '}
+                        <span className="text-[var(--text-secondary)]">
+                          · Sin ingreso personal
+                          {depositWallet ? ` (${depositWallet.name})` : ''}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setDisbursingCredit(credit)}
+                        className="text-xs font-semibold text-[var(--lavender-accent)] hover:underline shrink-0"
+                      >
+                        Editar destino
+                      </button>
+                    </div>
+                  ) : credit.depositToWallet && depositWallet ? (
+                    (() => {
                       const depCur =
                         credit.depositCurrency || depositWallet.currency || 'VES';
                       const depAmt =
@@ -2047,23 +1447,23 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                           : credit.requestedAmountUsd);
                       const feeAmt = credit.depositBankFeeAmountNominal ?? 0;
                       const grossAmt = credit.depositGrossAmountNominal ?? depAmt;
+
                       return (
-                        <div className="mt-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <div className="flex items-center gap-2">
-                            <ArrowDownRight className="h-4 w-4 text-emerald-400 shrink-0" />
+                        <div className="rounded-xl bg-[var(--income-bg)]/60 border border-[var(--income-color)]/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <ArrowDownRight className="h-3.5 w-3.5 text-[var(--income-color)] shrink-0" />
                             <span className="text-[var(--text-primary)]">
-                              Dinero neto recibido en{' '}
-                              <strong>{depositWallet.name}</strong>:{' '}
-                              <strong className="font-mono-tabular text-emerald-400">
-                                + {displayMonto(depAmt, depCur, locale)}
+                              Recibido en <strong>{depositWallet.name}</strong>:{' '}
+                              <strong className="font-mono-tabular text-[var(--income-color)]">
+                                +{displayMonto(depAmt, depCur, locale)}
                               </strong>
                               {depCur === 'VES' && credit.depositExchangeRate ? (
                                 <span className="text-[11px] text-[var(--text-secondary)] ml-1">
-                                  (Bruto BCV: {displayMonto(grossAmt, depCur, locale)}
+                                  (BCV {formatearTasa(credit.depositExchangeRate, locale)}
                                   {feeAmt > 0
-                                    ? ` · Comisión banco: -${displayMonto(feeAmt, depCur, locale)}`
-                                    : ''}{' '}
-                                  · Tasa {formatearTasa(credit.depositExchangeRate, locale)} Bs/$)
+                                    ? ` · Bruto ${displayMonto(grossAmt, depCur, locale)}`
+                                    : ''}
+                                  )
                                 </span>
                               ) : null}
                             </span>
@@ -2071,83 +1471,95 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                           <button
                             type="button"
                             onClick={() => setDisbursingCredit(credit)}
-                            className="text-[11px] font-semibold text-[var(--pink-primary)] hover:underline"
+                            className="text-xs font-semibold text-[var(--pink-primary)] hover:underline shrink-0"
                           >
-                            Editar destino / cuenta
+                            Editar destino
                           </button>
                         </div>
                       );
-                    }
-
-                    return (
-                      <div className="mt-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                        <div className="text-xs text-[var(--text-primary)]">
-                          <span className="font-bold text-amber-400">
-                            ¿A dónde fueron los{' '}
-                            {displayMonto(credit.requestedAmountUsd, 'USD', locale)}?
-                          </span>{' '}
-                          <span className="text-[11px] text-[var(--text-secondary)]">
-                            Pásalos a tu cuenta al cambio BCV o márcalos como pasados directo a un amigo/tercero (sin sumar ingreso).
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setDisbursingCredit(credit)}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--pink-primary)] px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-[var(--pink-dark)] shrink-0 self-start sm:self-auto"
-                        >
-                          <Wallet className="h-3.5 w-3.5" />
-                          <span>Elegir destino (Mi cuenta o Tercero)</span>
-                        </button>
-                      </div>
-                    );
-                  })()}
-
-                  {/* Barra de progreso: X de Y cuotas pagadas */}
-                  <div className="mt-4 rounded-2xl bg-[var(--surface-subtle)] p-3.5 border border-[var(--border-hairline)]">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-[var(--text-primary)]">
-                        Barra de progreso: {paidCount} de {totalCount} cuotas pagadas ({progressPct}%)
+                    })()
+                  ) : (
+                    <div className="rounded-xl bg-[var(--pink-light)]/25 border border-[var(--pink-primary)]/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-[var(--text-primary)]">
+                        ¿A dónde fueron los{' '}
+                        <span className="font-mono-tabular font-semibold">
+                          {displayMonto(credit.requestedAmountUsd, 'USD', locale)}{' '}
+                          USD
+                        </span>
+                        ?
                       </span>
-                      <span className="font-semibold font-mono-tabular text-[var(--pink-primary)]">
-                        Resta: {displayMonto(pendingUsd, 'USD', locale)}
+                      <button
+                        type="button"
+                        onClick={() => setDisbursingCredit(credit)}
+                        className="px-3.5 py-1.5 rounded-full bg-[var(--surface)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--pink-primary)] hover:bg-[var(--surface-hover)] transition-colors shrink-0"
+                      >
+                        Elegir destino (Mi cuenta o Tercero)
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Progreso y Totales */}
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[var(--text-secondary)]">
+                        {paidCount} de {totalCount} cuotas pagadas ({progressPct}
+                        %)
+                      </span>
+                      <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                        Resta: {displayMonto(pendingUsd, 'USD', locale)} USD
                       </span>
                     </div>
-                    <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface)] border border-[var(--border-hairline)]">
+                    <div className="w-full h-2 rounded-full bg-[var(--surface-hover)] overflow-hidden">
                       <div
                         className={`h-full rounded-full transition-all duration-500 ${
                           credit.status === 'paid'
-                            ? 'bg-emerald-500'
-                            : 'bg-gradient-to-r from-[#6D28D9] to-[#C86D85]'
+                            ? 'bg-[var(--income-color)]'
+                            : 'bg-[var(--pink-primary)]'
                         }`}
                         style={{ width: `${progressPct}%` }}
                       />
                     </div>
-                    <div className="mt-2 flex flex-wrap items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                      <span>
-                        Total Capital: {symbol}
-                        {credit.requestedAmount.toFixed(2)}
-                      </span>
-                      <span>
-                        Total Comisiones: {symbol}
-                        {credit.totalFeeAmount.toFixed(2)}
-                      </span>
-                      <span className="font-semibold text-[var(--text-primary)]">
-                        Total Crédito: {symbol}
-                        {credit.totalToPayAmount.toFixed(2)}
-                      </span>
+                    <div className="grid grid-cols-3 gap-3 pt-1">
+                      <div className="flex flex-col">
+                        <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                          Capital
+                        </span>
+                        <span className="text-xs font-semibold font-mono-tabular text-[var(--text-primary)]">
+                          {symbol}
+                          {credit.requestedAmount.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="flex flex-col">
+                        <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                          Comisiones
+                        </span>
+                        <span className="text-xs font-semibold font-mono-tabular text-[var(--text-primary)]">
+                          {symbol}
+                          {credit.totalFeeAmount.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="flex flex-col items-end">
+                        <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                          Total Crédito
+                        </span>
+                        <span className="text-xs font-bold font-mono-tabular text-[var(--pink-primary)]">
+                          {symbol}
+                          {credit.totalToPayAmount.toFixed(2)}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
-                  {/* Botón de Lista Desplegable de Cuotas */}
-                  <div className="mt-3">
+                  {/* Desglose desplegable de cuotas */}
+                  <div className="pt-1 border-t border-[var(--border-divider)]">
                     <button
                       type="button"
                       onClick={() => toggleExpandCredit(credit.id)}
-                      className="flex w-full items-center justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)]"
+                      className="flex w-full items-center justify-between rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
                     >
                       <span className="flex items-center gap-1.5">
                         <Layers className="h-3.5 w-3.5 text-[var(--pink-primary)]" />
-                        Desglose de Cuotas (Fechas, Capital y Comisión)
+                        Desglose de Cuotas ({paidCount}/{totalCount})
                       </span>
                       {isExpanded ? (
                         <ChevronUp className="h-4 w-4 text-[var(--text-secondary)]" />
@@ -2167,7 +1579,8 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                           const isEditingThis =
                             editingInstallment?.creditId === credit.id &&
                             editingInstallment?.installmentId === inst.id;
-                          const abonoState = obtenerEstadoAbonosCuotaCreditoApp(inst);
+                          const abonoState =
+                            obtenerEstadoAbonosCuotaCreditoApp(inst);
                           const hasPartialAbonos =
                             abonoState.partialPayments.length > 0 &&
                             abonoState.paidInCreditCurrency > 0;
@@ -2175,32 +1588,33 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                           return (
                             <div
                               key={inst.id}
-                              className={`flex flex-col justify-between gap-2 rounded-2xl border p-3 sm:flex-row sm:items-start ${
+                              className={`flex flex-col justify-between gap-2.5 rounded-xl border p-3 sm:flex-row sm:items-start ${
                                 inst.status === 'paid'
-                                  ? 'border-emerald-500/30 bg-emerald-500/10'
+                                  ? 'border-[var(--income-color)]/30 bg-[var(--income-bg)]/45'
                                   : isOverdue
-                                    ? 'border-rose-500/40 bg-rose-500/10'
+                                    ? 'border-[var(--expense-color)]/40 bg-[var(--expense-bg)]/50'
                                     : hasPartialAbonos
                                       ? 'border-[var(--pink-primary)]/40 bg-[var(--surface-subtle)]'
                                       : 'border-[var(--border-hairline)] bg-[var(--surface-subtle)]'
                               }`}
                             >
-                              <div className="space-y-1 flex-1">
+                              <div className="space-y-1 flex-1 min-w-0">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="text-xs font-bold text-[var(--text-primary)]">
+                                  <span className="text-xs font-semibold text-[var(--text-primary)]">
                                     Cuota #{inst.number}
                                   </span>
-                                  <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                                    · Vence: {formatDateShort(inst.dueDate)}
+                                  <span className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                                    · Vence {formatDateShort(inst.dueDate)}
                                   </span>
                                   {inst.status === 'paid' ? (
                                     inst.paidByThirdPartyDirect ? (
-                                      <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/20 px-2 py-0.5 text-[10px] font-bold text-violet-300 border border-violet-500/30">
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--lavender-accent)]/20 px-2 py-0.5 text-[10px] font-semibold text-[var(--lavender-accent)]">
                                         <CheckCircle2 className="h-3 w-3" />
-                                        🤝 Pagó directo {inst.thirdPartyPayerName || 'Tercero'}
+                                        Pagó{' '}
+                                        {inst.thirdPartyPayerName || 'Tercero'}
                                       </span>
                                     ) : (
-                                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-400">
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--income-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--income-color)]">
                                         <CheckCircle2 className="h-3 w-3" />
                                         {inst.alreadyPaidExternally
                                           ? 'Pagada antes'
@@ -2208,17 +1622,17 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                                       </span>
                                     )
                                   ) : isOverdue ? (
-                                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-400">
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--expense-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--expense-color)]">
                                       <AlertCircle className="h-3 w-3" />
                                       Vencida
                                     </span>
                                   ) : hasPartialAbonos ? (
-                                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--pink-light)] px-2 py-0.5 text-[10px] font-bold text-[var(--pink-primary)]">
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--pink-light)]/60 px-2 py-0.5 text-[10px] font-semibold text-[var(--pink-primary)]">
                                       <Clock className="h-3 w-3" />
-                                      Con abono parcial
+                                      Con abono
                                     </span>
                                   ) : (
-                                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-400">
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-500">
                                       <Clock className="h-3 w-3" />
                                       Pendiente
                                     </span>
@@ -2228,7 +1642,7 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                                 {isEditingThis ? (
                                   <div className="mt-1.5 flex flex-wrap items-center gap-2 rounded-xl bg-[var(--surface)] p-2 border border-[var(--pink-primary)]/50">
                                     <div className="flex items-center gap-1.5">
-                                      <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                                      <span className="text-[11px] font-medium text-[var(--text-secondary)]">
                                         Monto ({symbol.trim()}):
                                       </span>
                                       <input
@@ -2240,23 +1654,29 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                                         onChange={(e) =>
                                           setEditingInstallment((prev) =>
                                             prev
-                                              ? { ...prev, amountInput: e.target.value }
+                                              ? {
+                                                  ...prev,
+                                                  amountInput: e.target.value,
+                                                }
                                               : null
                                           )
                                         }
                                         onKeyDown={(e) => {
                                           if (e.key === 'Enter') {
                                             e.preventDefault();
-                                            handleSaveEditedInstallment(credit, inst);
+                                            handleSaveEditedInstallment(
+                                              credit,
+                                              inst
+                                            );
                                           } else if (e.key === 'Escape') {
                                             setEditingInstallment(null);
                                           }
                                         }}
-                                        className="w-24 rounded-lg border border-[var(--border-input)] bg-[var(--surface-subtle)] px-2 py-1 font-mono-tabular text-xs font-bold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                                        className="w-24 rounded-lg border border-[var(--border-input)] bg-[var(--surface-subtle)] px-2 py-1 font-mono-tabular text-xs font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
                                       />
                                     </div>
                                     <div className="flex items-center gap-1.5">
-                                      <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                                      <span className="text-[11px] font-medium text-[var(--text-secondary)]">
                                         Vence:
                                       </span>
                                       <input
@@ -2265,7 +1685,10 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                                         onChange={(e) =>
                                           setEditingInstallment((prev) =>
                                             prev
-                                              ? { ...prev, dueDateInput: e.target.value }
+                                              ? {
+                                                  ...prev,
+                                                  dueDateInput: e.target.value,
+                                                }
                                               : null
                                           )
                                         }
@@ -2276,131 +1699,162 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                                       <button
                                         type="button"
                                         onClick={() =>
-                                          handleSaveEditedInstallment(credit, inst)
+                                          handleSaveEditedInstallment(
+                                            credit,
+                                            inst
+                                          )
                                         }
-                                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                                        className="inline-flex items-center gap-1 rounded-full bg-[var(--income-color)] px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-90"
                                       >
                                         <Check className="h-3 w-3" />
                                         Guardar
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() => setEditingInstallment(null)}
-                                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-input)] bg-[var(--surface-subtle)] px-2 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+                                        onClick={() =>
+                                          setEditingInstallment(null)
+                                        }
+                                        className="inline-flex items-center justify-center rounded-full border border-[var(--border-input)] bg-[var(--surface-subtle)] p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
                                       >
                                         <X className="h-3 w-3" />
                                       </button>
                                     </div>
                                   </div>
                                 ) : (
-                                  <p className="text-[11px] text-[var(--text-secondary)]">
-                                    Capital:{' '}
+                                  <p className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                                    Cap:{' '}
                                     <strong className="text-[var(--text-primary)]">
                                       {symbol}
                                       {inst.principalAmount.toFixed(2)}
                                     </strong>{' '}
-                                    + Comisión:{' '}
+                                    + Com:{' '}
                                     <strong className="text-[var(--text-primary)]">
                                       {symbol}
                                       {inst.feeAmount.toFixed(2)}
                                     </strong>{' '}
                                     ={' '}
-                                    <strong className="text-[var(--pink-primary)] font-mono-tabular">
+                                    <strong className="text-[var(--pink-primary)]">
                                       {symbol}
                                       {inst.totalInstallmentAmount.toFixed(2)}
-                                    </strong>{' '}
-                                    ({displayMonto(inst.totalInstallmentAmountUsd, 'USD', locale)})
+                                    </strong>
+                                    {credit.currency === 'VES'
+                                      ? ` (${displayMonto(
+                                          inst.totalInstallmentAmountUsd,
+                                          'USD',
+                                          locale
+                                        )})`
+                                      : ''}
                                   </p>
                                 )}
 
-                                {/* Resumen de abonos parciales en esta cuota */}
-                                {inst.status === 'pending' && hasPartialAbonos && (
-                                  <div className="mt-1.5 rounded-xl bg-[var(--surface)] p-2 border border-[var(--border-hairline)] space-y-1.5">
-                                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                                      <span className="font-semibold text-emerald-400 font-mono-tabular">
-                                        Abonado: {symbol}
-                                        {abonoState.paidInCreditCurrency.toFixed(2)}
-                                      </span>
-                                      <span className="font-bold text-[var(--pink-primary)] font-mono-tabular">
-                                        Resta por pagar: {symbol}
-                                        {abonoState.remainingInCreditCurrency.toFixed(2)}
-                                      </span>
-                                    </div>
-                                    <div className="space-y-1">
-                                      {abonoState.partialPayments.map((part, idx) => {
-                                        const partWallet = part.walletId
-                                          ? data.wallets.find((w) => w.id === part.walletId)
-                                          : null;
-                                        return (
-                                          <div
-                                            key={part.id}
-                                            className="flex items-center justify-between gap-2 text-[10px] text-[var(--text-secondary)] border-t border-[var(--border-hairline)] pt-1"
-                                          >
-                                            <span>
-                                              Abono #{idx + 1} ({formatDateShort(part.date)}):{' '}
-                                              <strong className="font-mono-tabular text-[var(--text-primary)]">
-                                                {symbol}
-                                                {part.amountInCreditCurrency.toFixed(2)}
-                                              </strong>{' '}
-                                              {part.paidByThirdPartyDirect ? (
-                                                <span className="text-violet-300 font-semibold">
-                                                  (🤝 Pagó directo {part.thirdPartyPayerName || 'Tercero'} a {credit.appName} · sin tocar tus cuentas)
-                                                </span>
-                                              ) : part.alreadyPaidExternally ? (
-                                                <span className="text-emerald-400 font-semibold">
-                                                  (Pagado antes · sin descontar billetera)
-                                                </span>
-                                              ) : (
-                                                <span>
-                                                  desde {partWallet?.name || 'Billetera'} (
-                                                  {displayMonto(
-                                                    part.paymentAmountNominal,
-                                                    part.paymentCurrency,
-                                                    locale
-                                                  )}
-                                                  )
-                                                </span>
-                                              )}
-                                            </span>
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                handleDeletePartialPayment(
-                                                  credit.id,
-                                                  inst.id,
-                                                  part.id,
-                                                  inst.number
+                                {/* Resumen de abonos parciales */}
+                                {inst.status === 'pending' &&
+                                  hasPartialAbonos && (
+                                    <div className="mt-1.5 rounded-xl bg-[var(--surface)] p-2.5 border border-[var(--border-hairline)] space-y-1.5">
+                                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-tabular">
+                                        <span className="font-semibold text-[var(--income-color)]">
+                                          Abonado: {symbol}
+                                          {abonoState.paidInCreditCurrency.toFixed(
+                                            2
+                                          )}
+                                        </span>
+                                        <span className="font-bold text-[var(--pink-primary)]">
+                                          Resta: {symbol}
+                                          {abonoState.remainingInCreditCurrency.toFixed(
+                                            2
+                                          )}
+                                        </span>
+                                      </div>
+                                      <div className="space-y-1">
+                                        {abonoState.partialPayments.map(
+                                          (part, idx) => {
+                                            const partWallet = part.walletId
+                                              ? data.wallets.find(
+                                                  (w) => w.id === part.walletId
                                                 )
-                                              }
-                                              title="Eliminar este abono"
-                                              className="rounded p-0.5 text-[var(--text-secondary)] hover:text-rose-500"
-                                            >
-                                              <X className="h-3 w-3" />
-                                            </button>
-                                          </div>
-                                        );
-                                      })}
+                                              : null;
+                                            return (
+                                              <div
+                                                key={part.id}
+                                                className="flex items-center justify-between gap-2 text-[10px] text-[var(--text-secondary)] border-t border-[var(--border-divider)] pt-1"
+                                              >
+                                                <span>
+                                                  Abono #{idx + 1} (
+                                                  {formatDateShort(part.date)}):{' '}
+                                                  <strong className="font-mono-tabular text-[var(--text-primary)]">
+                                                    {symbol}
+                                                    {part.amountInCreditCurrency.toFixed(
+                                                      2
+                                                    )}
+                                                  </strong>{' '}
+                                                  {part.paidByThirdPartyDirect ? (
+                                                    <span className="text-[var(--lavender-accent)] font-semibold">
+                                                      (Pagó directo{' '}
+                                                      {part.thirdPartyPayerName ||
+                                                        'Tercero'}
+                                                      )
+                                                    </span>
+                                                  ) : part.alreadyPaidExternally ? (
+                                                    <span className="text-[var(--income-color)] font-semibold">
+                                                      (Pagado antes)
+                                                    </span>
+                                                  ) : (
+                                                    <span>
+                                                      desde{' '}
+                                                      {partWallet?.name ||
+                                                        'Billetera'}{' '}
+                                                      (
+                                                      {displayMonto(
+                                                        part.paymentAmountNominal,
+                                                        part.paymentCurrency,
+                                                        locale
+                                                      )}
+                                                      )
+                                                    </span>
+                                                  )}
+                                                </span>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    handleDeletePartialPayment(
+                                                      credit.id,
+                                                      inst.id,
+                                                      part.id,
+                                                      inst.number
+                                                    )
+                                                  }
+                                                  title="Eliminar este abono"
+                                                  className="rounded-full p-0.5 text-[var(--text-secondary)] hover:text-[var(--expense-color)]"
+                                                >
+                                                  <X className="h-3 w-3" />
+                                                </button>
+                                              </div>
+                                            );
+                                          }
+                                        )}
+                                      </div>
                                     </div>
-                                  </div>
-                                )}
+                                  )}
 
                                 {inst.status === 'paid' && (
-                                  <div className="space-y-1">
-                                    <p className="text-[10px] text-emerald-400">
-                                      {inst.paidByThirdPartyDirect
-                                        ? `🤝 Pagada el ${formatDateShort(inst.paidAt || todayStr)} directo a ${credit.appName} por ${inst.thirdPartyPayerName || 'Amigo / Tercero'} (sin pasar por tus cuentas)`
-                                        : inst.alreadyPaidExternally
-                                          ? 'Marcada como pagada previamente (no descontó de billeteras)'
-                                          : `Pagada el ${formatDateShort(inst.paidAt || todayStr)} desde ${
-                                              paidWallet?.name || 'Billetera'
-                                            }`}
-                                    </p>
-                                    {abonoState.partialPayments.length > 1 && (
-                                      <p className="text-[10px] text-[var(--text-secondary)]">
-                                        Liquidada en {abonoState.partialPayments.length} abonos.
-                                      </p>
-                                    )}
-                                  </div>
+                                  <p className="text-[10px] text-[var(--income-color)]">
+                                    {inst.paidByThirdPartyDirect
+                                      ? `Pagada el ${formatDateShort(
+                                          inst.paidAt || todayStr
+                                        )} directo a ${credit.appName} por ${
+                                          inst.thirdPartyPayerName || 'Tercero'
+                                        }`
+                                      : inst.alreadyPaidExternally
+                                        ? 'Marcada como pagada previamente'
+                                        : `Pagada el ${formatDateShort(
+                                            inst.paidAt || todayStr
+                                          )} desde ${
+                                            paidWallet?.name || 'Billetera'
+                                          }`}
+                                    {abonoState.partialPayments.length > 1
+                                      ? ` · ${abonoState.partialPayments.length} abonos`
+                                      : ''}
+                                  </p>
                                 )}
                               </div>
 
@@ -2412,15 +1866,16 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                                       setEditingInstallment({
                                         creditId: credit.id,
                                         installmentId: inst.id,
-                                        amountInput: inst.totalInstallmentAmount.toFixed(2),
+                                        amountInput:
+                                          inst.totalInstallmentAmount.toFixed(2),
                                         dueDateInput: inst.dueDate,
                                       })
                                     }
                                     title="Modificar monto o fecha de esta cuota"
-                                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-secondary)] transition hover:border-[var(--pink-primary)] hover:text-[var(--pink-primary)]"
+                                    className="inline-flex items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--pink-primary)] hover:text-[var(--pink-primary)] transition-colors"
                                   >
                                     <Pencil className="h-3 w-3" />
-                                    <span>Editar monto</span>
+                                    <span>Editar</span>
                                   </button>
                                 )}
 
@@ -2435,9 +1890,9 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                                           initialMode: 'partial',
                                         })
                                       }
-                                      className="inline-flex items-center gap-1 rounded-xl border border-[var(--pink-primary)] bg-[var(--pink-light)] px-2.5 py-1.5 text-xs font-bold text-[var(--pink-primary)] transition hover:bg-[var(--pink-primary)] hover:text-white"
+                                      className="inline-flex items-center gap-1 rounded-full border border-[var(--pink-primary)]/40 bg-[var(--pink-light)]/40 px-2.5 py-1 text-[11px] font-semibold text-[var(--pink-primary)] hover:bg-[var(--pink-primary)] hover:text-white transition-colors"
                                     >
-                                      <Plus className="h-3.5 w-3.5" />
+                                      <Plus className="h-3 w-3" />
                                       Abonar
                                     </button>
                                     <button
@@ -2449,10 +1904,12 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                                           initialMode: 'full',
                                         })
                                       }
-                                      className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--pink-primary)] px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-[var(--pink-dark)]"
+                                      className="inline-flex items-center gap-1 rounded-full bg-[var(--pink-primary)] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[var(--pink-dark)] transition-colors"
                                     >
-                                      <CheckCircle2 className="h-3.5 w-3.5" />
-                                      {hasPartialAbonos ? 'Pagar Restante' : 'Pagar Cuota'}
+                                      <CheckCircle2 className="h-3 w-3" />
+                                      {hasPartialAbonos
+                                        ? 'Pagar Restante'
+                                        : 'Pagar Cuota'}
                                     </button>
                                   </>
                                 ) : (
@@ -2466,7 +1923,7 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                                       )
                                     }
                                     title="Revertir cuota a pendiente"
-                                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-input)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+                                    className="inline-flex items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] transition-colors"
                                   >
                                     <RotateCcw className="h-3 w-3" />
                                     Revertir
@@ -2479,10 +1936,1236 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
                       </div>
                     )}
                   </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* ===================================================================== */}
+      {/* MODAL 1: REGISTRAR NUEVO CRÉDITO DE APP (2 Columnas Editorial Stitch) */}
+      {/* ===================================================================== */}
+      {showCreateForm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-5"
+          onClick={() => setShowCreateForm(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modal-new-app-credit-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[960px] max-h-[92vh] bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+          >
+            {/* Header */}
+            <header className="px-5 sm:px-6 py-4 bg-[var(--surface-subtle)] border-b border-[var(--border-divider)] flex items-center justify-between gap-4 shrink-0">
+              <div className="flex flex-col gap-0.5">
+                <h2
+                  id="modal-new-app-credit-title"
+                  className="text-lg sm:text-xl font-bold tracking-tight text-[var(--text-primary)]"
+                >
+                  Registrar Nuevo Crédito de App
+                </h2>
+                <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                  Configura monto, frecuencia y destino del dinero a la izquierda;
+                  revisa o ajusta el cronograma a la derecha.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Cerrar modal"
+                onClick={() => setShowCreateForm(false)}
+                className="w-9 h-9 rounded-full bg-[var(--surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] flex items-center justify-center shrink-0 transition-colors"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </header>
+
+            {/* Body 2 Columnas */}
+            <form
+              onSubmit={handleCreateCredit}
+              className="grid grid-cols-1 lg:grid-cols-12 overflow-y-auto flex-1"
+            >
+              {/* Columna Izquierda (7 cols): App, Condiciones y Destino */}
+              <div className="lg:col-span-7 p-5 sm:p-6 flex flex-col gap-4 lg:border-r lg:border-[var(--border-divider)]">
+                {/* Mis apps y sugeridas */}
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">
+                    Mis apps y sugeridas
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {scopedLineStats.map((stat) => {
+                      const isSelected =
+                        selectedCreditLineId === stat.limit.id ||
+                        (!selectedCreditLineId &&
+                          normalizePlatformKey(appName) ===
+                            normalizePlatformKey(stat.displayName));
+                      return (
+                        <button
+                          key={stat.limit.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedCreditLineId(stat.limit.id);
+                            setAppName(stat.displayName);
+                            if (stat.limit.defaultInstallments) {
+                              setInstallmentsCount(stat.limit.defaultInstallments);
+                            }
+                            if (stat.limit.defaultFrequencyDays) {
+                              setFrequencyDays(stat.limit.defaultFrequencyDays);
+                            }
+                          }}
+                          className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                            isSelected
+                              ? 'bg-[var(--income-color)] text-white shadow-xs'
+                              : 'bg-[var(--income-bg)] text-[var(--income-color)] border border-[var(--income-color)]/30 hover:opacity-90'
+                          }`}
+                        >
+                          {stat.displayName} · Libre{' '}
+                          {displayMonto(stat.availableUsd, 'USD', locale)}
+                        </button>
+                      );
+                    })}
+                    {POPULAR_APPS.filter(
+                      (preset) =>
+                        !scopedLineStats.some(
+                          (s) =>
+                            normalizePlatformKey(s.limit.platformName) ===
+                            normalizePlatformKey(preset.name)
+                        )
+                    ).map((preset) => {
+                      const isSelected =
+                        !selectedCreditLineId &&
+                        normalizePlatformKey(appName) ===
+                          normalizePlatformKey(preset.name);
+                      return (
+                        <button
+                          key={preset.name}
+                          type="button"
+                          onClick={() => {
+                            setSelectedCreditLineId('');
+                            setAppName(preset.name);
+                            setFrequencyDays(preset.defaultDays);
+                            setInstallmentsCount(preset.defaultInstallments);
+                          }}
+                          className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                            isSelected
+                              ? 'bg-[var(--pink-primary)] border-[var(--pink-primary)] text-white shadow-xs'
+                              : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {preset.name} ({preset.defaultInstallments}c c/
+                          {preset.defaultDays}d)
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Fila 1: App, Concepto, Solicitud */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="app-credit-name"
+                      className="text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      App *
+                    </label>
+                    <input
+                      id="app-credit-name"
+                      type="text"
+                      required
+                      value={appName}
+                      onChange={(e) => {
+                        setAppName(e.target.value);
+                        setSelectedCreditLineId('');
+                      }}
+                      placeholder="Ej. Ubii App, Avila Pay"
+                      className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="app-credit-concept"
+                      className="text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      Concepto
+                    </label>
+                    <input
+                      id="app-credit-concept"
+                      type="text"
+                      value={concept}
+                      onChange={(e) => setConcept(e.target.value)}
+                      placeholder="Ej. Liquidez..."
+                      className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 focus:border-[var(--pink-primary)] focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="app-credit-date"
+                      className="text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      Solicitud *
+                    </label>
+                    <input
+                      id="app-credit-date"
+                      type="date"
+                      required
+                      value={requestDate}
+                      onChange={(e) => {
+                        const nextDate = e.target.value;
+                        setRequestDate(nextDate);
+                        const lookup = obtenerTasaPorFecha(
+                          nextDate,
+                          data.rateHistory,
+                          activeRate || data.settings.defaultExchangeRate,
+                          data.transactions
+                        );
+                        if (lookup.rate && lookup.rate > 0) {
+                          const rounded = Number(lookup.rate.toFixed(2));
+                          setExchangeRateInput(String(rounded));
+                          setDepositRateInput(String(rounded));
+                          setRequestDateRateHint(
+                            lookup.exactMatch || lookup.matchedDate
+                              ? `${lookup.sourceLabel}: ${rounded.toFixed(2)} Bs/$`
+                              : null
+                          );
+                        } else {
+                          setRequestDateRateHint(null);
+                        }
+                      }}
+                      className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-3 py-2 text-sm font-mono-tabular text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                    />
+                    {requestDateRateHint && (
+                      <span className="text-[10px] font-semibold text-[var(--income-color)]">
+                        {requestDateRateHint}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Fila 2: Moneda, Capital Total, Comisión/cuota */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-[var(--text-secondary)]">
+                      Moneda
+                    </span>
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
+                      <button
+                        type="button"
+                        onClick={() => setCurrency('USD')}
+                        className={`py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                          currency === 'USD'
+                            ? 'bg-[var(--pink-primary)] text-white shadow-xs'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        USD $
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCurrency('VES');
+                          if (activeRate && activeRate > 0) {
+                            setExchangeRateInput(String(activeRate));
+                          }
+                        }}
+                        className={`py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                          currency === 'VES'
+                            ? 'bg-[var(--pink-primary)] text-white shadow-xs'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        Bs
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="app-credit-capital"
+                      className="text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      Capital Total ({currency === 'VES' ? 'Bs' : '$'}) *
+                    </label>
+                    <input
+                      id="app-credit-capital"
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      required
+                      value={requestedAmountInput}
+                      onChange={(e) => setRequestedAmountInput(e.target.value)}
+                      placeholder="100.00"
+                      className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-3 py-2 text-sm font-mono-tabular font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="app-credit-fee"
+                      className="text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      Comisión / cuota ({currency === 'VES' ? 'Bs' : '$'})
+                    </label>
+                    <input
+                      id="app-credit-fee"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      required
+                      value={feePerInstallmentInput}
+                      onChange={(e) => setFeePerInstallmentInput(e.target.value)}
+                      placeholder="2.00"
+                      className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-3 py-2 text-sm font-mono-tabular font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Alerta preventiva si el usuario escribió un monto grande en USD pensando que era Bs */}
+                {currency === 'USD' &&
+                  Number(requestedAmountInput) >= 500 &&
+                  (activeRate || Number(depositRateInput) || 450) > 1 && (
+                    <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-2">
+                      <div className="flex items-center gap-1.5 font-semibold text-amber-500">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          Pusiste $
+                          {Number(requestedAmountInput).toLocaleString('es-VE')}{' '}
+                          en Dólares (equiv.{' '}
+                          {formatearMonto(
+                            Number(requestedAmountInput) *
+                              (activeRate || Number(depositRateInput) || 450),
+                            'VES',
+                            locale
+                          )}
+                          )
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCurrency('VES');
+                            if (activeRate && activeRate > 0) {
+                              setExchangeRateInput(String(activeRate));
+                            }
+                          }}
+                          className="px-3 py-1 rounded-full bg-amber-500 text-black font-semibold text-[11px] hover:bg-amber-400"
+                        >
+                          Cambiar moneda a Bs
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const r =
+                              activeRate || Number(depositRateInput) || 450;
+                            const convertedUsd = Number(
+                              (Number(requestedAmountInput) / r).toFixed(2)
+                            );
+                            setRequestedAmountInput(String(convertedUsd));
+                            if (Number(feePerInstallmentInput) > 50) {
+                              setFeePerInstallmentInput(
+                                String(
+                                  Number(
+                                    (Number(feePerInstallmentInput) / r).toFixed(
+                                      2
+                                    )
+                                  )
+                                )
+                              );
+                            }
+                          }}
+                          className="px-3 py-1 rounded-full bg-[var(--surface)] border border-amber-500/40 text-amber-500 font-semibold text-[11px]"
+                        >
+                          Convertir a USD ($
+                          {(
+                            Number(requestedAmountInput) /
+                            (activeRate || Number(depositRateInput) || 450)
+                          ).toFixed(2)}
+                          )
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                {currency === 'VES' && (
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="app-credit-rate"
+                      className="text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      Tasa de Cambio Referencial (Bs/USD) *
+                    </label>
+                    <input
+                      id="app-credit-rate"
+                      type="number"
+                      step="0.0001"
+                      min="0.0001"
+                      required
+                      value={exchangeRateInput}
+                      onChange={(e) => setExchangeRateInput(e.target.value)}
+                      className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-3 py-2 text-sm font-mono-tabular text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                {/* Fila 3: Cuotas, Frecuencia, Categoría */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="app-credit-count"
+                      className="text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      Cuotas *
+                    </label>
+                    <input
+                      id="app-credit-count"
+                      type="number"
+                      min="1"
+                      max="48"
+                      required
+                      value={installmentsCount}
+                      onChange={(e) => {
+                        const val = Math.max(
+                          1,
+                          Math.min(48, Number(e.target.value) || 1)
+                        );
+                        setInstallmentsCount(val);
+                        setAlreadyPaidNumbers((prev) =>
+                          prev.filter((n) => n <= val)
+                        );
+                      }}
+                      className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-3 py-2 text-sm font-mono-tabular font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-[var(--text-secondary)]">
+                      Frecuencia
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] flex-1">
+                        <button
+                          type="button"
+                          onClick={() => setFrequencyDays(14)}
+                          className={`py-1 rounded-full text-xs font-semibold transition-colors ${
+                            frequencyDays === 14
+                              ? 'bg-[var(--pink-primary)] text-white shadow-xs'
+                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          14d
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFrequencyDays(15)}
+                          className={`py-1 rounded-full text-xs font-semibold transition-colors ${
+                            frequencyDays === 15
+                              ? 'bg-[var(--pink-primary)] text-white shadow-xs'
+                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          15d
+                        </button>
+                      </div>
+                      <input
+                        type="number"
+                        min="1"
+                        max="365"
+                        aria-label="Frecuencia personalizada en días"
+                        title="Días personalizados"
+                        value={frequencyDays}
+                        onChange={(e) =>
+                          setFrequencyDays(
+                            Math.max(
+                              1,
+                              Math.min(365, Number(e.target.value) || 15)
+                            )
+                          )
+                        }
+                        className="w-14 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-2 py-1.5 text-center text-xs font-mono-tabular font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="app-credit-category"
+                      className="text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      Categoría
+                    </label>
+                    <select
+                      id="app-credit-category"
+                      value={categoryId}
+                      onChange={(e) => setCategoryId(e.target.value)}
+                      className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                    >
+                      {expenseCategories.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Bloque de Destino del Dinero */}
+                <div className="rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] p-4 flex flex-col gap-3">
+                  <span className="text-sm font-semibold text-[var(--text-primary)]">
+                    ¿A dónde fue el dinero?
+                  </span>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDepositDestinationMode('personal_wallet')
+                      }
+                      className={`text-left p-2.5 rounded-xl border transition-colors ${
+                        depositDestinationMode === 'personal_wallet'
+                          ? 'bg-[var(--surface)] border-[var(--pink-primary)] ring-1 ring-[var(--pink-primary)]/40'
+                          : 'bg-[var(--surface)]/60 border-[var(--border-hairline)] hover:bg-[var(--surface)]'
+                      }`}
+                    >
+                      <span className="text-xs font-semibold text-[var(--text-primary)] block">
+                        A mi cuenta
+                      </span>
+                      <span className="text-[11px] text-[var(--text-secondary)]">
+                        Suma al saldo BCV
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDepositDestinationMode('third_party_direct');
+                        setDepositNetManualInput('');
+                      }}
+                      className={`text-left p-2.5 rounded-xl border transition-colors ${
+                        depositDestinationMode === 'third_party_direct'
+                          ? 'bg-[var(--surface)] border-[var(--lavender-accent)] ring-1 ring-[var(--lavender-accent)]/40'
+                          : 'bg-[var(--surface)]/60 border-[var(--border-hairline)] hover:bg-[var(--surface)]'
+                      }`}
+                    >
+                      <span className="text-xs font-semibold text-[var(--text-primary)] block">
+                        A tercero / amigo
+                      </span>
+                      <span className="text-[11px] text-[var(--text-secondary)]">
+                        Sin ingreso falso
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDepositDestinationMode('none');
+                        setDepositNetManualInput('');
+                      }}
+                      className={`text-left p-2.5 rounded-xl border transition-colors ${
+                        depositDestinationMode === 'none'
+                          ? 'bg-[var(--surface)] border-[var(--pink-primary)] ring-1 ring-[var(--pink-primary)]/40'
+                          : 'bg-[var(--surface)]/60 border-[var(--border-hairline)] hover:bg-[var(--surface)]'
+                      }`}
+                    >
+                      <span className="text-xs font-semibold text-[var(--text-primary)] block">
+                        Solo cuotas
+                      </span>
+                      <span className="text-[11px] text-[var(--text-secondary)]">
+                        No toca cuentas
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Opciones para: A mi cuenta personal */}
+                  {depositDestinationMode === 'personal_wallet' &&
+                    (() => {
+                      const reqNum = Math.max(
+                        0,
+                        Number(requestedAmountInput) || 0
+                      );
+                      const rateNum =
+                        Number(depositRateInput) > 0
+                          ? Number(depositRateInput)
+                          : activeRate || 450;
+                      const selectedW = personalWallets.find(
+                        (w) => w.id === depositWalletId
+                      );
+                      const targetCur: CurrencyCode =
+                        selectedW?.currency || depositCurrency || 'VES';
+                      const reqUsd =
+                        currency === 'USD'
+                          ? reqNum
+                          : rateNum > 0
+                            ? reqNum / rateNum
+                            : 0;
+                      const grossNominal = Number(
+                        (targetCur === 'VES'
+                          ? currency === 'VES'
+                            ? reqNum
+                            : reqUsd * rateNum
+                          : reqUsd
+                        ).toFixed(2)
+                      );
+                      const feePct = Math.max(
+                        0,
+                        Number(depositBankFeePctInput) || 0
+                      );
+                      const autoNetNominal = Number(
+                        (grossNominal * (1 - feePct / 100)).toFixed(2)
+                      );
+                      const hasManualNet =
+                        depositNetManualInput.trim() !== '' &&
+                        Number(depositNetManualInput) > 0;
+                      const netNominal = hasManualNet
+                        ? Number(Number(depositNetManualInput).toFixed(2))
+                        : autoNetNominal;
+                      const feeAmountNominal = Math.max(
+                        0,
+                        Number((grossNominal - netNominal).toFixed(2))
+                      );
+                      const effectivePct =
+                        grossNominal > 0
+                          ? Number(
+                              ((feeAmountNominal / grossNominal) * 100).toFixed(
+                                2
+                              )
+                            )
+                          : 0;
+
+                      return (
+                        <div className="space-y-3 pt-1">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-stretch">
+                            <select
+                              aria-label="Cuenta destino"
+                              value={depositWalletId}
+                              onChange={(e) => {
+                                const nextId = e.target.value;
+                                setDepositWalletId(nextId);
+                                const found = personalWallets.find(
+                                  (w) => w.id === nextId
+                                );
+                                if (found?.currency) {
+                                  setDepositCurrency(found.currency);
+                                }
+                              }}
+                              className="w-full rounded-xl bg-[var(--surface)] border border-[var(--border-input)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                            >
+                              {personalWallets.map((w) => {
+                                const wSum = walletSummaries.billeteras.find(
+                                  (b) => b.wallet.id === w.id
+                                );
+                                const balText = wSum
+                                  ? w.currency === 'VES'
+                                    ? formatearMonto(
+                                        wSum.saldoActualVes,
+                                        'VES',
+                                        locale
+                                      )
+                                    : formatearMonto(
+                                        wSum.saldoActualUsd,
+                                        'USD',
+                                        locale
+                                      )
+                                  : '';
+                                return (
+                                  <option key={w.id} value={w.id}>
+                                    {w.name} (
+                                    {w.currency === 'VES' ? 'Bs' : 'USD'})
+                                    {balText ? ` · ${balText}` : ''}
+                                  </option>
+                                );
+                              })}
+                            </select>
+
+                            <div className="rounded-xl bg-[var(--income-bg)] border border-[var(--income-color)]/35 px-3.5 py-2 flex items-center justify-between gap-2">
+                              <span className="text-xs font-medium text-[var(--income-color)]">
+                                Neto (-{effectivePct}% banco)
+                              </span>
+                              <span className="text-sm font-bold font-mono-tabular text-[var(--income-color)]">
+                                +{formatearMonto(netNominal, targetCur, locale)}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 border-t border-[var(--border-divider)]">
+                            <div className="flex flex-col gap-1">
+                              <div className="flex items-center justify-between">
+                                <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                                  Tasa BCV (Bs/$)
+                                </label>
+                                {activeRate && activeRate > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDepositRateInput(String(activeRate))
+                                    }
+                                    className="text-[10px] font-semibold text-[var(--pink-primary)] hover:underline"
+                                  >
+                                    BCV
+                                  </button>
+                                )}
+                              </div>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0.01"
+                                value={depositRateInput}
+                                onChange={(e) =>
+                                  setDepositRateInput(e.target.value)
+                                }
+                                className="w-full rounded-xl bg-[var(--surface)] border border-[var(--border-input)] px-2.5 py-1.5 text-xs font-mono-tabular text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                              />
+                            </div>
+
+                            <div className="flex flex-col gap-1">
+                              <div className="flex items-center justify-between gap-1">
+                                <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                                  % Banco
+                                </label>
+                                <div className="flex items-center gap-0.5">
+                                  {['0', '0.3', '0.5', '1'].map((preset) => (
+                                    <button
+                                      key={preset}
+                                      type="button"
+                                      onClick={() => {
+                                        setDepositBankFeePctInput(preset);
+                                        setDepositNetManualInput('');
+                                      }}
+                                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                                        depositBankFeePctInput === preset &&
+                                        !hasManualNet
+                                          ? 'bg-[var(--pink-primary)] text-white'
+                                          : 'bg-[var(--surface)] text-[var(--text-secondary)] border border-[var(--border-hairline)]'
+                                      }`}
+                                    >
+                                      {preset}%
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                max="100"
+                                value={depositBankFeePctInput}
+                                onChange={(e) => {
+                                  setDepositBankFeePctInput(e.target.value);
+                                  setDepositNetManualInput('');
+                                }}
+                                className="w-full rounded-xl bg-[var(--surface)] border border-[var(--border-input)] px-2.5 py-1.5 text-xs font-mono-tabular text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                              />
+                            </div>
+
+                            <div className="flex flex-col gap-1">
+                              <div className="flex items-center justify-between">
+                                <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                                  Neto manual
+                                </label>
+                                {hasManualNet && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setDepositNetManualInput('')}
+                                    className="text-[10px] font-semibold text-[var(--pink-primary)] hover:underline"
+                                  >
+                                    Auto
+                                  </button>
+                                )}
+                              </div>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                value={depositNetManualInput}
+                                onChange={(e) =>
+                                  setDepositNetManualInput(e.target.value)
+                                }
+                                placeholder={autoNetNominal.toFixed(2)}
+                                className="w-full rounded-xl bg-[var(--surface)] border border-[var(--border-input)] px-2.5 py-1.5 text-xs font-mono-tabular text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                  {/* Opciones para: A tercero / amigo */}
+                  {depositDestinationMode === 'third_party_direct' && (
+                    <div className="space-y-3 pt-1 border-t border-[var(--border-divider)]">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="flex flex-col gap-1">
+                          <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                            Nombre del amigo / tercero *
+                          </label>
+                          <input
+                            type="text"
+                            value={thirdPartyRecipientName}
+                            onChange={(e) =>
+                              setThirdPartyRecipientName(e.target.value)
+                            }
+                            placeholder="Ej. Camilo, Carlos..."
+                            className="w-full rounded-xl bg-[var(--surface)] border border-[var(--border-input)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                          />
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                              Cuenta de terceros (opcional)
+                            </label>
+                            <button
+                              type="button"
+                              onClick={handleQuickCreatePassThroughWallet}
+                              className="text-[10px] font-semibold text-[var(--lavender-accent)] hover:underline"
+                            >
+                              + Crear rápida
+                            </button>
+                          </div>
+                          <select
+                            value={thirdPartyWalletId}
+                            onChange={(e) =>
+                              setThirdPartyWalletId(e.target.value)
+                            }
+                            className="w-full rounded-xl bg-[var(--surface)] border border-[var(--border-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                          >
+                            <option value="">
+                              Sin cuenta en Wallets (no altera saldo)
+                            </option>
+                            {passThroughWallets.map((w) => (
+                              <option key={w.id} value={w.id}>
+                                {w.name} ({w.currency})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] p-3 space-y-2">
+                        <label className="flex items-start gap-2 cursor-pointer text-xs">
+                          <input
+                            type="checkbox"
+                            checked={createReceivableLoanForFriend}
+                            onChange={(e) =>
+                              setCreateReceivableLoanForFriend(e.target.checked)
+                            }
+                            className="mt-0.5 rounded accent-[var(--pink-primary)]"
+                          />
+                          <span>
+                            <strong className="text-[var(--text-primary)]">
+                              Anotar en «Préstamos» que{' '}
+                              {thirdPartyRecipientName.trim() || 'tu amigo'} te
+                              debe este monto
+                            </strong>
+                          </span>
+                        </label>
+
+                        {createReceivableLoanForFriend && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pl-5">
+                            <button
+                              type="button"
+                              onClick={() => setLoanAmountMode('total_with_fees')}
+                              className={`text-left rounded-xl p-2 border text-[11px] transition-colors ${
+                                loanAmountMode === 'total_with_fees'
+                                  ? 'border-[var(--pink-primary)] bg-[var(--pink-light)]/30 font-semibold text-[var(--text-primary)]'
+                                  : 'border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
+                              }`}
+                            >
+                              Capital + comisiones ({previewCurrencySymbol}
+                              {(
+                                (Number(requestedAmountInput) || 0) +
+                                installmentsCount *
+                                  (Number(feePerInstallmentInput) || 0)
+                              ).toFixed(2)}
+                              )
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setLoanAmountMode('principal_only')}
+                              className={`text-left rounded-xl p-2 border text-[11px] transition-colors ${
+                                loanAmountMode === 'principal_only'
+                                  ? 'border-[var(--pink-primary)] bg-[var(--pink-light)]/30 font-semibold text-[var(--text-primary)]'
+                                  : 'border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
+                              }`}
+                            >
+                              Solo capital ({previewCurrencySymbol}
+                              {(Number(requestedAmountInput) || 0).toFixed(2)})
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
-            );
-          })}
+
+              {/* Columna Derecha (5 cols): Cronograma Autogenerado y Editable */}
+              <div className="lg:col-span-5 p-5 sm:p-6 bg-[var(--surface-subtle)]/70 flex flex-col justify-between gap-4">
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                      Cronograma ({installmentsCount} cuotas c/{frequencyDays}d)
+                    </h3>
+                    <div className="flex items-center gap-2">
+                      {Object.keys(customInstallmentInputs).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setCustomInstallmentInputs({})}
+                          className="text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline"
+                        >
+                          Restablecer
+                        </button>
+                      )}
+                      <span className="text-xs font-semibold text-[var(--pink-primary)]">
+                        Editable
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Capital {previewCurrencySymbol}
+                    {previewPerInstallmentPrincipal.toFixed(2)} + Comisión{' '}
+                    {previewCurrencySymbol}
+                    {previewPerInstallmentFee.toFixed(2)} por cuota. Haz clic en
+                    el estado si alguna ya fue pagada.
+                  </p>
+
+                  <div className="flex flex-col gap-2 max-h-[340px] overflow-y-auto pr-0.5">
+                    {livePreviewInstallments.map((inst) => {
+                      const isMarkedPaid = alreadyPaidNumbers.includes(
+                        inst.number
+                      );
+                      const rawCustomValue =
+                        customInstallmentInputs[inst.number];
+                      const isCustomEdited =
+                        rawCustomValue !== undefined &&
+                        rawCustomValue.trim() !== '';
+
+                      return (
+                        <div
+                          key={inst.id}
+                          className={`rounded-xl border p-3 flex items-center justify-between gap-2.5 transition-colors ${
+                            isMarkedPaid
+                              ? 'border-[var(--income-color)]/45 bg-[var(--income-bg)]/50'
+                              : 'border-[var(--border-hairline)] bg-[var(--surface)]'
+                          }`}
+                        >
+                          <div className="flex flex-col gap-0.5 min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs font-semibold text-[var(--text-primary)]">
+                                Cuota #{inst.number} (+
+                                {inst.number * frequencyDays}d)
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  toggleAlreadyPaidNumber(inst.number)
+                                }
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                                  isMarkedPaid
+                                    ? 'bg-[var(--income-color)] text-white'
+                                    : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                {isMarkedPaid ? 'Ya pagada' : 'Pendiente'}
+                              </button>
+                            </div>
+                            <span className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                              Vence: {formatDateShort(inst.dueDate)}
+                            </span>
+                          </div>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            aria-label={`Monto cuota ${inst.number}`}
+                            value={
+                              isCustomEdited
+                                ? rawCustomValue
+                                : inst.totalInstallmentAmount.toFixed(2)
+                            }
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setCustomInstallmentInputs((prev) => ({
+                                ...prev,
+                                [inst.number]: nextVal,
+                              }));
+                            }}
+                            className="w-24 rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-input)] px-2.5 py-1.5 text-right font-mono-tabular text-xs font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none shrink-0"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Pie de Columna Derecha: Cupo, Total Crédito y Botones */}
+                <div className="pt-4 border-t border-[var(--border-divider)] flex flex-col gap-3">
+                  {(() => {
+                    const matchedLimit = findMatchingCreditLimit(
+                      data.creditLineLimits || [],
+                      'app_credits',
+                      appName,
+                      selectedCreditLineId || undefined
+                    );
+                    if (!matchedLimit) return null;
+                    const lineStat = scopedLineStats.find(
+                      (s) => s.limit.id === matchedLimit.id
+                    );
+                    const currentUsedUsd = lineStat?.usedUsd || 0;
+                    const currentFreeUsd =
+                      matchedLimit.limitUsd - currentUsedUsd;
+                    const newPendingPrincipalUsd = Number(
+                      livePreviewInstallments
+                        .filter(
+                          (inst) => !alreadyPaidNumbers.includes(inst.number)
+                        )
+                        .reduce(
+                          (acc, inst) => acc + (inst.principalAmountUsd || 0),
+                          0
+                        )
+                        .toFixed(2)
+                    );
+                    const afterFreeUsd = Number(
+                      (currentFreeUsd - newPendingPrincipalUsd).toFixed(2)
+                    );
+                    const exceeds = afterFreeUsd < 0;
+
+                    return (
+                      <div
+                        className={`rounded-xl border px-3 py-2 text-[11px] font-mono-tabular flex items-center justify-between gap-2 ${
+                          exceeds
+                            ? 'bg-[var(--expense-bg)] border-[var(--expense-color)]/35 text-[var(--expense-color)]'
+                            : 'bg-[var(--surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        <span className="truncate">
+                          Cupo {getLimitDisplayName(matchedLimit)} tras crédito
+                        </span>
+                        <strong
+                          className={
+                            exceeds
+                              ? 'text-[var(--expense-color)]'
+                              : 'text-[var(--income-color)]'
+                          }
+                        >
+                          {formatearMonto(afterFreeUsd, 'USD', locale)}
+                        </strong>
+                      </div>
+                    );
+                  })()}
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--text-secondary)]">
+                      Total Crédito (Capital + Com.)
+                    </span>
+                    <span className="text-xl font-bold font-mono-tabular text-[var(--pink-primary)]">
+                      {currency === 'VES'
+                        ? formatearMonto(previewTotalAmount, 'VES', locale)
+                        : `${formatearMonto(previewTotalAmount, 'USD', locale)} USD`}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateForm(false)}
+                      className="px-4 py-2 rounded-full bg-[var(--surface)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-[var(--pink-primary)] text-white text-xs font-semibold shadow-sm hover:bg-[var(--pink-dark)] transition-colors"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      <span>Guardar crédito</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* MODAL 2: CREAR / EDITAR APP O LÍNEA DE CUPO                           */}
+      {/* ===================================================================== */}
+      {showCreditLineModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          onClick={closeCreditLineModal}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modal-app-line-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-2xl bg-[var(--surface)] border border-[var(--border-hairline)] shadow-2xl overflow-hidden flex flex-col"
+          >
+            <header className="px-5 py-4 bg-[var(--surface-subtle)] border-b border-[var(--border-divider)] flex items-center justify-between gap-3">
+              <div>
+                <h2
+                  id="modal-app-line-title"
+                  className="text-base font-bold text-[var(--text-primary)]"
+                >
+                  {editingCreditLineId
+                    ? 'Editar Cupo de App'
+                    : 'Configurar Nueva App o Línea de Cupo'}
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Controla tu límite disponible y predefine cuotas y frecuencia.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Cerrar"
+                onClick={closeCreditLineModal}
+                className="w-8 h-8 rounded-full bg-[var(--surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </header>
+
+            <form
+              onSubmit={handleSubmitCreditLine}
+              className="p-5 space-y-4"
+            >
+              {!editingCreditLineId && (
+                <div className="flex flex-wrap gap-1.5">
+                  {POPULAR_APPS.map((preset) => (
+                    <button
+                      key={preset.name}
+                      type="button"
+                      onClick={() => {
+                        setLinePlatformInput(preset.name);
+                        setLineDefaultInstallmentsInput(
+                          String(preset.defaultInstallments)
+                        );
+                        setLineDefaultFrequencyInput(
+                          String(preset.defaultDays)
+                        );
+                      }}
+                      className={`px-3 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                        normalizePlatformKey(linePlatformInput) ===
+                        normalizePlatformKey(preset.name)
+                          ? 'bg-[var(--pink-primary)] border-[var(--pink-primary)] text-white'
+                          : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {preset.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">
+                    App *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={linePlatformInput}
+                    onChange={(e) => setLinePlatformInput(e.target.value)}
+                    placeholder="Ej. Avila Pay, Ubii App"
+                    className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">
+                    Sub-línea (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={lineNameInput}
+                    onChange={(e) => setLineNameInput(e.target.value)}
+                    placeholder="Ej. Principal, Línea 2"
+                    className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">
+                    Cupo Aprobado (USD) *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={lineLimitUsdInput}
+                    onChange={(e) => setLineLimitUsdInput(e.target.value)}
+                    placeholder="160.00"
+                    className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-3 py-2 text-sm font-mono-tabular font-semibold text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">
+                    Cuotas default
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="48"
+                    value={lineDefaultInstallmentsInput}
+                    onChange={(e) =>
+                      setLineDefaultInstallmentsInput(e.target.value)
+                    }
+                    placeholder="4"
+                    className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-3 py-2 text-sm font-mono-tabular text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">
+                    Cada (días)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="365"
+                    value={lineDefaultFrequencyInput}
+                    onChange={(e) =>
+                      setLineDefaultFrequencyInput(e.target.value)
+                    }
+                    placeholder="15"
+                    className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-3 py-2 text-sm font-mono-tabular text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">
+                  Nota (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={lineNotesInput}
+                  onChange={(e) => setLineNotesInput(e.target.value)}
+                  placeholder="Ej. Nivel oro, comisión baja..."
+                  className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-input)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--pink-primary)] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-divider)]">
+                <button
+                  type="button"
+                  onClick={closeCreditLineModal}
+                  className="px-4 py-2 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-full bg-[var(--pink-primary)] text-white text-xs font-semibold hover:bg-[var(--pink-dark)]"
+                >
+                  {editingCreditLineId ? 'Guardar cambios' : 'Guardar cupo'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 
@@ -2514,34 +3197,41 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
 
       {/* Modal para Eliminar Crédito */}
       {deletingCredit && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-3xl bg-[var(--surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4">
-            <h3 className="font-editorial text-lg font-bold text-[var(--text-primary)]">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          onClick={() => setDeletingCredit(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-[var(--surface)] border border-[var(--border-hairline)] p-6 shadow-2xl space-y-4"
+          >
+            <h3 className="text-lg font-bold text-[var(--text-primary)]">
               Eliminar crédito de {deletingCredit.appName}
             </h3>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Las cuotas pendientes dejarán de restar en tu Saldo Proyectado. ¿Qué deseas hacer
-              con las cuotas que ya habías pagado desde tus billeteras?
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+              Las cuotas pendientes dejarán de restar en tu Saldo Proyectado.
+              ¿Qué deseas hacer con las cuotas que ya habías pagado desde tus
+              billeteras?
             </p>
             <div className="flex flex-col gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => handleDeleteCredit(deletingCredit, false)}
-                className="w-full rounded-xl bg-[var(--pink-primary)] px-4 py-2.5 text-xs font-bold text-white hover:bg-[var(--pink-dark)]"
+                className="w-full rounded-full bg-[var(--pink-primary)] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[var(--pink-dark)] transition-colors"
               >
                 Eliminar crédito pero conservar egresos ya pagados
               </button>
               <button
                 type="button"
                 onClick={() => handleDeleteCredit(deletingCredit, true)}
-                className="w-full rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-700"
+                className="w-full rounded-full bg-[var(--expense-color)] px-4 py-2.5 text-xs font-semibold text-white hover:opacity-90 transition-opacity"
               >
                 Eliminar crédito y borrar también los pagos realizados
               </button>
               <button
                 type="button"
                 onClick={() => setDeletingCredit(null)}
-                className="w-full rounded-xl border border-[var(--border-input)] px-4 py-2 text-xs font-semibold text-[var(--text-secondary)]"
+                className="w-full rounded-full border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-4 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
               >
                 Cancelar
               </button>
