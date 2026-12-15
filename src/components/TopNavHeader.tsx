@@ -810,6 +810,7 @@ export const TopNavHeader: React.FC<TopNavHeaderProps> = ({
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {/* Indicador BCV con acceso directo a calculadora */}
             <div
+              id="tour-bcv-rate"
               className="flex items-center gap-1.5 pl-2.5 sm:pl-3.5 pr-1 py-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)]"
               title={
                 lastOfficialRateDate
