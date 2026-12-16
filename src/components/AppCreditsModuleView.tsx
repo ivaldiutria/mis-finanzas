@@ -1020,7 +1020,7 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 pt-1">
               <div className="flex flex-col">
                 <span className="text-xs font-medium text-[var(--text-secondary)]">
                   Créditos activos
@@ -1321,7 +1321,7 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 items-start">
             {filteredCredits.map((credit) => {
               const paidCount = credit.installments.filter(
                 (i) => i.status === 'paid'
@@ -1956,7 +1956,7 @@ export const AppCreditsModuleView: React.FC<AppCreditsModuleViewProps> = ({
             aria-modal="true"
             aria-labelledby="modal-new-app-credit-title"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[960px] max-h-[92vh] bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+            className="w-full max-w-5xl max-h-[92vh] bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl shadow-2xl overflow-hidden flex flex-col"
           >
             {/* Header */}
             <header className="px-5 sm:px-6 py-4 bg-[var(--surface-subtle)] border-b border-[var(--border-divider)] flex items-center justify-between gap-4 shrink-0">
@@ -3334,7 +3334,7 @@ export const AppCreditsDashboardWidget: React.FC<AppCreditsDashboardWidgetProps>
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {(activeCredits.length > 0 ? activeCredits : appCredits.slice(0, 2)).map((credit) => {
             const paidCount = credit.installments.filter((i) => i.status === 'paid').length;
             const totalCount = credit.installments.length;

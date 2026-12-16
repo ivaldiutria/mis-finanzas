@@ -2504,7 +2504,13 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
             </div>
 
             {/* Tarjetas de Operaciones 2-Step del Contacto */}
-            <div className="p-4 sm:p-5 space-y-3.5">
+            <div
+              className={`p-4 sm:p-5 grid gap-4 items-start ${
+                selectedGroup.operations.length > 1
+                  ? 'grid-cols-1 xl:grid-cols-2'
+                  : 'grid-cols-1'
+              }`}
+            >
               {selectedGroup.operations.map((op) => {
                 const isInTransit = op.status === 'in_transit';
                 const isPayable = op.direction === 'payable';
@@ -2821,7 +2827,7 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
           }}
         >
           <div
-            className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl"
+            className="bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl w-full max-w-5xl max-h-[92vh] overflow-hidden flex flex-col shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between px-6 py-4 bg-[var(--surface-subtle)] border-b border-[var(--border-hairline)] sticky top-0 z-10">
@@ -2866,7 +2872,10 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleCreateOperation} className="p-6 space-y-5">
+            <form onSubmit={handleCreateOperation} className="overflow-y-auto flex-1">
+              <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border-hairline)]">
+                {/* Columna Izquierda (5 cols): Sentido, Categoría, Contacto y Concepto */}
+                <div className="lg:col-span-5 p-5 sm:p-6 space-y-5 bg-[var(--surface-subtle)]/25">
               {/* Selector Principal: ¿Me deben o Yo debo entregar? */}
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-[var(--text-primary)]">
@@ -3134,7 +3143,10 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
                   />
                 </div>
               </div>
+                </div>
 
+                {/* Columna Derecha (7 cols): Montos, Billeteras, Tasa, Fechas y Confirmación */}
+                <div className="lg:col-span-7 p-5 sm:p-6 space-y-4">
               {direction === 'receivable' ? (
                 <>
                   {/* FORMULARIO MODO 1: ME DEBEN (COMPRÉ DIVISAS / ENTREGUÉ PRIMERO) */}
@@ -3937,6 +3949,8 @@ export const P2PExchangeView: React.FC<P2PExchangeViewProps> = ({
                         : 'Guardar Operación por Cobrar'}
                   </span>
                 </button>
+              </div>
+                </div>
               </div>
             </form>
           </div>

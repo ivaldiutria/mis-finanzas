@@ -377,7 +377,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   ];
 
   return (
-    <div className="max-w-5xl mx-auto space-y-5">
+    <div className="w-full space-y-6">
       {/* Cabecera serena con resumen limpio y barra de pestañas */}
       <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden">
         <div className="px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

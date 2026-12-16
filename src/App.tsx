@@ -3290,7 +3290,7 @@ export function App() {
         )}
 
         {/* Área de Contenido Principal */}
-        <main className="flex-1 p-4 sm:p-8 max-w-[1360px] w-full mx-auto space-y-6">
+        <main className="flex-1 w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8 space-y-6">
           {/* Barra unificada de pestañas cuando la sección pertenece a un módulo agrupado */}
           {activeHub &&
             activeHub.subSections.length > 1 &&
@@ -6377,7 +6377,7 @@ const BudgetsModuleView: React.FC<{
       )}
 
       {/* Resumen general del presupuesto del mes */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)]">
           <span className="text-xs text-[var(--text-secondary)]">Presupuesto planificado</span>
           <div className="text-xl font-bold font-mono-tabular text-[var(--text-primary)] mt-1">
@@ -6465,7 +6465,7 @@ const BudgetsModuleView: React.FC<{
             Asigna el monto límite mensual en USD para cada categoría. Se muestra el porcentaje de consumo real y una alerta preventiva al llegar al 80% o roja al superar el 100%.
           </p>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {expenseCategories
               .filter((cat) => {
                 const limitVal =
@@ -6745,7 +6745,7 @@ const SavingsModuleView: React.FC<{
         </button>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)]">
           <span className="text-xs text-[var(--text-secondary)]">Saldo total ahorrado</span>
           <div className="text-2xl font-bold font-mono-tabular text-[var(--lavender-accent)] mt-1">
@@ -6809,12 +6809,12 @@ const SavingsModuleView: React.FC<{
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-[var(--surface-subtle)] border-b border-[var(--border-hairline)] text-[var(--text-secondary)]">
-                    <th className="py-3 px-4">Fecha y Hora</th>
-                    <th className="py-3 px-4">Descripción y origen</th>
-                    <th className="py-3 px-4">Categoría · Meta</th>
-                    <th className="py-3 px-4">Tipo</th>
-                    <th className="py-3 px-4 text-right">Importe (USD)</th>
-                    <th className="py-3 px-4 text-right">Acciones</th>
+                    <th className="py-3 px-4 whitespace-nowrap w-[1%]">Fecha y Hora</th>
+                    <th className="py-3 px-4 w-full">Descripción y origen</th>
+                    <th className="py-3 px-4 whitespace-nowrap w-[1%]">Categoría · Meta</th>
+                    <th className="py-3 px-4 whitespace-nowrap w-[1%]">Tipo</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap w-[1%]">Importe (USD)</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap w-[1%]">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-divider)]">
@@ -7201,7 +7201,7 @@ const GoalsModuleView: React.FC<{
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {goalsFiltered.map((goal) => {
             const prog = calcularProgresoMeta(goal, appData.savings);
             const isCompleted =
@@ -7760,7 +7760,7 @@ const DebtsModuleView: React.FC<{
       </div>
 
       {/* KPIs de Resumen de Préstamos Otorgados */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)] space-y-1">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-[var(--text-secondary)]">
@@ -7834,7 +7834,7 @@ const DebtsModuleView: React.FC<{
         {/* Formulario: Registrar nuevo préstamo que hice */}
         <form
           onSubmit={handleCreateLoan}
-          className="lg:col-span-5 bg-[var(--surface)] p-6 rounded-2xl border border-[var(--border-hairline)] space-y-4 h-fit"
+          className="lg:col-span-5 xl:col-span-4 bg-[var(--surface)] p-6 rounded-2xl border border-[var(--border-hairline)] space-y-4 h-fit"
         >
           <div>
             <h3 className="text-base font-semibold text-[var(--text-primary)]">
@@ -8085,7 +8085,7 @@ const DebtsModuleView: React.FC<{
         </form>
 
         {/* Listado y administración de préstamos otorgados */}
-        <div className="lg:col-span-7 space-y-4">
+        <div className="lg:col-span-7 xl:col-span-8 space-y-4">
           {/* Barra de filtros */}
           <div className="bg-[var(--surface)] p-4 rounded-2xl border border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -8146,7 +8146,8 @@ const DebtsModuleView: React.FC<{
               </p>
             </div>
           ) : (
-            filteredLoans.map((loan) => {
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+              {filteredLoans.map((loan) => {
               const st = calcularEstadoDeuda(loan);
               const isPaid =
                 loan.status === 'paid' || st.pendienteUsd <= 0.005;
@@ -8422,7 +8423,8 @@ const DebtsModuleView: React.FC<{
                   </div>
                 </div>
               );
-            })
+            })}
+            </div>
           )}
         </div>
       </div>
@@ -9591,7 +9593,7 @@ const ToolsModuleView: React.FC<ToolsModuleViewProps> = ({
 
       {/* VISTA CATÁLOGO: Tarjetas limpias para elegir y abrir una herramienta a la vez */}
       {selectedTool === null && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {toolCatalog.map((tool) => (
             <button
               key={tool.id}

@@ -230,7 +230,7 @@ export const WishlistView: React.FC<WishlistViewProps> = ({
         </div>
 
         {/* Tira de 3 métricas principales separadas por hairlines */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)] bg-[var(--surface-subtle)]/40">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[var(--border-hairline)] bg-[var(--surface-subtle)]/40">
           <div className="p-4 sm:p-5 space-y-1">
             <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-[var(--text-secondary)]">
               <span>Por Comprar</span>
@@ -436,7 +436,7 @@ export const WishlistView: React.FC<WishlistViewProps> = ({
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filteredWishlist.map((item) => {
             const costUsd = getCostoUsd(item);
             const isAffordableToday =

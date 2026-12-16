@@ -674,7 +674,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           {/* Tira Inferior de 3 Columnas: Ingresos, Gastos y Balance Neto */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 pt-5 border-t border-[var(--border-hairline)]">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 pt-5 border-t border-[var(--border-hairline)]">
             <div className="bg-[var(--surface-subtle)] border border-[var(--border-hairline)]/60 rounded-xl p-4 flex flex-col gap-1">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--text-secondary)] truncate">
@@ -901,7 +901,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* PANEL DESPLEGABLE DE DESGLOSE DETALLADO (Cuentas vs Efectivo, Proyectado y Patrimonio) */}
       {showDetailedBreakdown && (
-        <section className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)] grid grid-cols-1 md:grid-cols-3 gap-4 text-xs font-mono-tabular">
+        <section className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)] grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 text-xs font-mono-tabular">
           <div className="p-4 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-2">
             <div className="font-sans font-semibold text-[var(--text-primary)] border-b border-[var(--border-divider)] pb-1.5">
               Detalle en Dólares (USD)
@@ -1415,11 +1415,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-[var(--border-hairline)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                      <th className="py-2.5 pr-4">Fecha</th>
-                      <th className="py-2.5 px-4">Descripción · Cuenta</th>
-                      <th className="py-2.5 px-4">Estado</th>
-                      <th className="py-2.5 px-4 text-right">Monto</th>
-                      <th className="py-2.5 pl-4 text-right">Acciones</th>
+                      <th className="py-2.5 pr-4 whitespace-nowrap w-[1%]">Fecha</th>
+                      <th className="py-2.5 px-4 w-full">Descripción · Cuenta</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap w-[1%]">Estado</th>
+                      <th className="py-2.5 px-4 text-right whitespace-nowrap w-[1%]">Monto</th>
+                      <th className="py-2.5 pl-4 text-right whitespace-nowrap w-[1%]">Acciones</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border-divider)] text-xs sm:text-[13px]">

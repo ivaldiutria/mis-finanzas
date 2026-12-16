@@ -880,7 +880,7 @@ export const PlantsCareView: React.FC<PlantsCareViewProps> = ({
       </div>
 
       {/* Franja de 4 métricas limpias */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
         <div className="bg-[var(--surface)] p-4 sm:p-5 rounded-2xl border border-[var(--border-hairline)] space-y-1">
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span>Total de matas</span>
@@ -1263,7 +1263,7 @@ export const PlantsCareView: React.FC<PlantsCareViewProps> = ({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filteredEvaluations.map((ev) => {
             const { plant } = ev;
             const waterBadge = renderWateringUrgencyLabel(ev);

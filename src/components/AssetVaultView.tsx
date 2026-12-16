@@ -282,7 +282,7 @@ export const AssetVaultView: React.FC<AssetVaultViewProps> = ({
       </div>
 
       {/* KPIs Resumen */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)]">
           <span className="text-xs text-[var(--text-secondary)]">
             Bienes registrados
@@ -501,7 +501,7 @@ export const AssetVaultView: React.FC<AssetVaultViewProps> = ({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {evaluations.map((ev) => {
             const { asset } = ev;
             const isUrgent = ev.alertLevel === 'urgent';

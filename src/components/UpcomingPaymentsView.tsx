@@ -1466,7 +1466,7 @@ export const UpcomingPaymentsView: React.FC<UpcomingPaymentsViewProps> = ({
               )}
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
               <button
                 type="button"
                 onClick={() => {

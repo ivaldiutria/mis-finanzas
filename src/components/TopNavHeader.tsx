@@ -700,7 +700,7 @@ export const TopNavHeader: React.FC<TopNavHeaderProps> = ({
         id="tour-header-bar"
         className="app-topbar no-print sticky top-0 z-40 bg-[var(--surface)]/95 backdrop-blur-md border-b border-[var(--border-hairline)]"
       >
-        <div className="max-w-[1360px] mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4 relative">
+        <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-2 sm:gap-4 relative">
           {/* Izquierda: Hamburguesa móvil + Logo + 4 Accesos principales + Más */}
           <div className="flex items-center gap-2 sm:gap-5 min-w-0">
             <button

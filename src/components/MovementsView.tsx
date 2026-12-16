@@ -434,8 +434,10 @@ export const TransactionsModuleView: React.FC<TransactionsModuleViewProps> = ({
         </div>
       </div>
 
-      {/* 2. TIRA DE RESUMEN DE ELEVACIÓN ÚNICA */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      {/* 2. DISTRIBUCIÓN ASIMÉTRICA 12 COLUMNAS (4/8 EN PANTALLAS ANCHAS) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        {/* Panel lateral de resumen KPIs (3 columnas en tablet/laptop, rail fijo en xl+) */}
+        <aside className="xl:col-span-4 xl:sticky xl:top-20 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-1 gap-4">
         <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border-hairline)] flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="font-medium">
@@ -525,10 +527,12 @@ export const TransactionsModuleView: React.FC<TransactionsModuleViewProps> = ({
             Toca el estado de cualquier fila para alternar entre Completado y Pendiente.
           </div>
         </div>
-      </div>
+        </aside>
 
-      {/* 3. BARRA DE BÚSQUEDA Y FILTROS COMPACTA + PANEL AVANZADO DESPLEGABLE */}
-      <div className="bg-[var(--surface)] p-4 sm:p-5 rounded-2xl border border-[var(--border-hairline)] space-y-3">
+        {/* Columna derecha 8 cols: Filtros + Tabla completa */}
+        <div className="xl:col-span-8 space-y-4 min-w-0">
+          {/* 3. BARRA DE BÚSQUEDA Y FILTROS COMPACTA + PANEL AVANZADO DESPLEGABLE */}
+          <div className="bg-[var(--surface)] p-4 sm:p-5 rounded-2xl border border-[var(--border-hairline)] space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
           {/* Búsqueda instantánea */}
           <div className="relative flex-1 min-w-[200px]">
@@ -988,11 +992,11 @@ export const TransactionsModuleView: React.FC<TransactionsModuleViewProps> = ({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                    <th className="py-3 px-4">Fecha y Hora</th>
-                    <th className="py-3 px-4">Detalle y cuenta</th>
-                    <th className="py-3 px-4">Estado</th>
-                    <th className="py-3 px-4 text-right">Monto</th>
-                    <th className="py-3 px-4 text-right">Acciones</th>
+                    <th className="py-3 px-4 whitespace-nowrap w-[1%]">Fecha y Hora</th>
+                    <th className="py-3 px-4 w-full">Detalle y cuenta</th>
+                    <th className="py-3 px-4 whitespace-nowrap w-[1%]">Estado</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap w-[1%]">Monto</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap w-[1%]">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-divider)] text-xs">
@@ -1464,6 +1468,8 @@ export const TransactionsModuleView: React.FC<TransactionsModuleViewProps> = ({
             </div>
           </>
         )}
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -2265,7 +2265,7 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
           </div>
 
           {/* Tira inferior de 3 indicadores financieros con hairline */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-[var(--border-divider)]">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pt-4 border-t border-[var(--border-divider)]">
             <div className="flex flex-col gap-0.5">
               <span className="text-xs font-medium text-[var(--text-secondary)]">
                 Saldo Real Disponible
@@ -2731,7 +2731,7 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
             </button>
           </div>
         ) : (
-          <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-start">
             {filteredPurchases.map((purchase) => {
               const paidInstallments = purchase.installments.filter(
                 (i) => i.status === 'paid'
@@ -2931,7 +2931,7 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
 
                   {/* DESGLOSE EXPANDIBLE DE CUOTAS (Grid de tarjetas estilo Stitch) */}
                   {isExpanded && (
-                    <div className="pt-3 border-t border-[var(--border-divider)] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    <div className="pt-3 border-t border-[var(--border-divider)] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {purchase.installments.map((inst) => {
                         const isPaid = inst.status === 'paid';
                         const {
@@ -3104,7 +3104,7 @@ export const InstallmentsModuleView: React.FC<InstallmentsModuleViewProps> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="new-installment-modal-title"
-            className="w-full max-w-[920px] bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+            className="w-full max-w-5xl bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
           >
             {/* Cabecera del modal */}
             <header className="px-5 sm:px-7 py-4 bg-[var(--surface-subtle)]/75 border-b border-[var(--border-divider)] flex items-center justify-between gap-4 shrink-0">

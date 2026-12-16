@@ -13,7 +13,7 @@
   --lavender-accent: #8A79A6;
   --lavender-dark: #715F8E;
   --lavender-text: #62517D;
-  --background: #FDFBF9;
+  --background: #F6F0F2;
   --surface: #FFFFFF;
   --surface-subtle: #FAF5F6;
   --surface-hover: #F3E4E8;
@@ -44,7 +44,7 @@
   --lavender-accent: #C026D3;
   --lavender-dark: #A21CAF;
   --lavender-text: #86198F;
-  --background: #FAF8FF;
+  --background: #F2EEFA;
   --surface: #FFFFFF;
   --surface-subtle: #F4F0FD;
   --surface-hover: #EBE4FA;
@@ -75,7 +75,7 @@
   --lavender-accent: #0284C7;
   --lavender-dark: #0369A1;
   --lavender-text: #075985;
-  --background: #F7FBF9;
+  --background: #EEF6F3;
   --surface: #FFFFFF;
   --surface-subtle: #EEF7F4;
   --surface-hover: #E0F0EB;
@@ -106,7 +106,7 @@
   --lavender-accent: #D97706;
   --lavender-dark: #B45309;
   --lavender-text: #92400E;
-  --background: #FFFDFB;
+  --background: #F8F0EB;
   --surface: #FFFFFF;
   --surface-subtle: #FDF6F2;
   --surface-hover: #F9EBE3;
@@ -137,7 +137,7 @@
   --lavender-accent: #4338CA;
   --lavender-dark: #3730A3;
   --lavender-text: #312E81;
-  --background: #F4F6F9;
+  --background: #EDF1F7;
   --surface: #FFFFFF;
   --surface-subtle: #EDF1F7;
   --surface-hover: #E2E8F0;
@@ -368,7 +368,7 @@
   --lavender-accent: #0891B2;
   --lavender-dark: #0E7490;
   --lavender-text: #155E75;
-  --background: #F4F7FB;
+  --background: #ECF2F9;
   --surface: #FFFFFF;
   --surface-subtle: #EBF1F8;
   --surface-hover: #DFE8F3;
@@ -432,7 +432,7 @@
   --lavender-accent: #9A6E27;
   --lavender-dark: #7C5519;
   --lavender-text: #634210;
-  --background: #FAF6F0;
+  --background: #F3ECE2;
   --surface: #FFFFFF;
   --surface-subtle: #F3EDE2;
   --surface-hover: #E9E0D1;
@@ -496,7 +496,7 @@
   --lavender-accent: #9C6644;
   --lavender-dark: #7F4F24;
   --lavender-text: #653D1A;
-  --background: #F6F5F0;
+  --background: #EEEDE5;
   --surface: #FFFFFF;
   --surface-subtle: #ECEAE1;
   --surface-hover: #E1DFD3;
@@ -560,7 +560,7 @@
   --lavender-accent: #27272A;
   --lavender-dark: #18181B;
   --lavender-text: #09090B;
-  --background: #F7F7F8;
+  --background: #EFEFF2;
   --surface: #FFFFFF;
   --surface-subtle: #EFEFF1;
   --surface-hover: #E4E4E7;
@@ -628,7 +628,7 @@
   --lavender-accent: #059669;
   --lavender-dark: #047857;
   --lavender-text: #065F46;
-  --background: #F7F7FA;
+  --background: #EFEFF6;
   --surface: #FFFFFF;
   --surface-subtle: #EFEFF5;
   --surface-hover: #E5E5EE;
@@ -660,7 +660,7 @@
   --lavender-accent: #786A58;
   --lavender-dark: #5C5042;
   --lavender-text: #463D32;
-  --background: #F9F6F0;
+  --background: #F3ECE2;
   --surface: #FFFFFF;
   --surface-subtle: #F3EDE3;
   --surface-hover: #EAE1D3;
@@ -724,7 +724,7 @@
   --lavender-accent: #86198F;
   --lavender-dark: #701A75;
   --lavender-text: #581C87;
-  --background: #FCF7F8;
+  --background: #F5ECEF;
   --surface: #FFFFFF;
   --surface-subtle: #F7ECEF;
   --surface-hover: #EFDEE3;
@@ -788,7 +788,7 @@
   --lavender-accent: #0D9488;
   --lavender-dark: #0F766E;
   --lavender-text: #115E59;
-  --background: #F2F9FB;
+  --background: #EAF3F7;
   --surface: #FFFFFF;
   --surface-subtle: #E8F3F7;
   --surface-hover: #DAEBF2;
@@ -852,7 +852,7 @@
   --lavender-accent: #4338CA;
   --lavender-dark: #3730A3;
   --lavender-text: #312E81;
-  --background: #F5F7FC;
+  --background: #EDF1FA;
   --surface: #FFFFFF;
   --surface-subtle: #ECF0FA;
   --surface-hover: #E0E6F5;
@@ -916,7 +916,7 @@
   --lavender-accent: #86198F;
   --lavender-dark: #701A75;
   --lavender-text: #4A044E;
-  --background: #FAF6FA;
+  --background: #F3ECF4;
   --surface: #FFFFFF;
   --surface-subtle: #F3ECF4;
   --surface-hover: #EAE0EC;
@@ -980,7 +980,7 @@
   --lavender-accent: #5C7A29;
   --lavender-dark: #455E1C;
   --lavender-text: #364B14;
-  --background: #F7F8F3;
+  --background: #EFF2E8;
   --surface: #FFFFFF;
   --surface-subtle: #EFF2E7;
   --surface-hover: #E4E9D8;
@@ -1044,7 +1044,7 @@
   --lavender-accent: #9C523B;
   --lavender-dark: #7C3F2C;
   --lavender-text: #5E2E1F;
-  --background: #FAF6F3;
+  --background: #F3ECE6;
   --surface: #FFFFFF;
   --surface-subtle: #F4EDE8;
   --surface-hover: #EAE0D8;
@@ -1108,7 +1108,7 @@
   --lavender-accent: #475569;
   --lavender-dark: #334155;
   --lavender-text: #1E293B;
-  --background: #F4F7F9;
+  --background: #ECF1F5;
   --surface: #FFFFFF;
   --surface-subtle: #EBF0F4;
   --surface-hover: #E0E7ED;

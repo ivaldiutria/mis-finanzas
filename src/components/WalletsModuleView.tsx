@@ -2155,7 +2155,7 @@ export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
                   <div className="flex items-center gap-2.5">
                     <span className="w-2.5 h-2.5 rounded-full bg-[var(--income-color)] shrink-0" />
                     <div className="flex flex-col min-w-0">
@@ -2444,7 +2444,7 @@ export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
                 {(() => {
                   const visibleIds = new Set(railWallets.map((r) => r.wallet.id));
                   return horizontalStripEntries.map((wb) => {
@@ -3257,17 +3257,17 @@ export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
                             <table className="w-full text-left border-collapse text-xs">
                               <thead>
                                 <tr className="border-b border-[var(--border-hairline)] text-[11px] font-semibold text-[var(--text-secondary)]">
-                                  <th className="py-3 px-5 whitespace-nowrap">
+                                  <th className="py-3 px-5 whitespace-nowrap w-[1%]">
                                     Fecha / Ref
                                   </th>
-                                  <th className="py-3 px-4">Descripción</th>
-                                  <th className="py-3 px-4 text-right whitespace-nowrap">
+                                  <th className="py-3 px-4 w-full">Descripción</th>
+                                  <th className="py-3 px-4 text-right whitespace-nowrap w-[1%]">
                                     Monto
                                   </th>
-                                  <th className="py-3 px-4 text-right whitespace-nowrap">
+                                  <th className="py-3 px-4 text-right whitespace-nowrap w-[1%]">
                                     Saldo
                                   </th>
-                                  <th className="py-3 px-5 text-right whitespace-nowrap">
+                                  <th className="py-3 px-5 text-right whitespace-nowrap w-[1%]">
                                     Acciones
                                   </th>
                                 </tr>
@@ -3298,7 +3298,7 @@ export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
                                         </div>
                                       </td>
 
-                                      <td className="py-3.5 px-4 text-[var(--text-primary)] max-w-xs">
+                                      <td className="py-3.5 px-4 text-[var(--text-primary)]">
                                         <div className="font-semibold leading-snug">
                                           {row.description}
                                         </div>
@@ -4459,7 +4459,7 @@ export const WalletsModuleView: React.FC<WalletsModuleViewProps> = ({
         ];
 
         return (
-          <div className="max-w-[1060px] mx-auto">
+          <div className="w-full max-w-5xl mx-auto">
             <form
               onSubmit={handleSaveWallet}
               className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden shadow-xs"

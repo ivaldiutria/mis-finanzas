@@ -1145,7 +1145,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="transaction-modal-title"
-        className="w-full sm:max-w-[900px] max-h-[95dvh] sm:max-h-[92vh] flex flex-col bg-[var(--surface)] sm:rounded-[20px] rounded-t-[20px] border border-[var(--border-hairline)] shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        className="w-full sm:max-w-5xl max-h-[95dvh] sm:max-h-[92vh] flex flex-col bg-[var(--surface)] sm:rounded-[20px] rounded-t-[20px] border border-[var(--border-hairline)] shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
       >
         {/* Cabecera con selector integrado de Gasto / Ingreso y Desglose */}
         <header className="shrink-0 px-5 sm:px-7 py-4 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3.5">
