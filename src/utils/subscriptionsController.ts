@@ -1124,6 +1124,136 @@ export function eliminarAbonoSuscripcionEnAppData(
   };
 }
 
+export interface HistoricalSubscriptionPaymentInput {
+  paidDate: string; // YYYY-MM-DD en que se realizó el pago anterior
+  currency: CurrencyCode; // 'USD' | 'VES'
+  amountNominal: number; // Monto pagado
+  exchangeRate: number | null; // Tasa Bs/USD si se pagó en Bs
+  coveredCycleDate?: string; // YYYY-MM-DD opcional del corte cubierto
+  notes?: string;
+}
+
+/**
+ * Registra un pago histórico ("Ya lo pagué antes") directamente en el historial
+ * de la suscripción sin afectar billeteras ni alterar el próximo corte programado.
+ */
+export function registrarPagoHistoricoSuscripcionEnAppData(
+  data: AppDataSchema,
+  subId: string,
+  input: HistoricalSubscriptionPaymentInput,
+  officialRate?: number | null
+): AppDataSchema {
+  const targetSub = (data.subscriptions || []).find((s) => s.id === subId);
+  if (!targetSub) return data;
+
+  const isVes = input.currency === 'VES';
+  const fallbackRate =
+    officialRate && officialRate > 0
+      ? officialRate
+      : data.settings?.defaultExchangeRate && data.settings.defaultExchangeRate > 0
+        ? data.settings.defaultExchangeRate
+        : targetSub.exchangeRate || 1;
+
+  const appliedRate = isVes
+    ? input.exchangeRate && input.exchangeRate > 0
+      ? input.exchangeRate
+      : fallbackRate
+    : null;
+
+  const cleanNominal = Math.max(0.01, Number(input.amountNominal.toFixed(2)));
+  const paidAmountUsd = isVes
+    ? calcularEquivalenteUsd(cleanNominal, 'VES', appliedRate)
+    : cleanNominal;
+
+  const newRecord: SubscriptionPaymentRecord = {
+    id: `subpay_hist_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    paidDate: input.paidDate,
+    previousBillingDate: input.coveredCycleDate?.trim() || '',
+    nextBillingDateAfterPay: '',
+    walletId: '',
+    amount: cleanNominal,
+    currency: input.currency,
+    exchangeRate: appliedRate,
+    amountUsd: Number(paidAmountUsd.toFixed(2)),
+    linkedTransactionId: '',
+    alreadyPaidExternally: true,
+    notes: input.notes?.trim() || undefined,
+  };
+
+  const updatedSubscriptions = (data.subscriptions || []).map((sub) => {
+    if (sub.id !== subId) return sub;
+    const mergedHistory = [newRecord, ...(sub.paymentHistory || [])].sort((a, b) =>
+      (b.paidDate || '').localeCompare(a.paidDate || '')
+    );
+    const newestPaidDate = mergedHistory[0]?.paidDate || sub.lastPaidDate || null;
+
+    return {
+      ...sub,
+      lastPaidDate: newestPaidDate,
+      paymentHistory: mergedHistory,
+    };
+  });
+
+  return {
+    ...data,
+    subscriptions: updatedSubscriptions,
+  };
+}
+
+/**
+ * Elimina un pago del historial de una suscripción.
+ * - Si tenía una transacción vinculada en billetera, también la elimina (junto con su comisión hija).
+ * - Si fue el último pago de ciclo que avanzó `nextBillingDate`, revierte `nextBillingDate` al corte anterior.
+ * - Recalcula `lastPaidDate` a partir del historial restante.
+ */
+export function eliminarPagoHistorialSuscripcionEnAppData(
+  data: AppDataSchema,
+  subId: string,
+  paymentRecordId: string
+): AppDataSchema {
+  const targetSub = (data.subscriptions || []).find((s) => s.id === subId);
+  if (!targetSub) return data;
+
+  const history = targetSub.paymentHistory || [];
+  const targetRecord = history.find((r) => r.id === paymentRecordId);
+  if (!targetRecord) return data;
+
+  const nextHistory = history
+    .filter((r) => r.id !== paymentRecordId)
+    .sort((a, b) => (b.paidDate || '').localeCompare(a.paidDate || ''));
+
+  const shouldRevertBillingDate = Boolean(
+    targetRecord.previousBillingDate &&
+      targetRecord.nextBillingDateAfterPay &&
+      targetRecord.nextBillingDateAfterPay === targetSub.nextBillingDate
+  );
+
+  const linkedId = targetRecord.linkedTransactionId;
+  const updatedTransactions = linkedId
+    ? (data.transactions || []).filter(
+        (t) => t.id !== linkedId && t.parentTransactionId !== linkedId
+      )
+    : data.transactions || [];
+
+  const updatedSubscriptions = (data.subscriptions || []).map((sub) => {
+    if (sub.id !== subId) return sub;
+    return {
+      ...sub,
+      nextBillingDate: shouldRevertBillingDate
+        ? targetRecord.previousBillingDate
+        : sub.nextBillingDate,
+      lastPaidDate: nextHistory[0]?.paidDate || null,
+      paymentHistory: nextHistory,
+    };
+  });
+
+  return {
+    ...data,
+    subscriptions: updatedSubscriptions,
+    transactions: updatedTransactions,
+  };
+}
+
 /**
  * Calcula métricas consolidadas y enriquece las suscripciones con su estado de alerta,
  * abonos parciales del ciclo y proyección para la interfaz de tarjetas.

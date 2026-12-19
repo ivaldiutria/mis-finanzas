@@ -7,9 +7,11 @@ import {
   Calendar,
   CalendarClock,
   CheckCircle2,
+  ClipboardCheck,
   Clock,
   CreditCard,
   Edit3,
+  History,
   Info,
   Layers,
   PauseCircle,
@@ -28,6 +30,7 @@ import {
   Subscription,
   SubscriptionFrequency,
   SubscriptionPartialPayment,
+  SubscriptionPaymentRecord,
   SubscriptionStatus,
   WalletAccount,
 } from '../types/finance';
@@ -42,14 +45,18 @@ import {
   crearSuscripcion,
   editarAbonoSuscripcionEnAppData,
   eliminarAbonoSuscripcionEnAppData,
+  eliminarPagoHistorialSuscripcionEnAppData,
   eliminarSuscripcionEnAppData,
+  HistoricalSubscriptionPaymentInput,
   obtenerEstadoAbonosSuscripcion,
   PaySubscriptionInput,
+  registrarPagoHistoricoSuscripcionEnAppData,
   registrarPagoSuscripcionEnAppData,
   UpdateSubscriptionPartialInput,
 } from '../utils/subscriptionsController';
 import { PushModuleInlineBar } from './PushNotificationCenter';
 import { UsdToVesHelper } from './UsdToVesHelper';
+import { SubscriptionHistoryModal } from './SubscriptionHistoryModal';
 import { sanitizeDecimalInput, parseNumberInput } from '../utils/numberFormat';
 
 interface PaySubscriptionModalProps {
@@ -60,6 +67,7 @@ interface PaySubscriptionModalProps {
   officialRate: number | null;
   defaultManualRate: number | null;
   preferManualByDefault?: boolean;
+  initialAlreadyPaidExternally?: boolean;
   locale?: string;
   onConfirmPay: (subId: string, payment: PaySubscriptionInput) => void;
   editingPartial?: SubscriptionPartialPayment | null;
@@ -83,6 +91,7 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
   officialRate,
   defaultManualRate,
   preferManualByDefault = false,
+  initialAlreadyPaidExternally = false,
   locale = 'es-VE',
   onConfirmPay,
   editingPartial = null,
@@ -218,7 +227,7 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
 
     setPaidDate(obtenerFechaLocalIso());
     setPaymentMode('full');
-    setAlreadyPaidExternally(false);
+    setAlreadyPaidExternally(Boolean(initialAlreadyPaidExternally));
     setNotes('');
 
     const preferredWallet =
@@ -300,6 +309,7 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
     officialRate,
     defaultManualRate,
     preferManualByDefault,
+    initialAlreadyPaidExternally,
   ]);
 
   if (!isOpen || !subscription) return null;
@@ -701,43 +711,82 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
             </div>
           )}
 
-          {/* Selector de origen: Descontar de billetera vs. Lo pagué antes */}
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)]">
+          {/* Selector de origen: Descontar de billetera vs. Ya lo pagué antes (solo registro) */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-[var(--text-primary)]">
-                Origen del pago
+                ¿Cómo deseas registrar este pago?
               </span>
-              <div className="inline-flex p-0.5 bg-[var(--surface)] rounded-xl border border-[var(--border-hairline)]">
-                <button
-                  type="button"
-                  onClick={() => setAlreadyPaidExternally(false)}
-                  className={`py-1 px-2.5 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+              <span className="text-[11px] text-[var(--text-secondary)]">
+                {alreadyPaidExternally
+                  ? 'Sin descontar saldo'
+                  : 'Descuenta de tu billetera'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setAlreadyPaidExternally(false)}
+                className={`p-3 rounded-2xl border text-left transition-all flex items-start gap-2.5 cursor-pointer ${
+                  !alreadyPaidExternally
+                    ? 'bg-emerald-500/10 border-emerald-500/60 text-[var(--text-primary)] shadow-xs'
+                    : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:border-[var(--border-input)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <div
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
                     !alreadyPaidExternally
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-[var(--surface)] text-[var(--text-secondary)] border border-[var(--border-hairline)]'
                   }`}
                 >
-                  Descontar de billetera
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAlreadyPaidExternally(true)}
-                  className={`py-1 px-2.5 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                  <Wallet className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[var(--text-primary)]">
+                    Descontar de billetera
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+                    Crea el egreso real y actualiza el saldo de tu cuenta.
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAlreadyPaidExternally(true)}
+                className={`p-3 rounded-2xl border text-left transition-all flex items-start gap-2.5 cursor-pointer ${
+                  alreadyPaidExternally
+                    ? 'bg-amber-500/12 border-amber-500/60 text-[var(--text-primary)] shadow-xs'
+                    : 'bg-[var(--surface-subtle)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:border-amber-500/40 hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <div
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
                     alreadyPaidExternally
-                      ? 'bg-amber-600 text-white shadow-xs'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-[var(--surface)] text-[var(--text-secondary)] border border-[var(--border-hairline)]'
                   }`}
                 >
-                  Lo pagué antes
-                </button>
-              </div>
+                  <ClipboardCheck className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[var(--text-primary)]">
+                    Ya lo pagué antes
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+                    Solo llevar el registro en el historial, sin tocar billeteras.
+                  </p>
+                </div>
+              </button>
             </div>
 
             {alreadyPaidExternally && (
-              <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-2">
+              <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/35 text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-2">
                 <Info className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
-                  Modo <strong>Lo pagué antes</strong>: registra este pago o abono (y cualquier excedente a favor) en la suscripción sin crear egreso ni descontar saldo de tus billeteras.
+                  Modo <strong>Ya lo pagué antes (solo registro)</strong>: este pago quedará guardado en el <strong>Historial</strong> de la suscripción y actualizará tu próximo corte, sin crear egresos ni descontar saldo de ninguna billetera.
                 </span>
               </div>
             )}
@@ -787,9 +836,13 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div>
                 <label className="text-xs font-bold text-[var(--text-secondary)] uppercase tracking-wider block">
-                  {paymentMode === 'partial'
-                    ? 'Monto del abono *'
-                    : 'Monto a debitar *'}
+                  {alreadyPaidExternally
+                    ? paymentMode === 'partial'
+                      ? 'Monto del abono (solo registro) *'
+                      : 'Monto pagado (solo registro) *'
+                    : paymentMode === 'partial'
+                      ? 'Monto del abono *'
+                      : 'Monto a debitar *'}
                 </label>
                 <span className="text-[11px] text-[var(--text-secondary)]">
                   {cycleState.hasPartialPayments
@@ -1229,8 +1282,8 @@ export const PaySubscriptionModal: React.FC<PaySubscriptionModalProps> = ({
                   ? 'Guardar Cambios del Abono'
                   : alreadyPaidExternally
                     ? willCompleteCycle
-                      ? 'Registrar Pago (Ya pagado)'
-                      : 'Registrar Abono (Ya pagado)'
+                      ? 'Guardar en Historial (Ya lo pagué)'
+                      : 'Guardar Abono (Ya lo pagué)'
                     : willCompleteCycle
                       ? 'Confirmar Pago'
                       : 'Confirmar Abono'}
@@ -1400,13 +1453,26 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
     'all' | 'active' | 'alert' | 'paused'
   >('all');
 
-  // Estado del modal de pago y edición de abono
+  // Estado del modal de pago, edición de abono e historial
   const [payingSubscription, setPayingSubscription] =
     useState<Subscription | null>(null);
+  const [payPresetAlreadyPaid, setPayPresetAlreadyPaid] =
+    useState<boolean>(false);
   const [editingPartialTarget, setEditingPartialTarget] = useState<{
     sub: Subscription;
     partial: SubscriptionPartialPayment;
   } | null>(null);
+  const [historySubscriptionId, setHistorySubscriptionId] = useState<
+    string | null
+  >(null);
+
+  const historySubscription = useMemo(
+    () =>
+      historySubscriptionId
+        ? subscriptions.find((s) => s.id === historySubscriptionId) || null
+        : null,
+    [historySubscriptionId, subscriptions]
+  );
 
   const summary = useMemo(
     () =>
@@ -1715,6 +1781,61 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
         );
         setConfirmDialog(null);
         showToast('Abono eliminado y saldo actualizado.', 'info');
+      },
+    });
+  };
+
+  const handleAddHistoricalPayment = (
+    subId: string,
+    input: HistoricalSubscriptionPaymentInput
+  ) => {
+    setAppData((prev) =>
+      registrarPagoHistoricoSuscripcionEnAppData(prev, subId, input, officialRate)
+    );
+    showToast(
+      'Pago anterior guardado en el historial (sin afectar tus billeteras).',
+      'success'
+    );
+  };
+
+  const handleDeletePaymentRecord = (
+    sub: Subscription,
+    record: SubscriptionPaymentRecord
+  ) => {
+    const hasLinkedTxn = Boolean(record.linkedTransactionId);
+    const willRevertDate = Boolean(
+      record.previousBillingDate &&
+        record.nextBillingDateAfterPay &&
+        record.nextBillingDateAfterPay === sub.nextBillingDate
+    );
+
+    const details: string[] = [];
+    if (hasLinkedTxn) {
+      details.push('También se eliminará el egreso vinculado de tu billetera.');
+    } else {
+      details.push('No modificará el saldo de tus billeteras.');
+    }
+    if (willRevertDate) {
+      details.push(
+        `La fecha de próximo cobro volverá a ${record.previousBillingDate}.`
+      );
+    }
+
+    setConfirmDialog({
+      title: 'Eliminar pago del historial',
+      message: `¿Deseas eliminar el pago del ${record.paidDate} por ${formatearMonto(
+        record.amount,
+        record.currency,
+        locale
+      )} en "${sub.name}"? ${details.join(' ')}`,
+      confirmLabel: 'Sí, eliminar registro',
+      danger: true,
+      onConfirm: () => {
+        setAppData((prev) =>
+          eliminarPagoHistorialSuscripcionEnAppData(prev, sub.id, record.id)
+        );
+        setConfirmDialog(null);
+        showToast('Pago eliminado del historial.', 'info');
       },
     });
   };
@@ -2483,8 +2604,17 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
                         <span>
                           Alerta configurada: {sub.alertDaysBefore} día(s) antes
                         </span>
-                        {sub.lastPaidDate && (
-                          <span>Últ. pago: {sub.lastPaidDate}</span>
+                        {sub.lastPaidDate ? (
+                          <button
+                            type="button"
+                            onClick={() => setHistorySubscriptionId(sub.id)}
+                            className="hover:text-[var(--pink-primary)] transition-colors cursor-pointer"
+                            title="Ver historial de pagos"
+                          >
+                            Últ. pago: {sub.lastPaidDate}
+                          </button>
+                        ) : (
+                          <span>Sin pagos aún</span>
                         )}
                       </div>
                     </div>
@@ -2494,8 +2624,11 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
                   <div className="pt-2 border-t border-[var(--border-divider)] space-y-2">
                     <button
                       type="button"
-                      onClick={() => setPayingSubscription(sub)}
-                      className="w-full py-2 px-3 rounded-xl bg-[var(--pink-primary)] text-white text-xs font-semibold hover:bg-[var(--pink-dark)] transition-colors flex items-center justify-center gap-1.5"
+                      onClick={() => {
+                        setPayPresetAlreadyPaid(false);
+                        setPayingSubscription(sub);
+                      }}
+                      className="w-full py-2 px-3 rounded-xl bg-[var(--pink-primary)] text-white text-xs font-semibold hover:bg-[var(--pink-dark)] transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>
@@ -2508,8 +2641,23 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
                     <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
+                        onClick={() => setHistorySubscriptionId(sub.id)}
+                        className="flex-1 py-1.5 px-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[11px] font-semibold text-[var(--text-primary)] hover:border-[var(--pink-primary)]/50 hover:text-[var(--pink-primary)] flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        title="Ver historial de pagos de esta suscripción"
+                      >
+                        <History className="w-3.5 h-3.5 text-[var(--pink-primary)]" />
+                        <span>
+                          Historial
+                          {(sub.paymentHistory?.length || 0) > 0
+                            ? ` (${sub.paymentHistory!.length})`
+                            : ''}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => handleToggleStatus(sub)}
-                        className="flex-1 py-1.5 px-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1 transition-colors"
+                        className="flex-1 py-1.5 px-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         {isPaused ? (
                           <>
@@ -2527,7 +2675,7 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
                       <button
                         type="button"
                         onClick={() => handleEditSubscription(sub)}
-                        className="p-1.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        className="p-1.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                         title="Editar suscripción"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
@@ -2536,7 +2684,7 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
                       <button
                         type="button"
                         onClick={() => handleDeleteSubscription(sub)}
-                        className="p-1.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--expense-color)]"
+                        className="p-1.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--expense-color)] cursor-pointer"
                         title="Eliminar suscripción"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -2556,6 +2704,7 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
         onClose={() => {
           setPayingSubscription(null);
           setEditingPartialTarget(null);
+          setPayPresetAlreadyPaid(false);
         }}
         subscription={editingPartialTarget?.sub || payingSubscription}
         editingPartial={editingPartialTarget?.partial || null}
@@ -2563,9 +2712,36 @@ export const SubscriptionsModuleView: React.FC<SubscriptionsModuleViewProps> = (
         officialRate={officialRate}
         defaultManualRate={appData.settings.defaultExchangeRate}
         preferManualByDefault={appData.settings.preferManualRateByDefault}
+        initialAlreadyPaidExternally={payPresetAlreadyPaid}
         locale={locale}
         onConfirmPay={handleConfirmPaySubscription}
         onConfirmEditPartial={handleConfirmEditPartial}
+      />
+
+      {/* Modal de Historial de Pagos de la Suscripción */}
+      <SubscriptionHistoryModal
+        isOpen={Boolean(historySubscription)}
+        onClose={() => setHistorySubscriptionId(null)}
+        subscription={historySubscription}
+        wallets={appData.wallets || []}
+        categoryName={
+          historySubscription
+            ? getCategoryName(historySubscription.categoryId)
+            : 'Suscripciones'
+        }
+        officialRate={officialRate}
+        defaultManualRate={appData.settings.defaultExchangeRate}
+        locale={locale}
+        onPayCurrentCycle={(sub, presetAlreadyPaid) => {
+          setPayPresetAlreadyPaid(Boolean(presetAlreadyPaid));
+          setPayingSubscription(sub);
+        }}
+        onAddHistoricalPayment={handleAddHistoricalPayment}
+        onDeletePaymentRecord={handleDeletePaymentRecord}
+        onEditPartial={(sub, partial) =>
+          setEditingPartialTarget({ sub, partial })
+        }
+        onDeletePartial={handleDeletePartial}
       />
     </div>
   );

@@ -1,9 +1,11 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
   Calendar,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   FileDown,
   Scale,
 } from 'lucide-react';
@@ -30,6 +32,36 @@ interface MonthlyReportPdfViewProps {
 
 const MAX_COLLAPSED_CATEGORIES = 6;
 
+const MONTH_SHORT_LABELS_ES = [
+  'Ene',
+  'Feb',
+  'Mar',
+  'Abr',
+  'May',
+  'Jun',
+  'Jul',
+  'Ago',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dic',
+];
+
+const MONTH_SHORT_LABELS_EN = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
 export const MonthlyReportPdfView: React.FC<MonthlyReportPdfViewProps> = ({
   appData,
   selectedMonth,
@@ -41,9 +73,63 @@ export const MonthlyReportPdfView: React.FC<MonthlyReportPdfViewProps> = ({
     useState<boolean>(true);
   const [customStatementNote, setCustomStatementNote] = useState<string>('');
   const [showAllCategories, setShowAllCategories] = useState<boolean>(false);
-  const monthInputRef = useRef<HTMLInputElement>(null);
+  const [monthPickerOpen, setMonthPickerOpen] = useState<boolean>(false);
+  const monthPickerContainerRef = useRef<HTMLDivElement>(null);
 
   const activeMonth = onChangeMonth ? selectedMonth : reportMonth;
+
+  const activeYear = useMemo(() => {
+    const parsed = Number(activeMonth.slice(0, 4));
+    return Number.isFinite(parsed) && parsed > 1900
+      ? parsed
+      : Number(obtenerFechaLocalIso().slice(0, 4));
+  }, [activeMonth]);
+
+  const [pickerYear, setPickerYear] = useState<number>(activeYear);
+
+  useEffect(() => {
+    if (monthPickerOpen) {
+      setPickerYear(activeYear);
+    }
+  }, [monthPickerOpen, activeYear]);
+
+  useEffect(() => {
+    if (!monthPickerOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        monthPickerContainerRef.current &&
+        !monthPickerContainerRef.current.contains(event.target as Node)
+      ) {
+        setMonthPickerOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMonthPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [monthPickerOpen]);
+
+  const monthsWithActivity = useMemo(() => {
+    const set = new Set<string>();
+    for (const txn of appData.transactions || []) {
+      if (txn.date && txn.date.length >= 7) {
+        set.add(txn.date.slice(0, 7));
+      }
+    }
+    for (const tr of appData.walletTransfers || []) {
+      if (tr.date && tr.date.length >= 7) {
+        set.add(tr.date.slice(0, 7));
+      }
+    }
+    return set;
+  }, [appData.transactions, appData.walletTransfers]);
 
   const handleMonthChange = (val: string) => {
     if (!val) return;
@@ -51,6 +137,7 @@ export const MonthlyReportPdfView: React.FC<MonthlyReportPdfViewProps> = ({
     if (onChangeMonth) {
       onChangeMonth(val);
     }
+    setMonthPickerOpen(false);
   };
 
   const report = useMemo(
@@ -150,39 +237,101 @@ export const MonthlyReportPdfView: React.FC<MonthlyReportPdfViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {/* Selector de mes estilo pill unificado */}
-            <div className="relative inline-flex items-center">
+            {/* Selector de mes estilo pill con menú desplegable interactivo */}
+            <div ref={monthPickerContainerRef} className="relative">
               <button
                 type="button"
-                onClick={() => {
-                  const el = monthInputRef.current;
-                  if (!el) return;
-                  if (typeof el.showPicker === 'function') {
-                    try {
-                      el.showPicker();
-                      return;
-                    } catch {
-                      // fallback to focus/click below
-                    }
-                  }
-                  el.focus();
-                  el.click();
-                }}
+                aria-expanded={monthPickerOpen}
+                aria-haspopup="dialog"
+                onClick={() => setMonthPickerOpen((prev) => !prev)}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--surface)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Calendar className="w-4 h-4 text-[var(--pink-primary)] shrink-0" />
                 <span className="capitalize">Mes: {report.monthLabel}</span>
-                <ChevronDown className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                <ChevronDown
+                  className={`w-4 h-4 text-[var(--text-secondary)] shrink-0 transition-transform duration-150 ${
+                    monthPickerOpen ? 'rotate-180' : ''
+                  }`}
+                />
               </button>
-              <input
-                ref={monthInputRef}
-                id="statement-month-picker"
-                type="month"
-                aria-label="Seleccionar mes del estado de cuenta"
-                value={activeMonth}
-                onChange={(e) => handleMonthChange(e.target.value)}
-                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-              />
+
+              {monthPickerOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Seleccionar mes y año"
+                  className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-72 rounded-2xl bg-[var(--surface)] border border-[var(--border-hairline)] shadow-xl p-4 z-40 flex flex-col gap-3"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border-hairline)]">
+                    <button
+                      type="button"
+                      aria-label="Año anterior"
+                      onClick={() => setPickerYear((y) => y - 1)}
+                      className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] transition-colors cursor-pointer"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <span className="text-sm font-bold font-mono-tabular text-[var(--text-primary)]">
+                      {pickerYear}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Año siguiente"
+                      onClick={() => setPickerYear((y) => y + 1)}
+                      className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] transition-colors cursor-pointer"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(locale === 'en-US'
+                      ? MONTH_SHORT_LABELS_EN
+                      : MONTH_SHORT_LABELS_ES
+                    ).map((label, idx) => {
+                      const monthKey = `${pickerYear}-${String(idx + 1).padStart(2, '0')}`;
+                      const isSelected = monthKey === activeMonth;
+                      const hasActivity = monthsWithActivity.has(monthKey);
+                      return (
+                        <button
+                          key={monthKey}
+                          type="button"
+                          onClick={() => handleMonthChange(monthKey)}
+                          className={`relative py-2 px-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'bg-[var(--pink-primary)] text-white shadow-xs'
+                              : hasActivity
+                                ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+                                : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          <span>{label}</span>
+                          {hasActivity && !isSelected && (
+                            <span
+                              className="block mx-auto mt-0.5 w-1 h-1 rounded-full bg-[var(--pink-primary)]"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2 border-t border-[var(--border-hairline)]">
+                    <span className="text-[11px] text-[var(--text-secondary)]">
+                      Meses con movimientos marcados
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleMonthChange(obtenerFechaLocalIso().slice(0, 7))
+                      }
+                      className="text-xs font-semibold text-[var(--pink-primary)] hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                      Mes actual
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Toggle para incluir detalle de movimientos */}

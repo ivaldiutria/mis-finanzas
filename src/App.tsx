@@ -2872,18 +2872,6 @@ export function App() {
               icon: Layers,
             },
             {
-              id: 'incomes',
-              label: 'Mis Ingresos',
-              shortLabel: 'Ingresos',
-              icon: ArrowUpRight,
-            },
-            {
-              id: 'expenses',
-              label: 'Mis Gastos',
-              shortLabel: 'Gastos',
-              icon: ArrowDownRight,
-            },
-            {
               id: 'categories',
               label: 'Categorías',
               shortLabel: 'Categorías',
@@ -3294,7 +3282,8 @@ export function App() {
           {/* Barra unificada de pestañas cuando la sección pertenece a un módulo agrupado */}
           {activeHub &&
             activeHub.subSections.length > 1 &&
-            activeHub.hubId !== 'hub_wallets' && (
+            activeHub.hubId !== 'hub_wallets' &&
+            activeHub.hubId !== 'hub_movements' && (
             <div className="no-print bg-[var(--surface)] p-2 rounded-2xl border border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 shadow-2xs">
               <div className="flex flex-wrap items-center gap-1.5">
                 {activeHub.subSections.map((sub) => {
@@ -3588,6 +3577,8 @@ export function App() {
               onDuplicate={handleDuplicateTransaction}
               onDelete={handleDeleteTransaction}
               onOpenImportSharedModal={() => setImportSharedModalOpen(true)}
+              onOpenCategories={() => setActiveSection('categories')}
+              onOpenMovements={() => setActiveSection('movements')}
             />
           )}
 
@@ -3782,28 +3773,56 @@ export function App() {
           {/* 9. SECCIÓN: CATEGORÍAS EDITABLES                          */}
           {/* ========================================================= */}
           {activeSection === 'categories' && (
-            <CategoriesModuleView
-              appData={appData}
-              setAppData={setAppData}
-              showToast={showToast}
-              locale={locale}
-              onRegisterItemizedPurchase={(categoryId) => {
-                setEditingTxn(null);
-                setPendingWishlistPurchase(null);
-                setPresetTxnValues({
-                  enableItemizedMode: true,
-                  storeName: 'Farmatodo',
-                  description: 'Compra en Farmatodo',
-                  categoryId,
-                });
-                setTxnModalInitialType('expense');
-                setTxnModalOpen(true);
-              }}
-              onEditTransaction={(txn) => {
-                setEditingTxn(txn);
-                setTxnModalOpen(true);
-              }}
-            />
+            <div className="space-y-6">
+              <div
+                role="tablist"
+                aria-label="Vistas de Movimientos"
+                className="inline-flex items-center gap-1 p-1 bg-[var(--surface)] rounded-full border border-[var(--border-hairline)] w-fit"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={false}
+                  onClick={() => setActiveSection('movements')}
+                  className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Layers className="w-3.5 h-3.5 shrink-0" />
+                  <span>Todos los Movimientos</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={true}
+                  onClick={() => setActiveSection('categories')}
+                  className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold bg-[var(--pink-primary)] text-white shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <FolderKanban className="w-3.5 h-3.5 shrink-0" />
+                  <span>Categorías</span>
+                </button>
+              </div>
+              <CategoriesModuleView
+                appData={appData}
+                setAppData={setAppData}
+                showToast={showToast}
+                locale={locale}
+                onRegisterItemizedPurchase={(categoryId) => {
+                  setEditingTxn(null);
+                  setPendingWishlistPurchase(null);
+                  setPresetTxnValues({
+                    enableItemizedMode: true,
+                    storeName: 'Farmatodo',
+                    description: 'Compra en Farmatodo',
+                    categoryId,
+                  });
+                  setTxnModalInitialType('expense');
+                  setTxnModalOpen(true);
+                }}
+                onEditTransaction={(txn) => {
+                  setEditingTxn(txn);
+                  setTxnModalOpen(true);
+                }}
+              />
+            </div>
           )}
 
           {/* ========================================================= */}

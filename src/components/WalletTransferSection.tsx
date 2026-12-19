@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
-  ArrowRight,
   Check,
   CheckCircle2,
   CreditCard,
+  History,
   Landmark,
-  RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   Trash2,
   Users,
@@ -198,6 +198,7 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
     'none'
   );
   const [notes, setNotes] = useState<string>('');
+  const [historyLimit, setHistoryLimit] = useState<number>(8);
 
   const sourceWallet = useMemo<WalletAccount | undefined>(
     () => (appData.wallets || []).find((w) => w.id === sourceWalletId),
@@ -511,70 +512,78 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
     return `Misma moneda (${sourceWallet.currency} → ${destinationWallet.currency}) · Factor ${parsedRate || 1}`;
   }, [sourceWallet, destinationWallet, parsedRate, defaultRate, locale]);
 
+  const usdQuickPresets = [10, 25, 50];
+
   return (
-    <div className="space-y-6">
-      {/* Panel Principal de Transferencia / Traspaso */}
-      <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden">
-        <div className="px-6 py-4 border-b border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <span className="w-9 h-9 rounded-xl bg-[var(--pink-light)] text-[var(--pink-primary)] flex items-center justify-center shrink-0">
-              <ArrowLeftRight className="w-4 h-4" />
+    <section className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      {/* Left 7 Cols: Traspasos y Conversión entre Cuentas */}
+      <div className="xl:col-span-7 bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-5 sm:p-7 flex flex-col gap-6">
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[var(--border-hairline)]">
+          <div className="flex items-center gap-3.5">
+            <span className="w-10 h-10 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--income-color)] flex items-center justify-center shrink-0">
+              <ArrowLeftRight className="w-5 h-5" />
             </span>
-            <div>
-              <h2 className="text-base font-semibold text-[var(--text-primary)]">
+            <div className="flex flex-col gap-0.5">
+              <h2 className="text-lg font-semibold text-[var(--text-primary)] leading-tight">
                 Traspasos y Conversión entre Cuentas
               </h2>
               <p className="text-xs text-[var(--text-secondary)]">
-                Mueve saldo entre tus billeteras o envía a una cuenta familiar sin duplicar ingresos ni gastos.
+                Mueve saldo entre tus billeteras o envía a una cuenta familiar.
               </p>
             </div>
           </div>
 
-          <div className="inline-flex items-center gap-1.5 text-xs text-[var(--income-color)] font-medium shrink-0">
-            <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span>Actualiza saldos al instante</span>
-          </div>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--income-bg)] text-[var(--income-color)] text-xs font-semibold shrink-0">
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            <span>Actualiza al instante</span>
+          </span>
         </div>
 
-        <form onSubmit={handleSubmitTransfer} className="p-6 space-y-6">
-          {/* Paso 1: Puente Origen <-> Destino con vista previa en vivo integrada */}
-          <div className="grid grid-cols-1 lg:grid-cols-11 gap-3 items-stretch">
-            {/* Cuenta Origen */}
-            <div className="lg:col-span-5 p-4 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] flex flex-col justify-between gap-3">
+        <form onSubmit={handleSubmitTransfer} className="flex flex-col gap-5">
+          {/* From -> To Account Cards with Swap */}
+          <div className="grid grid-cols-1 md:grid-cols-11 gap-3 items-center">
+            {/* Desde (Origen) */}
+            <div className="md:col-span-5 bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-2xl p-4 flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <span
                     className="w-2.5 h-2.5 rounded-full shrink-0"
                     style={{
-                      backgroundColor: sourceWallet?.color || '#8A79A6',
+                      backgroundColor:
+                        sourceWallet?.color || 'var(--income-color)',
                     }}
+                    aria-hidden="true"
                   />
-                  <span>Desde (Origen)</span>
-                </span>
+                  <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                    Desde (Origen)
+                  </span>
+                </div>
                 {sourceWallet && (
-                  <span className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                  <span className="text-xs font-mono-tabular text-[var(--text-secondary)] whitespace-nowrap">
                     Disp:{' '}
-                    <strong className="text-[var(--text-primary)]">
-                      {formatearMonto(
-                        sourceCurrentRealBalance,
-                        sourceWallet.currency === 'VES' ? 'VES' : 'USD',
-                        locale
-                      )}
-                    </strong>
+                    {formatearMonto(
+                      sourceCurrentRealBalance,
+                      sourceWallet.currency === 'VES' ? 'VES' : 'USD',
+                      locale
+                    )}
                   </span>
                 )}
               </div>
 
               <select
+                aria-label="Cuenta de origen"
                 value={sourceWalletId}
                 onChange={(e) => setSourceWalletId(e.target.value)}
-                className="w-full px-3 py-2.5 text-xs bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl font-medium focus:outline-none focus:border-[var(--pink-primary)]"
+                className="w-full rounded-xl bg-[var(--background)] border border-[var(--border-input)] px-3.5 py-2.5 text-xs sm:text-sm font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] focus:ring-1 focus:ring-[var(--pink-primary)]"
               >
                 {sourceWallets.map((w) => {
                   const wb = resumenBilleteras.find(
                     (item) => item.wallet.id === w.id
                   );
-                  const isCard = Boolean(w.isCreditCard || w.type === 'credit_card');
+                  const isCard = Boolean(
+                    w.isCreditCard || w.type === 'credit_card'
+                  );
                   const bal = wb
                     ? isCard
                       ? wb.creditAvailableNominal
@@ -597,95 +606,84 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
               </select>
 
               {sourceWallet && (
-                <div className="flex items-center justify-between text-[11px] font-mono-tabular pt-1 border-t border-[var(--border-divider)]">
-                  <span className="text-[var(--text-secondary)] font-sans">
-                    Saldo tras operación:
+                <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[var(--border-hairline)] text-xs">
+                  <span className="text-[var(--text-secondary)]">
+                    Saldo tras operación
                   </span>
-                  {parsedAmountOut > 0 ? (
-                    <span className="flex items-center gap-1.5">
-                      <span className="text-[var(--expense-color)] font-semibold">
-                        -
-                        {formatearMonto(
-                          parsedAmountOut + computedBankFee,
-                          sourceWallet.currency === 'VES' ? 'VES' : 'USD',
-                          locale
-                        )}
-                      </span>
-                      <ArrowRight className="w-3 h-3 text-[var(--text-secondary)]" />
-                      <strong
-                        className={
-                          sourceNewRealBalance >= 0
-                            ? 'text-[var(--text-primary)]'
-                            : 'text-[var(--expense-color)]'
-                        }
-                      >
-                        {formatearMonto(
-                          sourceNewRealBalance,
-                          sourceWallet.currency === 'VES' ? 'VES' : 'USD',
-                          locale
-                        )}
-                      </strong>
-                    </span>
-                  ) : (
-                    <span className="text-[var(--text-secondary)]">
-                      Ingresa un monto abajo
-                    </span>
-                  )}
+                  <span
+                    className={`font-mono-tabular font-semibold ${
+                      parsedAmountOut > 0
+                        ? 'text-[var(--expense-color)]'
+                        : 'text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {formatearMonto(
+                      parsedAmountOut > 0
+                        ? sourceNewRealBalance
+                        : sourceCurrentRealBalance,
+                      sourceWallet.currency === 'VES' ? 'VES' : 'USD',
+                      locale
+                    )}
+                  </span>
                 </div>
               )}
             </div>
 
-            {/* Botón Intercambiar */}
-            <div className="lg:col-span-1 flex items-center justify-center">
+            {/* Swap Button */}
+            <div className="md:col-span-1 flex items-center justify-center">
               <button
                 type="button"
                 onClick={handleSwapWallets}
-                title="Intercambiar Origen y Destino"
-                className="p-2.5 rounded-xl bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--pink-primary)] border border-[var(--border-hairline)] transition-colors"
+                aria-label="Intercambiar origen y destino"
+                title="Intercambiar origen y destino"
+                className="w-10 h-10 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-[var(--pink-primary)] hover:bg-[var(--surface-hover)] inline-flex items-center justify-center transition-colors cursor-pointer"
               >
                 <ArrowLeftRight className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Cuenta Destino */}
-            <div className="lg:col-span-5 p-4 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] flex flex-col justify-between gap-3">
+            {/* Hacia (Destino) */}
+            <div className="md:col-span-5 bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-2xl p-4 flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <span
                     className="w-2.5 h-2.5 rounded-full shrink-0"
                     style={{
-                      backgroundColor: destinationWallet?.color || '#8A79A6',
+                      backgroundColor:
+                        destinationWallet?.color || 'var(--pink-primary)',
                     }}
+                    aria-hidden="true"
                   />
-                  <span>Hacia (Destino)</span>
-                </span>
+                  <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                    Hacia (Destino)
+                  </span>
+                </div>
                 {destinationWallet && (
-                  <span className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                  <span className="text-xs font-mono-tabular text-[var(--text-secondary)] whitespace-nowrap">
                     {destinationWallet.isThirdPartyExpenseAccount
-                      ? 'Acumulado:'
+                      ? 'Acum:'
                       : destinationWallet.isCreditCard ||
                           destinationWallet.type === 'credit_card'
-                        ? 'Por pagar:'
+                        ? 'Deuda:'
                         : 'Disp:'}{' '}
-                    <strong className="text-[var(--text-primary)]">
-                      {formatearMonto(
-                        destinationWallet.isCreditCard ||
-                          destinationWallet.type === 'credit_card'
-                          ? destWalletSummary?.creditUsedNominal ?? 0
-                          : destCurrentRealBalance,
-                        destinationWallet.currency === 'VES' ? 'VES' : 'USD',
-                        locale
-                      )}
-                    </strong>
+                    {formatearMonto(
+                      destinationWallet.isCreditCard ||
+                        destinationWallet.type === 'credit_card'
+                        ? destWalletSummary?.creditUsedNominal ?? 0
+                        : destCurrentRealBalance,
+                      destinationWallet.currency === 'VES' ? 'VES' : 'USD',
+                      locale
+                    )}
                   </span>
                 )}
               </div>
 
               <select
+                aria-label="Cuenta de destino"
                 value={destinationWalletId}
                 onChange={(e) => setDestinationWalletId(e.target.value)}
                 disabled={filteredDestinationWallets.length === 0}
-                className="w-full px-3 py-2.5 text-xs bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl font-medium focus:outline-none focus:border-[var(--pink-primary)] disabled:opacity-60"
+                className="w-full rounded-xl bg-[var(--background)] border border-[var(--border-input)] px-3.5 py-2.5 text-xs sm:text-sm font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] focus:ring-1 focus:ring-[var(--pink-primary)] disabled:opacity-60"
               >
                 {filteredDestinationWallets.length === 0 ? (
                   <option value="">
@@ -699,7 +697,9 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
                     const wb = resumenBilleteras.find(
                       (item) => item.wallet.id === w.id
                     );
-                    const isCard = Boolean(w.isCreditCard || w.type === 'credit_card');
+                    const isCard = Boolean(
+                      w.isCreditCard || w.type === 'credit_card'
+                    );
                     const bal = wb
                       ? isCard
                         ? wb.creditUsedNominal
@@ -727,101 +727,76 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
               </select>
 
               {destinationWallet && (
-                <div className="flex items-center justify-between text-[11px] font-mono-tabular pt-1 border-t border-[var(--border-divider)]">
-                  <span className="text-[var(--text-secondary)] font-sans">
+                <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[var(--border-hairline)] text-xs">
+                  <span className="text-[var(--text-secondary)]">
                     {destinationWallet.isThirdPartyExpenseAccount
-                      ? 'Nuevo acumulado:'
+                      ? 'Nuevo acumulado'
                       : destinationWallet.isCreditCard ||
                           destinationWallet.type === 'credit_card'
-                        ? 'Deuda tras pago:'
-                        : 'Saldo tras operación:'}
+                        ? 'Deuda tras pago'
+                        : 'Saldo tras operación'}
                   </span>
-                  {effectiveAmountIn > 0 ? (
-                    destinationWallet.isCreditCard ||
-                    destinationWallet.type === 'credit_card' ? (
-                      <span className="flex items-center gap-1.5">
-                        <span className="text-[var(--income-color)] font-semibold">
-                          -
-                          {formatearMonto(
-                            effectiveAmountIn,
-                            destinationWallet.currency === 'VES' ? 'VES' : 'USD',
-                            locale
-                          )}
-                        </span>
-                        <ArrowRight className="w-3 h-3 text-[var(--text-secondary)]" />
-                        <strong className="text-[var(--income-color)]">
-                          {formatearMonto(
-                            Math.max(
-                              0,
-                              (destWalletSummary?.creditUsedNominal ?? 0) -
-                                effectiveAmountIn
-                            ),
-                            destinationWallet.currency === 'VES' ? 'VES' : 'USD',
-                            locale
-                          )}
-                        </strong>
-                      </span>
-                    ) : (
-                      <span className="flex items-center gap-1.5">
-                        <span className="text-[var(--income-color)] font-semibold">
-                          +
-                          {formatearMonto(
-                            effectiveAmountIn,
-                            destinationWallet.currency === 'VES' ? 'VES' : 'USD',
-                            locale
-                          )}
-                        </span>
-                        <ArrowRight className="w-3 h-3 text-[var(--text-secondary)]" />
-                        <strong className="text-[var(--income-color)]">
-                          {formatearMonto(
-                            destNewRealBalance,
-                            destinationWallet.currency === 'VES' ? 'VES' : 'USD',
-                            locale
-                          )}
-                        </strong>
-                      </span>
-                    )
-                  ) : (
-                    <span className="text-[var(--text-secondary)]">
-                      Autocalculado con la tasa
-                    </span>
-                  )}
+                  <span className="font-mono-tabular font-semibold text-[var(--income-color)]">
+                    {destinationWallet.isCreditCard ||
+                    destinationWallet.type === 'credit_card'
+                      ? formatearMonto(
+                          Math.max(
+                            0,
+                            (destWalletSummary?.creditUsedNominal ?? 0) -
+                              effectiveAmountIn
+                          ),
+                          destinationWallet.currency === 'VES' ? 'VES' : 'USD',
+                          locale
+                        )
+                      : formatearMonto(
+                          effectiveAmountIn > 0
+                            ? destNewRealBalance
+                            : destCurrentRealBalance,
+                          destinationWallet.currency === 'VES' ? 'VES' : 'USD',
+                          locale
+                        )}
+                  </span>
                 </div>
               )}
             </div>
           </div>
 
+          {/* Contextual notices for Credit Card or Family Account */}
           {(destinationWallet?.isCreditCard ||
             destinationWallet?.type === 'credit_card') && (
-            <div className="px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/35 text-xs text-[var(--text-primary)] flex items-start gap-2.5">
-              <CreditCard className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="px-4 py-3 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] flex items-start gap-2.5">
+              <CreditCard className="w-4 h-4 text-[var(--warning-color)] shrink-0 mt-0.5" />
               <div>
-                <span className="font-semibold text-amber-800 dark:text-amber-300">
+                <span className="font-semibold text-[var(--warning-color)]">
                   Pago de tarjeta de crédito ({destinationWallet.name}):
                 </span>{' '}
-                este traspaso descuenta de tu cuenta bancaria, reduce la deuda usada de la tarjeta y libera ese monto en tu cupo disponible sin duplicar tus gastos del mes.
+                descuenta de tu cuenta origen, reduce la deuda usada y libera ese monto en tu cupo disponible sin duplicar tus gastos del mes.
               </div>
             </div>
           )}
 
           {destinationWallet?.isThirdPartyExpenseAccount && (
-            <div className="px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/35 text-xs text-[var(--text-primary)] flex items-start gap-2.5">
+            <div className="px-4 py-3 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] flex items-start gap-2.5">
               <Users className="w-4 h-4 text-[var(--warning-color)] shrink-0 mt-0.5" />
               <div>
                 <span className="font-semibold text-[var(--warning-color)]">
-                  Envío a cuenta familiar ({destinationWallet.beneficiaryName || destinationWallet.name}):
+                  Envío a cuenta familiar (
+                  {destinationWallet.beneficiaryName || destinationWallet.name}):
                 </span>{' '}
-                Se descontará de <strong>{sourceWallet?.name}</strong> y se registrará en tu gasto mensual y acumulado histórico de {destinationWallet.name}.
+                se descontará de <strong>{sourceWallet?.name}</strong> y se registrará en tu gasto mensual y acumulado de {destinationWallet.name}.
               </div>
             </div>
           )}
 
-          {/* Paso 2: Monto salida · Tasa · Monto entrada en una sola banda unificada */}
-          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[var(--border-divider)]">
-            {/* 1. Monto que sale */}
-            <div className="p-4 space-y-2.5">
+          {/* Amount, Conversion Rate & Credited Amount (3 Cards) */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* 1. Monto a debitar */}
+            <div className="bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-2xl p-4 flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-semibold text-[var(--text-primary)]">
+                <label
+                  htmlFor="transfer-debit-amount"
+                  className="text-xs font-medium text-[var(--text-secondary)]"
+                >
                   Monto a debitar ({sourceWallet?.currency || 'USD'})
                 </label>
                 {sourceCurrentRealBalance > 0 && (
@@ -832,15 +807,16 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
                         String(Number(sourceCurrentRealBalance.toFixed(2)))
                       )
                     }
-                    className="text-[11px] font-semibold text-[var(--pink-primary)] hover:underline whitespace-nowrap shrink-0"
+                    className="text-xs font-semibold text-[var(--pink-primary)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Usar máx.
                   </button>
                 )}
               </div>
 
-              <div className="relative">
+              <div className="relative flex items-center">
                 <input
+                  id="transfer-debit-amount"
                   type="number"
                   step="0.01"
                   min="0"
@@ -848,20 +824,22 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
                   value={amountOutInput}
                   onChange={(e) => setAmountOutInput(e.target.value)}
                   placeholder={
-                    sourceWallet?.currency === 'VES' ? 'Ej. 5000.00' : 'Ej. 25.00'
+                    sourceWallet?.currency === 'VES' ? '5000.00' : '50.00'
                   }
-                  className="w-full px-3.5 py-2.5 pr-14 text-sm font-mono-tabular font-bold bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
+                  className="w-full rounded-xl bg-[var(--background)] border border-[var(--pink-primary)] px-3.5 py-2.5 pr-14 font-mono-tabular text-base font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--pink-primary)]"
                 />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-mono-tabular font-semibold text-[var(--text-secondary)]">
+                <span className="text-xs font-mono-tabular font-medium text-[var(--text-secondary)] absolute right-3.5 pointer-events-none">
                   {sourceWallet?.currency || 'USD'}
                 </span>
               </div>
 
-              {sourceWallet?.currency === 'VES' && (
+              {sourceWallet?.currency === 'VES' ? (
                 <UsdToVesHelper
                   officialRate={appData.settings.lastOfficialRate}
                   defaultManualRate={appData.settings.defaultExchangeRate}
-                  currentRate={Number(exchangeRateInput) || effectiveConversionRate}
+                  currentRate={
+                    Number(exchangeRateInput) || effectiveConversionRate
+                  }
                   locale={locale}
                   compact
                   label="Calcular Bs desde $:"
@@ -872,13 +850,36 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
                     }
                   }}
                 />
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  {usdQuickPresets.map((preset) => {
+                    const isActive = Math.abs(parsedAmountOut - preset) < 0.001;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setAmountOutInput(String(preset))}
+                        className={`px-2.5 py-0.5 rounded-full text-xs font-semibold font-mono-tabular border transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-[var(--pink-primary)] text-white border-[var(--pink-primary)]'
+                            : 'bg-[var(--background)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        ${preset}
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
 
-            {/* 2. Tasa de operación */}
-            <div className="p-4 space-y-2.5">
+            {/* 2. Tasa de conversión */}
+            <div className="bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-2xl p-4 flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-semibold text-[var(--text-primary)]">
+                <label
+                  htmlFor="transfer-conv-rate"
+                  className="text-xs font-medium text-[var(--text-secondary)]"
+                >
                   Tasa de conversión
                 </label>
                 <div className="flex items-center gap-1">
@@ -891,7 +892,7 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
                         );
                         setIsManualCreditMode(false);
                       }}
-                      className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--pink-light)] text-[var(--pink-primary)] hover:opacity-90 whitespace-nowrap"
+                      className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[var(--pink-light)] text-[var(--pink-primary)] hover:opacity-90 whitespace-nowrap cursor-pointer"
                     >
                       BCV
                     </button>
@@ -906,7 +907,7 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
                           );
                           setIsManualCreditMode(false);
                         }}
-                        className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--lavender-soft)] text-[var(--lavender-text)] hover:opacity-90 whitespace-nowrap"
+                        className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[var(--surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap cursor-pointer"
                       >
                         Manual
                       </button>
@@ -918,7 +919,7 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
                         setExchangeRateInput('1');
                         setIsManualCreditMode(false);
                       }}
-                      className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--surface)] text-[var(--text-secondary)] border border-[var(--border-hairline)] whitespace-nowrap"
+                      className="px-2 py-0.5 rounded-md text-[11px] font-mono-tabular font-semibold bg-[var(--surface)] border border-[var(--border-hairline)] text-[var(--text-primary)] whitespace-nowrap cursor-pointer"
                     >
                       1:1
                     </button>
@@ -926,8 +927,9 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
                 </div>
               </div>
 
-              <div className="relative">
+              <div className="relative flex items-center">
                 <input
+                  id="transfer-conv-rate"
                   type="number"
                   step="0.01"
                   min="0.01"
@@ -937,25 +939,25 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
                     setExchangeRateInput(e.target.value);
                     setIsManualCreditMode(false);
                   }}
-                  placeholder="Ej. 64.50"
-                  className="w-full px-3.5 py-2.5 pr-16 text-sm font-mono-tabular font-bold bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
+                  placeholder="1"
+                  className="w-full rounded-xl bg-[var(--background)] border border-[var(--border-input)] px-3.5 py-2.5 pr-16 font-mono-tabular text-base font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] focus:ring-1 focus:ring-[var(--pink-primary)]"
                 />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                <span className="text-xs font-medium text-[var(--text-secondary)] absolute right-3.5 pointer-events-none">
                   {isSameCurrencyFamily ? 'Factor' : 'Bs / $'}
                 </span>
               </div>
 
-              <p className="text-[11px] text-[var(--text-secondary)] font-mono-tabular">
+              <span className="text-xs text-[var(--text-secondary)]">
                 {conversionFormulaExplanation}
-              </p>
+              </span>
             </div>
 
-            {/* 3. Monto que entra */}
-            <div className="p-4 space-y-2.5">
+            {/* 3. A acreditar */}
+            <div className="bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-2xl p-4 flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-semibold text-[var(--text-primary)]">
-                  A acreditar ({destinationWallet?.currency || 'VES'})
-                </label>
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
+                  A acreditar ({destinationWallet?.currency || 'USD'})
+                </span>
                 <button
                   type="button"
                   onClick={() => {
@@ -969,15 +971,15 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
                       setManualCreditOverride('');
                     }
                   }}
-                  className="text-[11px] font-semibold text-[var(--income-color)] hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--pink-primary)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <RefreshCw className="w-3 h-3" />
-                  <span>{isManualCreditMode ? 'Automático' : 'Ajustar'}</span>
+                  <SlidersHorizontal className="w-3 h-3" />
+                  <span>{isManualCreditMode ? 'Auto' : 'Ajustar'}</span>
                 </button>
               </div>
 
               {isManualCreditMode ? (
-                <div className="relative">
+                <div className="relative flex items-center">
                   <input
                     type="number"
                     step="0.01"
@@ -1012,15 +1014,15 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
                         }
                       }
                     }}
-                    className="w-full px-3.5 py-2.5 pr-14 text-sm font-mono-tabular font-bold bg-[var(--surface)] text-[var(--income-color)] border border-[var(--income-color)] rounded-xl focus:outline-none"
+                    className="w-full rounded-xl bg-[var(--background)] border border-[var(--income-color)] px-3.5 py-2.5 pr-14 font-mono-tabular text-base font-semibold text-[var(--income-color)] focus:outline-none"
                   />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-mono-tabular font-semibold text-[var(--income-color)]">
-                    {destinationWallet?.currency || 'VES'}
+                  <span className="text-xs font-mono-tabular font-semibold text-[var(--income-color)] absolute right-3.5 pointer-events-none">
+                    {destinationWallet?.currency || 'USD'}
                   </span>
                 </div>
               ) : (
-                <div className="px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)] flex items-center justify-between gap-2">
-                  <span className="text-sm font-bold font-mono-tabular text-[var(--income-color)]">
+                <div className="rounded-xl bg-[var(--background)] border border-[var(--border-hairline)] px-3.5 py-2.5 flex items-center justify-between gap-2">
+                  <span className="font-mono-tabular text-base font-semibold text-[var(--income-color)] truncate">
                     +
                     {formatearMonto(
                       effectiveAmountIn,
@@ -1028,22 +1030,25 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
                       locale
                     )}
                   </span>
-                  <span className="text-[11px] text-[var(--text-secondary)]">
+                  <span className="text-xs text-[var(--text-secondary)] shrink-0">
                     Auto
                   </span>
                 </div>
               )}
 
-              <p className="text-[11px] text-[var(--text-secondary)] truncate">
-                Destino: <strong className="text-[var(--text-primary)]">{destinationWallet?.name || 'Cuenta'}</strong>
-              </p>
+              <span className="text-xs text-[var(--text-secondary)] truncate">
+                Destino:{' '}
+                <strong className="font-semibold text-[var(--text-primary)]">
+                  {destinationWallet?.name || 'Cuenta'}
+                </strong>
+              </span>
             </div>
           </div>
 
           {/* Comisión bancaria opcional (solo cuentas en Bs) */}
           {sourceWallet?.currency === 'VES' && (
-            <div className="px-4 py-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-2.5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="px-4 py-3.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="text-xs">
                   <span className="font-semibold text-[var(--text-primary)]">
                     Comisión bancaria en {sourceWallet.name}
@@ -1053,23 +1058,23 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
                   </span>
                 </div>
 
-                <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[var(--surface)] border border-[var(--border-hairline)]">
+                <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-full bg-[var(--background)] border border-[var(--border-hairline)]">
                   <button
                     type="button"
                     onClick={() => setFeeMode('none')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                    className={`px-3 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       feeMode === 'none'
                         ? 'bg-[var(--pink-primary)] text-white'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     <Check className="w-3.5 h-3.5" />
-                    <span>Sin comisión (0 Bs)</span>
+                    <span>Sin comisión</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setFeeMode('pago_movil')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                    className={`px-3 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       feeMode === 'pago_movil'
                         ? 'bg-[var(--pink-primary)] text-white'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1081,7 +1086,7 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
                   <button
                     type="button"
                     onClick={() => setFeeMode('transferencia')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                    className={`px-3 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       feeMode === 'transferencia'
                         ? 'bg-[var(--pink-primary)] text-white'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1100,193 +1105,197 @@ export const WalletTransferSection: React.FC<WalletTransferSectionProps> = ({
               </div>
 
               {computedBankFee > 0 && (
-                <div className="pt-2 border-t border-[var(--border-divider)] flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tabular">
+                <div className="pt-2 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tabular">
                   <span className="text-[var(--text-secondary)] font-sans">
                     Comisión bancaria aplicada:
                   </span>
                   <strong className="text-[var(--expense-color)]">
                     -{formatearMonto(computedBankFee, 'VES', locale)} · Débito total:{' '}
-                    {formatearMonto(parsedAmountOut + computedBankFee, 'VES', locale)}
+                    {formatearMonto(
+                      parsedAmountOut + computedBankFee,
+                      'VES',
+                      locale
+                    )}
                   </strong>
                 </div>
               )}
             </div>
           )}
 
-          {/* Barra inferior: Fecha, Hora, Referencia y Ejecutar */}
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-            <div className="sm:col-span-4">
-              <label className="block text-xs text-[var(--text-secondary)] mb-1">
-                Fecha y hora de la operación
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className="w-full px-3 py-2.5 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
-                />
-                <input
-                  type="time"
-                  value={timeStr}
-                  onChange={(e) => setTimeStr(e.target.value)}
-                  className="w-full px-3 py-2.5 text-xs font-mono-tabular bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
-                />
-              </div>
-            </div>
-
-            <div className="sm:col-span-5">
-              <label className="block text-xs text-[var(--text-secondary)] mb-1">
-                Concepto o referencia (opcional)
+          {/* Date, Time, Concept & Primary Submit */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end pt-4 border-t border-[var(--border-hairline)]">
+            <div className="md:col-span-3 flex flex-col gap-1.5">
+              <label
+                htmlFor="transfer-tx-date"
+                className="text-xs font-medium text-[var(--text-secondary)]"
+              >
+                Fecha
               </label>
               <input
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Ej. Cambio USDT a Mercantil Bs vía P2P"
-                className="w-full px-3 py-2.5 text-xs bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-input)] rounded-xl focus:outline-none focus:border-[var(--pink-primary)]"
+                id="transfer-tx-date"
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="w-full rounded-xl bg-[var(--background)] border border-[var(--border-input)] px-3 py-2.5 font-mono-tabular text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] focus:ring-1 focus:ring-[var(--pink-primary)]"
               />
             </div>
 
-            <div className="sm:col-span-3">
+            <div className="md:col-span-2 flex flex-col gap-1.5">
+              <label
+                htmlFor="transfer-tx-time"
+                className="text-xs font-medium text-[var(--text-secondary)]"
+              >
+                Hora
+              </label>
+              <input
+                id="transfer-tx-time"
+                type="time"
+                value={timeStr}
+                onChange={(e) => setTimeStr(e.target.value)}
+                className="w-full rounded-xl bg-[var(--background)] border border-[var(--border-input)] px-3 py-2.5 font-mono-tabular text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--pink-primary)] focus:ring-1 focus:ring-[var(--pink-primary)]"
+              />
+            </div>
+
+            <div className="md:col-span-4 flex flex-col gap-1.5">
+              <label
+                htmlFor="transfer-tx-note"
+                className="text-xs font-medium text-[var(--text-secondary)]"
+              >
+                Concepto o referencia
+              </label>
+              <input
+                id="transfer-tx-note"
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Ej. Fondeo Binance..."
+                className="w-full rounded-xl bg-[var(--background)] border border-[var(--border-input)] px-3.5 py-2.5 text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/70 focus:outline-none focus:border-[var(--pink-primary)] focus:ring-1 focus:ring-[var(--pink-primary)]"
+              />
+            </div>
+
+            <div className="md:col-span-3">
               <button
                 type="submit"
-                disabled={!sourceWallet || !destinationWallet || !isSameCurrencyFamily}
-                className="w-full px-4 py-2.5 text-xs font-semibold text-white bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                disabled={
+                  !sourceWallet || !destinationWallet || !isSameCurrencyFamily
+                }
+                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full bg-[var(--pink-primary)] hover:bg-[var(--pink-dark)] text-white text-xs font-semibold shadow-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>Registrar traspaso</span>
+                <span>Registrar</span>
               </button>
             </div>
           </div>
         </form>
       </div>
 
-      {/* Historial de Traspasos */}
-      <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border-hairline)] overflow-hidden">
-        <div className="px-6 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
-            <Landmark className="w-4 h-4 text-[var(--pink-primary)]" />
-            <span>Historial de traspasos internos</span>
-          </h3>
-          <span className="text-xs font-mono-tabular text-[var(--text-secondary)]">
+      {/* Right 5 Cols: Historial de traspasos */}
+      <div className="xl:col-span-5 bg-[var(--surface)] border border-[var(--border-hairline)] rounded-2xl p-5 sm:p-7 flex flex-col gap-4">
+        <div className="flex items-center justify-between gap-2 pb-4 border-b border-[var(--border-hairline)]">
+          <div className="flex items-center gap-2">
+            <History
+              className="w-4 h-4 text-[var(--pink-primary)] shrink-0"
+              aria-hidden="true"
+            />
+            <h2 className="text-lg font-semibold text-[var(--text-primary)]">
+              Historial de traspasos
+            </h2>
+          </div>
+          <span className="px-3 py-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-xs font-mono-tabular font-medium text-[var(--text-secondary)] whitespace-nowrap">
             {transfersList.length}{' '}
             {transfersList.length === 1 ? 'operación' : 'operaciones'}
           </span>
         </div>
 
         {transfersList.length === 0 ? (
-          <div className="p-8 text-center text-xs text-[var(--text-secondary)]">
+          <div className="py-10 text-center text-xs text-[var(--text-secondary)] leading-relaxed">
             Aún no has registrado traspasos entre billeteras. Cuando muevas fondos entre tus cuentas, aparecerán aquí sin duplicar gastos ni ingresos del mes.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-[var(--surface-subtle)] border-b border-[var(--border-hairline)] text-[11px] font-medium text-[var(--text-secondary)]">
-                  <th className="py-3 px-4 whitespace-nowrap">Fecha</th>
-                  <th className="py-3 px-4">Origen (Débito)</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">Tasa</th>
-                  <th className="py-3 px-4">Destino (Crédito)</th>
-                  <th className="py-3 px-4">Referencia / Nota</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">Revertir</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-divider)]">
-                {transfersList.slice(0, 20).map((tr) => {
-                  const trTime = obtenerInfoHoraProcesoTransaccion(tr, locale);
-                  return (
-                    <tr
-                      key={tr.id}
-                      className="hover:bg-[var(--surface-subtle)]/60 transition-colors"
-                    >
-                      <td className="py-3 px-4 font-mono-tabular whitespace-nowrap">
-                        <div className="font-medium text-[var(--text-primary)]">
-                          {tr.date}
-                        </div>
-                        <div className="text-[11px] text-[var(--text-secondary)]">
-                          {trTime.timeFormatted}
-                        </div>
-                      </td>
+          <div className="flex flex-col gap-3">
+            {transfersList.slice(0, historyLimit).map((tr) => {
+              const trTime = obtenerInfoHoraProcesoTransaccion(tr, locale);
+              return (
+                <div
+                  key={tr.id}
+                  className="bg-[var(--surface-subtle)] border border-[var(--border-hairline)] rounded-2xl p-4 flex flex-col gap-1.5 hover:border-[var(--pink-primary)]/40 transition-colors"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono-tabular text-xs text-[var(--text-secondary)]">
+                      {tr.date} · {trTime.timeFormatted}
+                    </span>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <span className="text-xs text-[var(--text-secondary)] font-mono-tabular">
+                        Tasa {formatearTasa(tr.exchangeRate, locale)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteTransfer(tr)}
+                        title="Revertir y eliminar transferencia"
+                        aria-label="Revertir traspaso"
+                        className="p-1 rounded-lg text-[var(--text-secondary)] hover:text-[var(--expense-color)] hover:bg-[var(--expense-bg)] transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
 
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{
-                              backgroundColor: getWalletColor(tr.sourceWalletId),
-                            }}
-                          />
-                          <span>{getWalletName(tr.sourceWalletId)}</span>
-                        </div>
-                        <div className="font-mono-tabular font-semibold text-[var(--expense-color)] mt-0.5">
-                          -
-                          {formatearMonto(
-                            tr.amountOut,
-                            tr.sourceCurrency === 'VES' ? 'VES' : 'USD',
-                            locale
-                          )}
-                        </div>
-                        {tr.feeAmount && tr.feeAmount > 0 ? (
-                          <div className="text-[11px] font-mono-tabular text-[var(--warning-color)]">
-                            Comisión: -
-                            {formatearMonto(
-                              tr.feeAmount,
-                              tr.sourceCurrency === 'VES' ? 'VES' : 'USD',
-                              locale
-                            )}
-                          </div>
-                        ) : null}
-                      </td>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{
+                          backgroundColor: getWalletColor(tr.sourceWalletId),
+                        }}
+                        aria-hidden="true"
+                      />
+                      <span className="text-xs sm:text-sm font-semibold text-[var(--text-primary)] truncate">
+                        {getWalletName(tr.sourceWalletId)} →{' '}
+                        {getWalletName(tr.destinationWalletId)}
+                      </span>
+                    </div>
+                    <span className="font-mono-tabular text-xs sm:text-sm font-semibold text-[var(--income-color)] whitespace-nowrap shrink-0">
+                      +
+                      {formatearMonto(
+                        tr.amountIn,
+                        tr.destinationCurrency === 'VES' ? 'VES' : 'USD',
+                        locale
+                      )}
+                    </span>
+                  </div>
 
-                      <td className="py-3 px-4 text-right font-mono-tabular text-[var(--text-secondary)] whitespace-nowrap">
-                        {formatearTasa(tr.exchangeRate, locale)}
-                      </td>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-[var(--text-secondary)] truncate">
+                      {tr.notes || 'Transferencia interna'}
+                    </span>
+                    {tr.feeAmount && tr.feeAmount > 0 ? (
+                      <span className="text-xs font-mono-tabular text-[var(--expense-color)] whitespace-nowrap shrink-0">
+                        Comisión: -
+                        {formatearMonto(
+                          tr.feeAmount,
+                          tr.sourceCurrency === 'VES' ? 'VES' : 'USD',
+                          locale
+                        )}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
 
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{
-                              backgroundColor: getWalletColor(
-                                tr.destinationWalletId
-                              ),
-                            }}
-                          />
-                          <span>{getWalletName(tr.destinationWalletId)}</span>
-                        </div>
-                        <div className="font-mono-tabular font-semibold text-[var(--income-color)] mt-0.5">
-                          +
-                          {formatearMonto(
-                            tr.amountIn,
-                            tr.destinationCurrency === 'VES' ? 'VES' : 'USD',
-                            locale
-                          )}
-                        </div>
-                      </td>
-
-                      <td className="py-3 px-4 text-[var(--text-secondary)] max-w-xs truncate">
-                        {tr.notes || 'Transferencia interna'}
-                      </td>
-
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteTransfer(tr)}
-                          title="Revertir y eliminar transferencia"
-                          className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--expense-color)] hover:bg-[var(--expense-bg)] transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            {transfersList.length > historyLimit && (
+              <button
+                type="button"
+                onClick={() => setHistoryLimit((prev) => prev + 10)}
+                className="w-full py-2 rounded-full bg-[var(--surface-subtle)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+              >
+                Ver más operaciones ({transfersList.length - historyLimit}{' '}
+                restantes)
+              </button>
+            )}
           </div>
         )}
       </div>
-    </div>
+    </section>
   );
 };
